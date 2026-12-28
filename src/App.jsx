@@ -23,6 +23,7 @@ import {
   Eye,
   Archive,
   Copy,
+  ChevronDown,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -93,6 +94,99 @@ function formatUsDate(dateStr) {
     else if (d % 10 === 3) suffix = "rd";
   }
   return `${month} ${d}${suffix}, ${y}`;
+}
+
+function getLocalTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function toggleInArray(arr, value) {
+  return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
+}
+
+const COLOR_FAMILY_LUMINANCE = {
+  White: 12,
+  Beige: 32,
+  Yellow: 48,
+  Pink: 62,
+  Orange: 74,
+  Gray: 84,
+  Blue: 96,
+  Green: 108,
+  Red: 120,
+  Purple: 132,
+  Metallic: 140,
+  Brown: 156,
+  Black: 185,
+};
+
+const SHADE_CUE_DELTAS = [
+  { terms: ["ice", "snow", "ivory", "cream", "chalk", "alabaster", "pearl", "milk"], delta: -24 },
+  { terms: ["pastel", "baby", "blush", "soft", "light", "pale", "powder", "butter", "lemon", "mint", "sky", "lilac", "lavender", "champagne", "sand", "oat", "linen"], delta: -14 },
+  { terms: ["dusty", "muted", "rose", "sage", "olive", "periwinkle", "mauve", "taupe", "camel", "tan", "khaki", "honey", "amber", "coral", "peach"], delta: -4 },
+  { terms: ["cobalt", "royal", "emerald", "kelly", "crimson", "scarlet", "ruby", "terracotta", "rust", "cobalt", "sapphire", "iris", "plum"], delta: 6 },
+  { terms: ["deep", "dark", "forest", "hunter", "navy", "midnight", "indigo", "wine", "burgundy", "maroon", "oxblood", "mahogany", "cocoa", "espresso", "mocha", "umber", "charcoal", "graphite", "obsidian", "onyx", "jet"], delta: 18 },
+];
+
+function getItemColorScore(item) {
+  const family = item?.color_family || "";
+  const base = COLOR_FAMILY_LUMINANCE[family] ?? 100;
+  const colorName = (item?.color_name || "").toLowerCase();
+  let delta = 0;
+
+  if (colorName) {
+    for (const group of SHADE_CUE_DELTAS) {
+      if (group.terms.some((term) => colorName.includes(term))) {
+        delta += group.delta;
+      }
+    }
+  }
+
+  return {
+    score: base + delta,
+    label: (item?.color_name || family || "").toLowerCase(),
+  };
+}
+
+const MAIN_APPAREL_CATEGORIES = new Set([
+  "Dresses",
+  "Jumpsuits",
+  "Outerwear",
+  "Tops",
+  "Bottoms",
+]);
+
+function getOutfitColorMetric(linkedPieces) {
+  if (!linkedPieces || linkedPieces.length === 0) return null;
+
+  const apparelPieces = linkedPieces.filter((p) =>
+    MAIN_APPAREL_CATEGORIES.has(p.category)
+  );
+  const pool = apparelPieces.length > 0 ? apparelPieces : linkedPieces;
+
+  const bucketCounts = new Map();
+  pool.forEach((piece) => {
+    const metric = getItemColorScore(piece);
+    const bucketKey = `${Math.round(metric.score / 12)}:${metric.label}`;
+    const existing = bucketCounts.get(bucketKey);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      bucketCounts.set(bucketKey, { count: 1, ...metric });
+    }
+  });
+
+  const ranked = Array.from(bucketCounts.values()).sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    if (a.score !== b.score) return a.score - b.score;
+    return a.label.localeCompare(b.label);
+  });
+
+  return ranked[0] || null;
 }
 
 const CITY_SUGGESTIONS = [
@@ -275,8 +369,70 @@ function ActionIcon({ label, onClick, className = "", children }) {
   );
 }
 
+const SORT_OPTIONS = [
+  { key: "recent", label: "Recently added", defaultDir: "desc" },
+  { key: "alpha", label: "A–Z", defaultDir: "asc" },
+  { key: "color", label: "Color", defaultDir: "asc" },
+];
+
+function SortDropdown({ sortBy, sortDir, onSelectSort }) {
+  const [open, setOpen] = useState(false);
+  const current = SORT_OPTIONS.find((o) => o.key === sortBy) || SORT_OPTIONS[0];
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-400 transition"
+      >
+        <span className="text-stone-400">Sort:</span>
+        <span className="text-stone-900">{current.label}</span>
+        {sortDir === "asc" ? (
+          <ArrowUp className="w-3 h-3 text-stone-500" />
+        ) : (
+          <ArrowDown className="w-3 h-3 text-stone-500" />
+        )}
+        <ChevronDown className="w-3.5 h-3.5 text-stone-400" />
+      </button>
+
+      {open && (
+        <>
+          <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
+          <div className="absolute right-0 z-30 mt-1.5 w-44 rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left">
+            {SORT_OPTIONS.map((opt) => {
+              const active = sortBy === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => {
+                    onSelectSort(opt.key);
+                    setOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    active
+                      ? "bg-stone-900 text-white"
+                      : "text-stone-700 hover:bg-stone-100"
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {active && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] opacity-90">
+                      {sortDir === "asc" ? "↑ asc" : "↓ desc"}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 const CATEGORIES = [
-  { name: "All", emoji: "✨" },
   { name: "Tops", emoji: "👕" },
   { name: "Bottoms", emoji: "👖" },
   { name: "Dresses", emoji: "👗" },
@@ -305,14 +461,12 @@ const COLOR_FAMILY_DATA = [
 ];
 
 const UNDERTONE_OPTIONS = [
-  { label: "All", dot: null },
   { label: "Cool", dot: "bg-sky-400" },
   { label: "Warm", dot: "bg-red-500" },
   { label: "Neutral", dot: "bg-stone-400" },
 ];
 
 const ITEM_STATUS_OPTIONS = [
-  { label: "All", dot: null },
   { label: "Owned", dot: "bg-emerald-500" },
   { label: "Purchased", dot: "bg-amber-400" },
   { label: "Wishlist", dot: "bg-purple-500" },
@@ -325,7 +479,6 @@ const ITEM_STATUS_DOTS = {
 };
 
 const OUTFIT_STATUS_OPTIONS = [
-  { label: "All", dot: null },
   { label: "Completed", dot: "bg-emerald-500" },
   { label: "In progress", dot: "bg-amber-400" },
   { label: "On hold", dot: "bg-orange-500" },
@@ -409,7 +562,7 @@ export default function App() {
     try {
       localStorage.setItem("ffat_favorites", JSON.stringify(favoriteIds));
     } catch {
-      // ignore quota errors
+      // ignore
     }
   }, [favoriteIds]);
 
@@ -417,7 +570,7 @@ export default function App() {
     try {
       localStorage.setItem("ffat_archived", JSON.stringify(archivedIds));
     } catch {
-      // ignore quota errors
+      // ignore
     }
   }, [archivedIds]);
 
@@ -444,19 +597,25 @@ export default function App() {
     }
   };
 
-  const toggleArchive = async (itemId) => {
-    const nextVal = !archivedSet.has(itemId);
+  const toggleArchive = async (item) => {
+    const isCurrentlyArchived = archivedSet.has(item.id);
+    const promptMsg = isCurrentlyArchived
+      ? `Unarchive "${item.name}" and bring it back into your active closet?`
+      : `Archive "${item.name}"? It will be moved out of your active closet.`;
+    if (!window.confirm(promptMsg)) return;
+
+    const nextVal = !isCurrentlyArchived;
     setArchivedIds((prev) =>
-      nextVal ? [...prev, itemId] : prev.filter((id) => id !== itemId)
+      nextVal ? [...prev, item.id] : prev.filter((id) => id !== item.id)
     );
     setItems((prev) =>
-      prev.map((i) => (i.id === itemId ? { ...i, is_archived: nextVal } : i))
+      prev.map((i) => (i.id === item.id ? { ...i, is_archived: nextVal } : i))
     );
 
     const { error } = await supabase
       .from("items")
       .update({ is_archived: nextVal })
-      .eq("id", itemId);
+      .eq("id", item.id);
 
     if (error) {
       setDbError(error.message || "Could not update archive status.");
@@ -464,24 +623,38 @@ export default function App() {
     }
   };
 
-  // Closet filters
+  // Closet multi-select filters & sort
   const [searchQuery, setSearchQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("All");
-  const [colorFamilyFilter, setColorFamilyFilter] = useState("All");
-  const [undertoneFilter, setUndertoneFilter] = useState("All");
-  const [statusFilter, setStatusFilter] = useState("All");
-  const [occasionFilter, setOccasionFilter] = useState("All");
+  const [categoryFilters, setCategoryFilters] = useState([]);
+  const [colorFamilyFilters, setColorFamilyFilters] = useState([]);
+  const [undertoneFilters, setUndertoneFilters] = useState([]);
+  const [statusFilters, setStatusFilters] = useState([]);
+  const [occasionFilters, setOccasionFilters] = useState([]);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
+  const [archivedOnly, setArchivedOnly] = useState(false);
+  const [closetSortBy, setClosetSortBy] = useState("recent");
+  const [closetSortDir, setClosetSortDir] = useState("desc");
 
-  // Outfits filters
+  // Outfits multi-select filters & sort
   const [outfitSearch, setOutfitSearch] = useState("");
-  const [outfitColorFilter, setOutfitColorFilter] = useState("All");
-  const [outfitAestheticFilter, setOutfitAestheticFilter] = useState("All");
-  const [outfitUndertoneFilter, setOutfitUndertoneFilter] = useState("All");
-  const [outfitStatusFilter, setOutfitStatusFilter] = useState("All");
-  const [outfitOccasionFilter, setOutfitOccasionFilter] = useState("All");
+  const [outfitColorFilters, setOutfitColorFilters] = useState([]);
+  const [outfitAestheticFilters, setOutfitAestheticFilters] = useState([]);
+  const [outfitUndertoneFilters, setOutfitUndertoneFilters] = useState([]);
+  const [outfitStatusFilters, setOutfitStatusFilters] = useState([]);
+  const [outfitOccasionFilters, setOutfitOccasionFilters] = useState([]);
   const [outfitPieceFilterId, setOutfitPieceFilterId] = useState(null);
+  const [outfitSortBy, setOutfitSortBy] = useState("recent");
+  const [outfitSortDir, setOutfitSortDir] = useState("desc");
+
+  const handleSortSelect = (key, currentBy, currentDir, setBy, setDir) => {
+    if (key === currentBy) {
+      setDir(currentDir === "asc" ? "desc" : "asc");
+    } else {
+      const opt = SORT_OPTIONS.find((o) => o.key === key);
+      setBy(key);
+      setDir(opt?.defaultDir || "asc");
+    }
+  };
 
   // Edit Outfit modal state
   const [editingOutfit, setEditingOutfit] = useState(null);
@@ -493,7 +666,7 @@ export default function App() {
   const [editOutfitAestheticDraft, setEditOutfitAestheticDraft] = useState("");
   const [savingEditedOutfit, setSavingEditedOutfit] = useState(false);
 
-  // Trips state
+  // Trips state + search
   const [trips, setTrips] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_trips");
@@ -502,6 +675,7 @@ export default function App() {
       return [];
     }
   });
+  const [tripSearch, setTripSearch] = useState("");
   const [tripsUsingLocal, setTripsUsingLocal] = useState(false);
   const [tripTitle, setTripTitle] = useState("");
   const [tripDestinations, setTripDestinations] = useState([]);
@@ -515,7 +689,7 @@ export default function App() {
     try {
       localStorage.setItem("ffat_trips", JSON.stringify(trips));
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
   }, [trips]);
 
@@ -1038,7 +1212,7 @@ export default function App() {
           return;
         }
       } catch {
-        // fall through to localStorage
+        // fall through
       }
     }
 
@@ -1065,31 +1239,43 @@ export default function App() {
       try {
         await supabase.from("trips").delete().eq("id", tripId);
       } catch {
-        // ignore if offline
+        // ignore
       }
     }
     setTrips((prev) => prev.filter((t) => t.id !== tripId));
   };
 
+  const filteredTrips = useMemo(() => {
+    const q = tripSearch.trim().toLowerCase();
+    if (!q) return trips;
+    return trips.filter((t) => {
+      const formattedStart = t.startDate ? formatUsDate(t.startDate).toLowerCase() : "";
+      const formattedEnd = t.endDate ? formatUsDate(t.endDate).toLowerCase() : "";
+      return (
+        (t.title || "").toLowerCase().includes(q) ||
+        (t.destinations || []).some((d) => d.toLowerCase().includes(q)) ||
+        (t.startDate || "").toLowerCase().includes(q) ||
+        (t.endDate || "").toLowerCase().includes(q) ||
+        formattedStart.includes(q) ||
+        formattedEnd.includes(q)
+      );
+    });
+  }, [trips, tripSearch]);
+
   const { upcomingTrips, pastTrips } = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const todayIso = getLocalTodayIso();
     const upcoming = [];
     const past = [];
-    trips.forEach((t) => {
+    filteredTrips.forEach((t) => {
       const compareDate = t.endDate || t.startDate;
-      if (compareDate) {
-        const [y, m, d] = compareDate.split("-").map(Number);
-        const dt = new Date(y, m - 1, d);
-        if (dt < today) {
-          past.push(t);
-          return;
-        }
+      if (compareDate && compareDate < todayIso) {
+        past.push(t);
+      } else {
+        upcoming.push(t);
       }
-      upcoming.push(t);
     });
     return { upcomingTrips: upcoming, pastTrips: past };
-  }, [trips]);
+  }, [filteredTrips]);
 
   const itemsById = useMemo(() => {
     const map = {};
@@ -1118,26 +1304,37 @@ export default function App() {
     outfits.forEach((o) => {
       (o.aesthetics || []).forEach((a) => set.add(a));
     });
-    return ["All", ...Array.from(set)];
+    return Array.from(set);
   }, [outfits]);
 
-  const filteredItems = useMemo(() => {
+  const activeClosetPool = useMemo(() => {
     return items.filter((item) => {
       const isArchived = archivedSet.has(item.id);
-      if (!showArchived && isArchived) return false;
+      return archivedOnly ? isArchived : !isArchived;
+    });
+  }, [items, archivedSet, archivedOnly]);
+
+  const filteredAndSortedItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const filtered = activeClosetPool.filter((item) => {
       if (favoritesOnly && !favoriteSet.has(item.id)) return false;
 
-      const matchesCat = categoryFilter === "All" || item.category === categoryFilter;
+      const matchesCat =
+        categoryFilters.length === 0 || categoryFilters.includes(item.category);
       const matchesColor =
-        colorFamilyFilter === "All" ||
-        (item.color_family || "").toLowerCase() === colorFamilyFilter.toLowerCase();
+        colorFamilyFilters.length === 0 ||
+        colorFamilyFilters.some(
+          (c) => c.toLowerCase() === (item.color_family || "").toLowerCase()
+        );
       const matchesUndertone =
-        undertoneFilter === "All" || item.undertone === undertoneFilter;
-      const matchesStatus = statusFilter === "All" || item.status === statusFilter;
+        undertoneFilters.length === 0 || undertoneFilters.includes(item.undertone);
+      const matchesStatus =
+        statusFilters.length === 0 || statusFilters.includes(item.status);
       const itemOccasions = Array.isArray(item.occasions) ? item.occasions : [];
       const matchesOccasion =
-        occasionFilter === "All" || itemOccasions.includes(occasionFilter);
-      const q = searchQuery.toLowerCase();
+        occasionFilters.length === 0 ||
+        occasionFilters.some((tag) => itemOccasions.includes(tag));
+
       const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
       const matchesSearch =
         !q ||
@@ -1145,6 +1342,7 @@ export default function App() {
         (item.color_name || "").toLowerCase().includes(q) ||
         (item.color_family || "").toLowerCase().includes(q) ||
         aes.some((a) => a.toLowerCase().includes(q));
+
       return (
         matchesCat &&
         matchesColor &&
@@ -1154,18 +1352,34 @@ export default function App() {
         matchesSearch
       );
     });
+
+    const dir = closetSortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (closetSortBy === "alpha") {
+        return (a.name || "").localeCompare(b.name || "") * dir;
+      }
+      if (closetSortBy === "color") {
+        const ca = getItemColorScore(a);
+        const cb = getItemColorScore(b);
+        if (ca.score !== cb.score) return (ca.score - cb.score) * dir;
+        return ca.label.localeCompare(cb.label) * dir;
+      }
+      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+      return (ta - tb) * dir;
+    });
   }, [
-    items,
-    archivedSet,
-    showArchived,
+    activeClosetPool,
     favoritesOnly,
     favoriteSet,
-    categoryFilter,
-    colorFamilyFilter,
-    undertoneFilter,
-    statusFilter,
-    occasionFilter,
+    categoryFilters,
+    colorFamilyFilters,
+    undertoneFilters,
+    statusFilters,
+    occasionFilters,
     searchQuery,
+    closetSortBy,
+    closetSortDir,
   ]);
 
   const filteredDrawerItems = useMemo(() => {
@@ -1182,9 +1396,9 @@ export default function App() {
     });
   }, [items, archivedSet, drawerSearch, drawerCategory]);
 
-  const filteredOutfits = useMemo(() => {
+  const filteredAndSortedOutfits = useMemo(() => {
     const q = outfitSearch.trim().toLowerCase();
-    return outfits.filter((outfit) => {
+    const filtered = outfits.filter((outfit) => {
       const linkedPieces = (outfit.outfit_items || [])
         .map((link) => itemsById[link.item_id])
         .filter(Boolean);
@@ -1196,27 +1410,31 @@ export default function App() {
       const normalizedStatus =
         outfit.status === "Complete" ? "Completed" : outfit.status;
       const matchesStatus =
-        outfitStatusFilter === "All" || normalizedStatus === outfitStatusFilter;
+        outfitStatusFilters.length === 0 ||
+        outfitStatusFilters.includes(normalizedStatus);
 
       const matchesAesthetic =
-        outfitAestheticFilter === "All" ||
-        (outfit.aesthetics || []).includes(outfitAestheticFilter);
+        outfitAestheticFilters.length === 0 ||
+        (outfit.aesthetics || []).some((a) => outfitAestheticFilters.includes(a));
 
       const matchesColor =
-        outfitColorFilter === "All" ||
-        linkedPieces.some(
-          (p) =>
-            (p.color_family || "").toLowerCase() === outfitColorFilter.toLowerCase()
+        outfitColorFilters.length === 0 ||
+        linkedPieces.some((p) =>
+          outfitColorFilters.some(
+            (c) => c.toLowerCase() === (p.color_family || "").toLowerCase()
+          )
         );
 
       const matchesUndertone =
-        outfitUndertoneFilter === "All" ||
-        linkedPieces.some((p) => p.undertone === outfitUndertoneFilter);
+        outfitUndertoneFilters.length === 0 ||
+        linkedPieces.some((p) => outfitUndertoneFilters.includes(p.undertone));
 
       const matchesOccasion =
-        outfitOccasionFilter === "All" ||
+        outfitOccasionFilters.length === 0 ||
         linkedPieces.some(
-          (p) => Array.isArray(p.occasions) && p.occasions.includes(outfitOccasionFilter)
+          (p) =>
+            Array.isArray(p.occasions) &&
+            outfitOccasionFilters.some((tag) => p.occasions.includes(tag))
         );
 
       const matchesSearch =
@@ -1239,53 +1457,83 @@ export default function App() {
         matchesSearch
       );
     });
+
+    const dir = outfitSortDir === "asc" ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (outfitSortBy === "alpha") {
+        return (a.name || "").localeCompare(b.name || "") * dir;
+      }
+      if (outfitSortBy === "color") {
+        const piecesA = (a.outfit_items || [])
+          .map((l) => itemsById[l.item_id])
+          .filter(Boolean);
+        const piecesB = (b.outfit_items || [])
+          .map((l) => itemsById[l.item_id])
+          .filter(Boolean);
+        const ma = getOutfitColorMetric(piecesA);
+        const mb = getOutfitColorMetric(piecesB);
+        if (!ma && !mb) return 0;
+        if (!ma) return 1;
+        if (!mb) return -1;
+        if (ma.score !== mb.score) return (ma.score - mb.score) * dir;
+        return ma.label.localeCompare(mb.label) * dir;
+      }
+      const ta = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const tb = b.created_at ? new Date(b.created_at).getTime() : 0;
+      return (ta - tb) * dir;
+    });
   }, [
     outfits,
     outfitPieceFilterId,
     outfitSearch,
-    outfitColorFilter,
-    outfitAestheticFilter,
-    outfitUndertoneFilter,
-    outfitStatusFilter,
-    outfitOccasionFilter,
+    outfitColorFilters,
+    outfitAestheticFilters,
+    outfitUndertoneFilters,
+    outfitStatusFilters,
+    outfitOccasionFilters,
     itemsById,
+    outfitSortBy,
+    outfitSortDir,
   ]);
 
   const hasActiveClosetFilters =
     favoritesOnly ||
-    showArchived ||
-    categoryFilter !== "All" ||
-    colorFamilyFilter !== "All" ||
-    undertoneFilter !== "All" ||
-    statusFilter !== "All" ||
-    occasionFilter !== "All";
+    archivedOnly ||
+    categoryFilters.length > 0 ||
+    colorFamilyFilters.length > 0 ||
+    undertoneFilters.length > 0 ||
+    statusFilters.length > 0 ||
+    occasionFilters.length > 0;
 
   const clearClosetFilters = () => {
     setFavoritesOnly(false);
-    setShowArchived(false);
-    setCategoryFilter("All");
-    setColorFamilyFilter("All");
-    setUndertoneFilter("All");
-    setStatusFilter("All");
-    setOccasionFilter("All");
+    setArchivedOnly(false);
+    setCategoryFilters([]);
+    setColorFamilyFilters([]);
+    setUndertoneFilters([]);
+    setStatusFilters([]);
+    setOccasionFilters([]);
   };
 
   const hasActiveOutfitFilters =
     outfitPieceFilterId !== null ||
-    outfitColorFilter !== "All" ||
-    outfitAestheticFilter !== "All" ||
-    outfitUndertoneFilter !== "All" ||
-    outfitStatusFilter !== "All" ||
-    outfitOccasionFilter !== "All";
+    outfitColorFilters.length > 0 ||
+    outfitAestheticFilters.length > 0 ||
+    outfitUndertoneFilters.length > 0 ||
+    outfitStatusFilters.length > 0 ||
+    outfitOccasionFilters.length > 0;
 
   const clearOutfitFilters = () => {
     setOutfitPieceFilterId(null);
-    setOutfitColorFilter("All");
-    setOutfitAestheticFilter("All");
-    setOutfitUndertoneFilter("All");
-    setOutfitStatusFilter("All");
-    setOutfitOccasionFilter("All");
+    setOutfitColorFilters([]);
+    setOutfitAestheticFilters([]);
+    setOutfitUndertoneFilters([]);
+    setOutfitStatusFilters([]);
+    setOutfitOccasionFilters([]);
   };
+
+  const hasClosetSearchOrFilter = hasActiveClosetFilters || Boolean(searchQuery.trim());
+  const hasOutfitSearchOrFilter = hasActiveOutfitFilters || Boolean(outfitSearch.trim());
 
   const canvasIds = useMemo(() => new Set(canvasItems.map((i) => i.id)), [canvasItems]);
   const filledCategories = useMemo(
@@ -1537,86 +1785,88 @@ export default function App() {
                     onClick={() => setFavoritesOnly((v) => !v)}
                     className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
                       favoritesOnly
-                        ? "border-rose-500 bg-rose-500 text-white"
+                        ? "border-stone-900 bg-stone-900 text-white"
                         : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
                     }`}
                   >
-                    <Heart className={`w-3 h-3 ${favoritesOnly ? "fill-white" : ""}`} />
+                    <Heart className={`w-3 h-3 ${favoritesOnly ? "fill-rose-500 text-rose-500" : ""}`} />
                     Favorites
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowArchived((v) => !v)}
+                    onClick={() => setArchivedOnly((v) => !v)}
                     className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
-                      showArchived
+                      archivedOnly
                         ? "border-stone-900 bg-stone-900 text-white"
                         : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
                     }`}
                   >
                     <Archive className="w-3 h-3" />
-                    Show archived
+                    Archived
                   </button>
                 </div>
 
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Item</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {CATEGORIES.map(({ name, emoji }) => (
-                      <button
-                        key={name}
-                        onClick={() => setCategoryFilter(name)}
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          categoryFilter === name
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        <span>{emoji}</span>
-                        <span>{name}</span>
-                      </button>
-                    ))}
+                    {CATEGORIES.map(({ name, emoji }) => {
+                      const active = categoryFilters.includes(name);
+                      return (
+                        <button
+                          key={name}
+                          onClick={() =>
+                            setCategoryFilters((prev) => toggleInArray(prev, name))
+                          }
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          <span>{emoji}</span>
+                          <span>{name}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Status</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {ITEM_STATUS_OPTIONS.map(({ label, dot }) => (
-                      <button
-                        key={label}
-                        onClick={() => setStatusFilter(label)}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          statusFilter === label
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
-                        <span>{label}</span>
-                      </button>
-                    ))}
+                    {ITEM_STATUS_OPTIONS.map(({ label, dot }) => {
+                      const active = statusFilters.includes(label);
+                      return (
+                        <button
+                          key={label}
+                          onClick={() =>
+                            setStatusFilters((prev) => toggleInArray(prev, label))
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Color</p>
                   <div className="flex flex-wrap gap-1.5">
-                    <button
-                      onClick={() => setColorFamilyFilter("All")}
-                      className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                        colorFamilyFilter === "All"
-                          ? "bg-stone-900 text-white"
-                          : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                      }`}
-                    >
-                      All
-                    </button>
                     {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
-                      const active = colorFamilyFilter === name;
+                      const active = colorFamilyFilters.includes(name);
                       return (
                         <button
                           key={name}
-                          onClick={() => setColorFamilyFilter(active ? "All" : name)}
+                          onClick={() =>
+                            setColorFamilyFilters((prev) => toggleInArray(prev, name))
+                          }
                           className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs font-medium transition border ${
                             active
                               ? "border-stone-900 bg-stone-900 text-white"
@@ -1635,56 +1885,97 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Undertone</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {UNDERTONE_OPTIONS.map(({ label, dot }) => (
-                      <button
-                        key={label}
-                        onClick={() => setUndertoneFilter(label)}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          undertoneFilter === label
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
-                        <span>{label}</span>
-                      </button>
-                    ))}
+                    {UNDERTONE_OPTIONS.map(({ label, dot }) => {
+                      const active = undertoneFilters.includes(label);
+                      return (
+                        <button
+                          key={label}
+                          onClick={() =>
+                            setUndertoneFilters((prev) => toggleInArray(prev, label))
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {["All", ...OCCASION_TAGS].map((tag) => (
-                      <button
-                        key={tag}
-                        onClick={() => setOccasionFilter(tag)}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          occasionFilter === tag
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        {tag}
-                      </button>
-                    ))}
+                    {OCCASION_TAGS.map((tag) => {
+                      const active = occasionFilters.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          onClick={() =>
+                            setOccasionFilters((prev) => toggleInArray(prev, tag))
+                          }
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </aside>
 
               <div className="flex-1 w-full min-w-0">
+                {/* Top-of-grid bar: count left, sort right */}
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <p className="text-xs text-stone-500 tabular-nums text-left">
+                    {hasClosetSearchOrFilter
+                      ? `${filteredAndSortedItems.length} of ${activeClosetPool.length} pieces`
+                      : `${activeClosetPool.length} ${activeClosetPool.length === 1 ? "piece" : "pieces"}`}
+                    {archivedOnly && (
+                      <span className="text-stone-400"> · including archived</span>
+                    )}
+                  </p>
+                  <SortDropdown
+                    sortBy={closetSortBy}
+                    sortDir={closetSortDir}
+                    onSelectSort={(key) =>
+                      handleSortSelect(
+                        key,
+                        closetSortBy,
+                        closetSortDir,
+                        setClosetSortBy,
+                        setClosetSortDir
+                      )
+                    }
+                  />
+                </div>
+
                 {loading ? (
                   <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
                     Loading your closet...
                   </div>
-                ) : filteredItems.length === 0 ? (
+                ) : filteredAndSortedItems.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
                     <p className="text-base font-medium mb-1">
-                      {items.length === 0 ? "Your closet is ready" : "No matching pieces"}
+                      {activeClosetPool.length === 0
+                        ? archivedOnly
+                          ? "No archived pieces"
+                          : "Your closet is ready"
+                        : "No matching pieces"}
                     </p>
                     <p className="text-sm text-stone-500 mb-4">
-                      {items.length === 0
-                        ? "Add a piece to get started."
+                      {activeClosetPool.length === 0
+                        ? archivedOnly
+                          ? "Pieces you archive will appear here."
+                          : "Add a piece to get started."
                         : "Try clearing a filter or searching a different term."}
                     </p>
                     {items.length === 0 ? (
@@ -1709,7 +2000,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {filteredItems.map((item) => {
+                    {filteredAndSortedItems.map((item) => {
                       const onCanvas = canvasIds.has(item.id);
                       const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
                       const outfitCount = outfitCountByItemId[item.id] || 0;
@@ -1720,7 +2011,7 @@ export default function App() {
                         <div
                           key={item.id}
                           className={`rounded-2xl border border-stone-200 bg-white p-3 shadow-sm flex flex-col justify-between text-left transition ${
-                            isArchived ? "opacity-65" : ""
+                            isArchived ? "opacity-75" : ""
                           }`}
                         >
                           <div>
@@ -1796,7 +2087,7 @@ export default function App() {
 
                               <ActionIcon
                                 label={isArchived ? "Unarchive" : "Archive"}
-                                onClick={() => toggleArchive(item.id)}
+                                onClick={() => toggleArchive(item)}
                                 className={
                                   isArchived
                                     ? "text-amber-700 bg-amber-50"
@@ -2023,7 +2314,7 @@ export default function App() {
                         className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
                         <option value="">Select category…</option>
-                        {CATEGORIES.filter((c) => c.name !== "All").map((c) => (
+                        {CATEGORIES.map((c) => (
                           <option key={c.name} value={c.name}>
                             {c.emoji} {c.name}
                           </option>
@@ -2073,7 +2364,7 @@ export default function App() {
                       </label>
                       <input
                         type="text"
-                        placeholder="e.g., Violet, espresso"
+                        placeholder="e.g., Blush pink, espresso"
                         value={itemForm.color_name}
                         onChange={(e) => setItemForm({ ...itemForm, color_name: e.target.value })}
                         className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
@@ -2266,42 +2557,39 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Status</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {OUTFIT_STATUS_OPTIONS.map(({ label, dot }) => (
-                      <button
-                        key={label}
-                        onClick={() => setOutfitStatusFilter(label)}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          outfitStatusFilter === label
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
-                        <span>{label}</span>
-                      </button>
-                    ))}
+                    {OUTFIT_STATUS_OPTIONS.map(({ label, dot }) => {
+                      const active = outfitStatusFilters.includes(label);
+                      return (
+                        <button
+                          key={label}
+                          onClick={() =>
+                            setOutfitStatusFilters((prev) => toggleInArray(prev, label))
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Color</p>
                   <div className="flex flex-wrap gap-1.5">
-                    <button
-                      onClick={() => setOutfitColorFilter("All")}
-                      className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                        outfitColorFilter === "All"
-                          ? "bg-stone-900 text-white"
-                          : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                      }`}
-                    >
-                      All
-                    </button>
                     {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
-                      const active = outfitColorFilter === name;
+                      const active = outfitColorFilters.includes(name);
                       return (
                         <button
                           key={name}
-                          onClick={() => setOutfitColorFilter(active ? "All" : name)}
+                          onClick={() =>
+                            setOutfitColorFilters((prev) => toggleInArray(prev, name))
+                          }
                           className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs font-medium transition border ${
                             active
                               ? "border-stone-900 bg-stone-900 text-white"
@@ -2319,64 +2607,105 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Undertone</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {UNDERTONE_OPTIONS.map(({ label, dot }) => (
-                      <button
-                        key={label}
-                        onClick={() => setOutfitUndertoneFilter(label)}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          outfitUndertoneFilter === label
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
-                        <span>{label}</span>
-                      </button>
-                    ))}
+                    {UNDERTONE_OPTIONS.map(({ label, dot }) => {
+                      const active = outfitUndertoneFilters.includes(label);
+                      return (
+                        <button
+                          key={label}
+                          onClick={() =>
+                            setOutfitUndertoneFilters((prev) => toggleInArray(prev, label))
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
-                <div>
-                  <p className="text-xs font-medium text-stone-700 mb-2">Aesthetic</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {availableOutfitAesthetics.map((aes) => (
-                      <button
-                        key={aes}
-                        onClick={() => setOutfitAestheticFilter(aes)}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          outfitAestheticFilter === aes
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        {aes}
-                      </button>
-                    ))}
+                {availableOutfitAesthetics.length > 0 && (
+                  <div>
+                    <p className="text-xs font-medium text-stone-700 mb-2">Aesthetic</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableOutfitAesthetics.map((aes) => {
+                        const active = outfitAestheticFilters.includes(aes);
+                        return (
+                          <button
+                            key={aes}
+                            onClick={() =>
+                              setOutfitAestheticFilters((prev) =>
+                                toggleInArray(prev, aes)
+                              )
+                            }
+                            className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                              active
+                                ? "bg-stone-900 text-white"
+                                : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                            }`}
+                          >
+                            {aes}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {["All", ...OCCASION_TAGS].map((tag) => (
-                      <button
-                        key={tag}
-                        onClick={() => setOutfitOccasionFilter(tag)}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          outfitOccasionFilter === tag
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                        }`}
-                      >
-                        {tag}
-                      </button>
-                    ))}
+                    {OCCASION_TAGS.map((tag) => {
+                      const active = outfitOccasionFilters.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          onClick={() =>
+                            setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))
+                          }
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </aside>
 
               <div className="flex-1 w-full min-w-0">
-                {filteredOutfits.length === 0 ? (
+                {/* Top-of-grid bar: count left, sort right */}
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <p className="text-xs text-stone-500 tabular-nums text-left">
+                    {hasOutfitSearchOrFilter
+                      ? `${filteredAndSortedOutfits.length} of ${outfits.length} outfits`
+                      : `${outfits.length} ${outfits.length === 1 ? "outfit" : "outfits"}`}
+                  </p>
+                  <SortDropdown
+                    sortBy={outfitSortBy}
+                    sortDir={outfitSortDir}
+                    onSelectSort={(key) =>
+                      handleSortSelect(
+                        key,
+                        outfitSortBy,
+                        outfitSortDir,
+                        setOutfitSortBy,
+                        setOutfitSortDir
+                      )
+                    }
+                  />
+                </div>
+
+                {filteredAndSortedOutfits.length === 0 ? (
                   <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
                     <Shirt className="w-8 h-8 text-stone-300 mx-auto mb-3" />
                     <h2 className="text-lg font-medium mb-1">
@@ -2399,7 +2728,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {filteredOutfits.map((outfit) => {
+                    {filteredAndSortedOutfits.map((outfit) => {
                       const linkedPieces = (outfit.outfit_items || [])
                         .map((link) => itemsById[link.item_id])
                         .filter(Boolean);
@@ -2881,11 +3210,30 @@ export default function App() {
         {/* TRIPS TAB */}
         {activeTab === "trips" && !isPlanningTrip && (
           <div className="space-y-6 text-left">
-            <div className="flex items-center justify-between gap-4">
-              <h2 className="text-lg font-semibold">Your trips</h2>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search trips, cities, or dates..."
+                  value={tripSearch}
+                  onChange={(e) => setTripSearch(e.target.value)}
+                  className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-9 py-2 text-sm focus:outline-none focus:border-stone-900"
+                />
+                {tripSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setTripSearch("")}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
               <button
                 onClick={() => setIsPlanningTrip(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+                className="shrink-0 inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-700"
               >
                 <Luggage className="w-4 h-4" />
                 Plan a trip
@@ -2909,24 +3257,31 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-6">
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                    Upcoming trips
-                  </h3>
+                {/* Upcoming trips framed rectangle */}
+                <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between mb-3.5">
+                    <h2 className="text-sm font-semibold text-stone-900 tabular-nums">
+                      Upcoming trips · {upcomingTrips.length}
+                    </h2>
+                  </div>
                   {upcomingTrips.length === 0 ? (
-                    <p className="text-xs text-stone-400">No upcoming trips saved yet.</p>
+                    <p className="text-xs text-stone-400 py-3">
+                      {tripSearch.trim()
+                        ? "No upcoming trips match your search."
+                        : "No upcoming trips scheduled."}
+                    </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       {upcomingTrips.map((trip) => (
                         <div
                           key={trip.id}
-                          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col justify-between gap-2"
+                          className="rounded-xl border border-stone-200 bg-stone-50/70 p-4 flex flex-col justify-between gap-2"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <h4 className="text-sm font-semibold text-stone-900">
+                              <h3 className="text-sm font-semibold text-stone-900">
                                 {trip.title}
-                              </h4>
+                              </h3>
                               <p className="text-xs text-stone-500 mt-0.5">
                                 {trip.destinations.join(" · ")}
                               </p>
@@ -2950,24 +3305,33 @@ export default function App() {
                       ))}
                     </div>
                   )}
-                </div>
+                </section>
 
-                {pastTrips.length > 0 && (
-                  <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                      Past trips
-                    </h3>
+                {/* Past trips framed rectangle */}
+                <section className="rounded-2xl border border-stone-200 bg-stone-100/70 p-5">
+                  <div className="flex items-center justify-between mb-3.5">
+                    <h2 className="text-sm font-semibold text-stone-700 tabular-nums">
+                      Past trips · {pastTrips.length}
+                    </h2>
+                  </div>
+                  {pastTrips.length === 0 ? (
+                    <p className="text-xs text-stone-400 py-3">
+                      {tripSearch.trim()
+                        ? "No past trips match your search."
+                        : "Completed trips will appear here once their end date passes."}
+                    </p>
+                  ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                       {pastTrips.map((trip) => (
                         <div
                           key={trip.id}
-                          className="rounded-2xl border border-stone-200 bg-stone-50 p-5 flex flex-col justify-between gap-2"
+                          className="rounded-xl border border-stone-200 bg-white/80 p-4 flex flex-col justify-between gap-2"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <h4 className="text-sm font-semibold text-stone-700">
+                              <h3 className="text-sm font-semibold text-stone-700">
                                 {trip.title}
-                              </h4>
+                              </h3>
                               <p className="text-xs text-stone-500 mt-0.5">
                                 {trip.destinations.join(" · ")}
                               </p>
@@ -2990,8 +3354,8 @@ export default function App() {
                         </div>
                       ))}
                     </div>
-                  </div>
-                )}
+                  )}
+                </section>
               </div>
             )}
           </div>
@@ -3434,7 +3798,7 @@ export default function App() {
                 />
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {CATEGORIES.map(({ name, emoji }) => (
+                {[{ name: "All", emoji: "✨" }, ...CATEGORIES].map(({ name, emoji }) => (
                   <button
                     key={name}
                     type="button"
