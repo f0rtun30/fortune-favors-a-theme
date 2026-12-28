@@ -18,6 +18,34 @@ const supabase = createClient(
   "https://vqeurlbwblcilicdjjbz.supabase.co",
   "sb_publishable_BpFZl3cIN_hnChNomMZvEA_IgtcraqY"
 );
+const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
+const IMAGEKIT_URL_ENDPOINT = "https://ik.imagekit.io/f0rtun3";
+
+async function uploadToImageKit(file) {
+  // 1. Get a secure signature from your live Vercel serverless function
+  const authRes = await fetch("/api/imagekit-auth");
+  if (!authRes.ok) throw new Error("Failed to get ImageKit upload signature");
+  const { token, expire, signature } = await authRes.json();
+
+  // 2. Upload the photo straight to ImageKit
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("fileName", file.name || `closet-${Date.now()}.jpg`);
+  formData.append("publicKey", IMAGEKIT_PUBLIC_KEY);
+  formData.append("signature", signature);
+  formData.append("expire", expire);
+  formData.append("token", token);
+  formData.append("folder", "/closet");
+
+  const uploadRes = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!uploadRes.ok) throw new Error("ImageKit upload failed");
+  const data = await uploadRes.json();
+  return data.url; // The live hosted photo URL
+}
 
 const CATEGORIES = [
   "All",
@@ -73,6 +101,7 @@ export default function App() {
     image_url: "",
   });
   const [savingItem, setSavingItem] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   // Collage Builder state
   const [canvasItems, setCanvasItems] = useState([]);
@@ -773,6 +802,33 @@ export default function App() {
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
             </div>
+            <div className="flex items-center gap-2">
+  <label className="inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50">
+    {uploading ? "Uploading…" : "Upload Photo"}
+    <input
+      type="file"
+      accept="image/*"
+      className="hidden"
+      disabled={uploading}
+      onChange={async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+          setUploading(true);
+          const url = await uploadToImageKit(file);
+          setNewItem((prev) => ({ ...prev, image_url: url }));
+        } catch (err) {
+          alert("Upload failed: " + err.message);
+        } finally {
+          setUploading(false);
+        }
+      }}
+    />
+  </label>
+  {newItem.image_url && (
+    <span className="text-xs text-emerald-700 font-medium">Photo ready ✓</span>
+  )}
+</div>
 
             <div>
               <label className="block text-xs font-medium text-stone-600 mb-1">
