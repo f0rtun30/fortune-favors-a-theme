@@ -1,33 +1,28 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Sparkles,
   Plus,
   X,
   Trash2,
-  Check,
-  Layers,
-  Grid,
-  Bookmark,
+  Pencil,
   MapPin,
   Search,
-  Database,
-  RefreshCw,
+  Upload,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
+
 const supabase = createClient(
   "https://vqeurlbwblcilicdjjbz.supabase.co",
   "sb_publishable_BpFZl3cIN_hnChNomMZvEA_IgtcraqY"
 );
+
 const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
-const IMAGEKIT_URL_ENDPOINT = "https://ik.imagekit.io/f0rtun3";
 
 async function uploadToImageKit(file) {
-  // 1. Get a secure signature from your live Vercel serverless function
   const authRes = await fetch("/api/imagekit-auth");
-  if (!authRes.ok) throw new Error("Failed to get ImageKit upload signature");
+  if (!authRes.ok) throw new Error("Failed to get upload signature");
   const { token, expire, signature } = await authRes.json();
 
-  // 2. Upload the photo straight to ImageKit
   const formData = new FormData();
   formData.append("file", file);
   formData.append("fileName", file.name || `closet-${Date.now()}.jpg`);
@@ -42,34 +37,79 @@ async function uploadToImageKit(file) {
     body: formData,
   });
 
-  if (!uploadRes.ok) throw new Error("ImageKit upload failed");
+  if (!uploadRes.ok) throw new Error("Photo upload failed");
   const data = await uploadRes.json();
-  return data.url; // The live hosted photo URL
+  return data.url;
+}
+
+// Custom Icons
+function HangerIcon({ className = "w-4 h-4" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M12 6a2 2 0 1 0-2-2" />
+      <path d="M12 6v2.2L3.6 15a1.8 1.8 0 0 0 1.1 3.2h14.6a1.8 1.8 0 0 0 1.1-3.2L12 8.2" />
+    </svg>
+  );
+}
+
+function OutfitIcon({ className = "w-4 h-4" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <path d="M9 3h6l2.5 2.5-1.7 2-1.3-1V11h-5V6.5l-1.3 1-1.7-2L9 3Z" />
+      <path d="M9.5 13h5l1 8h-2.5L12 16l-1 5H8.5l1-8Z" />
+    </svg>
+  );
+}
+
+function CollageGridIcon({ className = "w-4 h-4" }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+    >
+      <rect x="3" y="3" width="18" height="18" rx="4" />
+      <line x1="12" y1="3" x2="12" y2="21" />
+      <line x1="3" y1="15.5" x2="12" y2="15.5" />
+      <line x1="12" y1="9" x2="21" y2="9" />
+    </svg>
+  );
 }
 
 const CATEGORIES = [
-  "All",
-  "Tops",
-  "Bottoms",
-  "Dresses",
-  "Jumpsuits",
-  "Outerwear",
-  "Shoes",
-  "Bags",
-  "Glasses",
-  "Accessories",
+  { name: "All", emoji: "✨" },
+  { name: "Tops", emoji: "👕" },
+  { name: "Bottoms", emoji: "👖" },
+  { name: "Dresses", emoji: "👗" },
+  { name: "Jumpsuits", emoji: "🩱" },
+  { name: "Outerwear", emoji: "🧥" },
+  { name: "Shoes", emoji: "👟" },
+  { name: "Bags", emoji: "👜" },
+  { name: "Glasses", emoji: "🕶️" },
+  { name: "Accessories", emoji: "💍" },
 ];
 
 const CORE_SLOTS = ["Tops", "Bottoms", "Shoes", "Bags", "Glasses", "Accessories"];
-
-const OCCASION_STYLES = {
-  Casual: "bg-sky-100 text-sky-800",
-  Dressy: "bg-amber-100 text-amber-800",
-  "All-day standing": "bg-teal-100 text-teal-800",
-  "Small bag": "bg-indigo-100 text-indigo-800",
-  "Closed-toe": "bg-slate-200 text-slate-800",
-  Comfy: "bg-rose-100 text-rose-800",
-};
 
 const STATUS_STYLES = {
   Owned: "bg-emerald-100 text-emerald-800",
@@ -77,8 +117,29 @@ const STATUS_STYLES = {
   Wishlist: "bg-purple-100 text-purple-800",
 };
 
+const AESTHETIC_TITLE_POOLS = {
+  Y2K: ["Chrome Dreams", "Silver Rush", "After Dark"],
+  Cybergrime: ["Neon Static", "Street Wire", "Night Circuit"],
+  Western: ["Desert Rodeo", "Dust & Silver", "Midnight Ranch"],
+  Preppy: ["Campus Club", "Crisp Classic", "Weekend Edit"],
+  Mod: ["60s Sharp", "Clean Cut", "Studio Shift"],
+  Whimsigoth: ["Velvet Moon", "Midnight Garden", "Dark Romance"],
+  Moto: ["Leather Run", "Midnight Ride", "Fast Lane"],
+};
+
+const EMPTY_ITEM = {
+  name: "",
+  category: "Tops",
+  status: "Owned",
+  color_family: "Blue",
+  color_name: "",
+  undertone: "Cool",
+  aesthetics: ["Y2K"],
+  image_url: "",
+};
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState("closet"); // closet | collage | outfits | trip
+  const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | collage | trip
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -88,31 +149,23 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
 
-  // Add Item Modal state
-  const [addModalOpen, setAddModalOpen] = useState(false);
-  const [newItem, setNewItem] = useState({
-    name: "",
-    category: "Tops",
-    status: "Owned",
-    color_family: "Blue",
-    color_name: "",
-    undertone: "Cool",
-    aesthetics_input: "Y2K",
-    image_url: "",
-  });
+  // Add / Edit Item Modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingItemId, setEditingItemId] = useState(null);
+  const [itemForm, setItemForm] = useState(EMPTY_ITEM);
+  const [aestheticDraft, setAestheticDraft] = useState("");
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
 
-  // Collage Builder state
+  // Style a Look state
   const [canvasItems, setCanvasItems] = useState([]);
   const [outfitName, setOutfitName] = useState("");
   const [targetAesthetic, setTargetAesthetic] = useState("Y2K");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
 
-  // Load items & outfits from Supabase
-  const fetchCloset = async () => {
-    setLoading(true);
+  const fetchCloset = useCallback(async (showSpinner = true) => {
+    if (showSpinner) setLoading(true);
     setDbError("");
     try {
       const { data: itemsData, error: itemsErr } = await supabase
@@ -132,60 +185,117 @@ export default function App() {
       setItems(itemsData || []);
       setOutfits(outfitsData || []);
     } catch (err) {
-      setDbError(err.message || "Could not connect to Supabase.");
+      setDbError(err.message || "Could not load your closet right now.");
     } finally {
-      setLoading(false);
+      if (showSpinner) setLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchCloset();
   }, []);
 
-  // Save a new item to Supabase
-  const handleAddItem = async (e) => {
+  // Initial load + automatic background refresh when returning to the tab
+  useEffect(() => {
+    fetchCloset(true);
+
+    const handleBackgroundSync = () => {
+      if (document.visibilityState === "visible") {
+        fetchCloset(false);
+      }
+    };
+
+    window.addEventListener("focus", handleBackgroundSync);
+    document.addEventListener("visibilitychange", handleBackgroundSync);
+    return () => {
+      window.removeEventListener("focus", handleBackgroundSync);
+      document.removeEventListener("visibilitychange", handleBackgroundSync);
+    };
+  }, [fetchCloset]);
+
+  const openAddModal = () => {
+    setEditingItemId(null);
+    setItemForm(EMPTY_ITEM);
+    setAestheticDraft("");
+    setModalOpen(true);
+  };
+
+  const openEditModal = (item) => {
+    setEditingItemId(item.id);
+    setItemForm({
+      name: item.name || "",
+      category: item.category || "Tops",
+      status: item.status || "Owned",
+      color_family: item.color_family || "Blue",
+      color_name: item.color_name || "",
+      undertone: item.undertone || "Neutral",
+      aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
+      image_url: item.image_url || "",
+    });
+    setAestheticDraft("");
+    setModalOpen(true);
+  };
+
+  const addAestheticTag = (raw) => {
+    const clean = raw.trim();
+    if (!clean) return;
+    setItemForm((prev) => {
+      if (prev.aesthetics.some((a) => a.toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      return { ...prev, aesthetics: [...prev.aesthetics, clean] };
+    });
+    setAestheticDraft("");
+  };
+
+  const removeAestheticTag = (tag) => {
+    setItemForm((prev) => ({
+      ...prev,
+      aesthetics: prev.aesthetics.filter((a) => a !== tag),
+    }));
+  };
+
+  const handleSaveItem = async (e) => {
     e.preventDefault();
-    if (!newItem.name.trim()) return;
+    if (!itemForm.name.trim()) return;
     setSavingItem(true);
     setDbError("");
 
-    const aestheticsArray = newItem.aesthetics_input
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const payload = {
+      name: itemForm.name.trim(),
+      category: itemForm.category,
+      status: itemForm.status,
+      color_family: itemForm.color_family,
+      color_name: itemForm.color_name.trim() || itemForm.color_family,
+      undertone: itemForm.undertone,
+      aesthetics: itemForm.aesthetics,
+      image_url: itemForm.image_url.trim() || null,
+    };
 
     try {
-      const { data, error } = await supabase
-        .from("items")
-        .insert([
-          {
-            name: newItem.name.trim(),
-            category: newItem.category,
-            status: newItem.status,
-            color_family: newItem.color_family,
-            color_name: newItem.color_name.trim() || newItem.color_family,
-            undertone: newItem.undertone,
-            aesthetics: aestheticsArray,
-            image_url: newItem.image_url.trim() || null,
-          },
-        ])
-        .select()
-        .single();
+      if (editingItemId) {
+        const { data, error } = await supabase
+          .from("items")
+          .update(payload)
+          .eq("id", editingItemId)
+          .select()
+          .single();
 
-      if (error) throw error;
+        if (error) throw error;
 
-      setItems((prev) => [data, ...prev]);
-      setAddModalOpen(false);
-      setNewItem({
-        name: "",
-        category: "Tops",
-        status: "Owned",
-        color_family: "Blue",
-        color_name: "",
-        undertone: "Cool",
-        aesthetics_input: "Y2K",
-        image_url: "",
-      });
+        setItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
+        setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
+      } else {
+        const { data, error } = await supabase
+          .from("items")
+          .insert([payload])
+          .select()
+          .single();
+
+        if (error) throw error;
+        setItems((prev) => [data, ...prev]);
+      }
+
+      setModalOpen(false);
+      setEditingItemId(null);
+      setItemForm(EMPTY_ITEM);
+      setAestheticDraft("");
     } catch (err) {
       setDbError(err.message || "Could not save item.");
     } finally {
@@ -193,19 +303,20 @@ export default function App() {
     }
   };
 
-  // Delete an item from Supabase
-  const handleDeleteItem = async (id) => {
+  const handleDeleteItem = async (item) => {
+    const confirmed = window.confirm(`Delete "${item.name}" from your closet?`);
+    if (!confirmed) return;
+
     try {
-      const { error } = await supabase.from("items").delete().eq("id", id);
+      const { error } = await supabase.from("items").delete().eq("id", item.id);
       if (error) throw error;
-      setItems((prev) => prev.filter((i) => i.id !== id));
-      setCanvasItems((prev) => prev.filter((i) => i.id !== id));
+      setItems((prev) => prev.filter((i) => i.id !== item.id));
+      setCanvasItems((prev) => prev.filter((i) => i.id !== item.id));
     } catch (err) {
       setDbError(err.message || "Could not delete item.");
     }
   };
 
-  // Save current collage outfit to Supabase
   const handleSaveOutfit = async () => {
     if (!outfitName.trim() || canvasItems.length === 0) return;
     setSavingOutfit(true);
@@ -234,7 +345,7 @@ export default function App() {
       const { error: joinErr } = await supabase.from("outfit_items").insert(joinRows);
       if (joinErr) throw joinErr;
 
-      await fetchCloset();
+      await fetchCloset(false);
       setOutfitName("");
       setActiveTab("outfits");
     } catch (err) {
@@ -275,6 +386,23 @@ export default function App() {
     return sorted[0]?.[0] || "Neutral";
   }, [canvasItems]);
 
+  const suggestedOutfitNames = useMemo(() => {
+    const pool = AESTHETIC_TITLE_POOLS[targetAesthetic] || [
+      "Main Event",
+      "Clean Edit",
+      "After Hours",
+    ];
+    const firstColor = canvasItems[0]?.color_name;
+    const dynamicThird = firstColor
+      ? `${targetAesthetic}: ${firstColor} Edit`
+      : `${targetAesthetic}: ${pool[2]}`;
+    return [
+      `${targetAesthetic}: ${pool[0]}`,
+      `${targetAesthetic}: ${pool[1]}`,
+      dynamicThird,
+    ];
+  }, [targetAesthetic, canvasItems]);
+
   const suggestedPieces = useMemo(() => {
     const missingSlots = CORE_SLOTS.filter((slot) => !filledCategories.has(slot));
     return missingSlots
@@ -310,35 +438,31 @@ export default function App() {
   };
 
   const navTabs = [
-    { id: "closet", label: "Closet", icon: Grid },
-    { id: "collage", label: "Collage builder", icon: Layers },
-    { id: "outfits", label: `Outfits (${outfits.length})`, icon: Bookmark },
+    { id: "closet", label: "Shop closet", icon: HangerIcon },
+    { id: "outfits", label: "Find outfit", icon: OutfitIcon },
+    { id: "collage", label: "Style a look", icon: CollageGridIcon },
     { id: "trip", label: "Trip planner", icon: MapPin },
   ];
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900 font-sans">
-      {/* Top Navigation Bar */}
+      {/* Sticky Header with Horizontal Scroll Nav on Mobile */}
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <button onClick={() => setActiveTab("closet")} className="text-left group">
-            <p className="text-[10px] uppercase tracking-[0.2em] text-stone-500 flex items-center gap-1.5">
-              <Database className="w-3 h-3 text-emerald-600" />
-              Supabase Connected · {items.length} items
-            </p>
-            <h1 className="text-xl font-semibold tracking-tight group-hover:text-stone-600 transition">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
+          <button onClick={() => setActiveTab("closet")} className="text-left group shrink-0">
+            <h1 className="text-lg sm:text-xl font-semibold tracking-tight group-hover:text-stone-600 transition">
               Fortune Favors a Theme
             </h1>
           </button>
 
-          <nav className="flex flex-wrap items-center gap-1.5">
+          <nav className="flex items-center gap-1.5 overflow-x-auto flex-nowrap pb-0.5 sm:pb-0 -mx-4 px-4 sm:mx-0 sm:px-0">
             {navTabs.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
               return (
                 <button
                   key={id}
                   onClick={() => setActiveTab(id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
+                  className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
                     active
                       ? "bg-stone-900 text-white"
                       : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
@@ -353,17 +477,17 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto p-6">
+      <main className="max-w-6xl mx-auto p-4 sm:p-6">
         {dbError && (
-          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-            <strong>Database message:</strong> {dbError}
+          <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 text-left">
+            <strong>Notice:</strong> {dbError}
           </div>
         )}
 
-        {/* CLOSET TAB */}
+        {/* SHOP CLOSET TAB */}
         {activeTab === "closet" && (
           <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5">
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -374,52 +498,44 @@ export default function App() {
                   className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-stone-900"
                 />
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={fetchCloset}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-2 text-sm font-medium text-stone-700 hover:bg-stone-100"
-                  title="Refresh from Supabase"
-                >
-                  <RefreshCw className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => setAddModalOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add item
-                </button>
-              </div>
+              <button
+                onClick={openAddModal}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+              >
+                <Plus className="w-4 h-4" />
+                Add item
+              </button>
             </div>
 
             <div className="flex flex-wrap gap-2 mb-6">
-              {CATEGORIES.map((cat) => (
+              {CATEGORIES.map(({ name, emoji }) => (
                 <button
-                  key={cat}
-                  onClick={() => setCategoryFilter(cat)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    categoryFilter === cat
+                  key={name}
+                  onClick={() => setCategoryFilter(name)}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
+                    categoryFilter === name
                       ? "bg-stone-900 text-white"
                       : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-100"
                   }`}
                 >
-                  {cat}
+                  <span>{emoji}</span>
+                  <span>{name}</span>
                 </button>
               ))}
             </div>
 
             {loading ? (
               <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
-                Loading your closet from Supabase...
+                Loading your closet...
               </div>
             ) : filteredItems.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
                 <p className="text-base font-medium mb-1">Your closet is ready!</p>
                 <p className="text-sm text-stone-500 mb-4">
-                  Click <strong>+ Add item</strong> above to save your very first real piece to Supabase.
+                  Click <strong>+ Add item</strong> above to save your very first piece.
                 </p>
                 <button
-                  onClick={() => setAddModalOpen(true)}
+                  onClick={openAddModal}
                   className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
                 >
                   <Plus className="w-4 h-4" />
@@ -434,7 +550,7 @@ export default function App() {
                   return (
                     <div
                       key={item.id}
-                      className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col justify-between"
+                      className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col justify-between text-left"
                     >
                       <div>
                         <div className="flex items-center justify-between mb-2">
@@ -443,14 +559,25 @@ export default function App() {
                           </span>
                           <div className="flex items-center gap-1.5">
                             <span
-                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${STATUS_STYLES[item.status] || "bg-stone-100 text-stone-700"}`}
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                STATUS_STYLES[item.status] || "bg-stone-100 text-stone-700"
+                              }`}
                             >
                               {item.status}
                             </span>
                             <button
-                              onClick={() => handleDeleteItem(item.id)}
-                              className="text-stone-300 hover:text-rose-600"
+                              onClick={() => openEditModal(item)}
+                              className="text-stone-400 hover:text-stone-900 p-0.5"
+                              title="Edit item"
+                              aria-label={`Edit ${item.name}`}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteItem(item)}
+                              className="text-stone-400 hover:text-rose-600 p-0.5"
                               title="Delete item"
+                              aria-label={`Delete ${item.name}`}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -492,7 +619,7 @@ export default function App() {
                             : "bg-stone-900 text-white hover:bg-stone-700"
                         }`}
                       >
-                        {onCanvas ? "In collage → View" : "+ Send to collage"}
+                        {onCanvas ? "In look → View" : "+ Add to look"}
                       </button>
                     </div>
                   );
@@ -502,13 +629,59 @@ export default function App() {
           </div>
         )}
 
-        {/* COLLAGE BUILDER TAB */}
+        {/* FIND OUTFIT TAB */}
+        {activeTab === "outfits" && (
+          <div>
+            {outfits.length === 0 ? (
+              <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
+                <OutfitIcon className="w-8 h-8 text-stone-300 mx-auto mb-3" />
+                <h2 className="text-lg font-medium mb-1">No saved outfits yet</h2>
+                <p className="text-sm text-stone-500 max-w-md mx-auto">
+                  Build an outfit in <strong>Style a look</strong>, give it a name, and click{" "}
+                  <strong>Save outfit</strong>!
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {outfits.map((outfit) => {
+                  const itemCount = outfit.outfit_items?.length || 0;
+                  return (
+                    <div
+                      key={outfit.id}
+                      className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm text-left"
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] uppercase tracking-wider text-stone-500">
+                          {outfit.status}
+                        </span>
+                        <span className="text-xs text-stone-500">{itemCount} pieces</span>
+                      </div>
+                      <h3 className="text-base font-medium">{outfit.name}</h3>
+                      <div className="flex flex-wrap gap-1 mt-2">
+                        {(outfit.aesthetics || []).map((a) => (
+                          <span
+                            key={a}
+                            className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
+                          >
+                            {a}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* STYLE A LOOK TAB */}
         {activeTab === "collage" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
-                  <Layers className="w-4 h-4 text-stone-500" />
+                  <CollageGridIcon className="w-4 h-4 text-stone-500" />
                   <h2 className="text-base font-medium">Current outfit canvas</h2>
                 </div>
                 <div className="flex items-center gap-3">
@@ -533,7 +706,7 @@ export default function App() {
                     onClick={() => setDrawerOpen(true)}
                     className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
                   >
-                    + Pick items from closet
+                    + Add items from closet
                   </button>
                 </div>
               ) : (
@@ -541,12 +714,12 @@ export default function App() {
                   {canvasItems.map((item) => (
                     <div
                       key={item.id}
-                      className="relative rounded-xl border border-stone-200 bg-stone-50 p-3 flex flex-col justify-between"
+                      className="relative rounded-xl border border-stone-200 bg-stone-50 p-3 flex flex-col justify-between text-left"
                     >
                       <button
                         onClick={() => removeFromCanvas(item.id)}
                         className="absolute top-2 right-2 rounded-full p-1 text-stone-400 hover:bg-stone-200 hover:text-stone-700"
-                        title="Remove from collage"
+                        title="Remove from look"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -571,27 +744,51 @@ export default function App() {
                 </div>
               )}
 
-              {/* Save Outfit Bar */}
-              <div className="mt-5 pt-4 border-t border-stone-200 flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  placeholder="Name this outfit (e.g., Y2K: Chrome Dreams)"
-                  value={outfitName}
-                  onChange={(e) => setOutfitName(e.target.value)}
-                  className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
-                />
-                <button
-                  disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
-                  onClick={handleSaveOutfit}
-                  className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
-                >
-                  {savingOutfit ? "Saving..." : "Save outfit"}
-                </button>
+              {/* Suggested Outfit Names (top 3 pills) + Save Outfit Bar */}
+              <div className="mt-5 pt-4 border-t border-stone-200 space-y-2.5 text-left">
+                <div>
+                  <p className="text-[11px] font-medium text-stone-500 mb-1.5">
+                    Suggested names (tap to use, or type your own)
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {suggestedOutfitNames.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => setOutfitName(suggestion)}
+                        className={`rounded-full px-3 py-1 text-xs font-medium border transition ${
+                          outfitName === suggestion
+                            ? "border-stone-900 bg-stone-900 text-white"
+                            : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                        }`}
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    placeholder="e.g., Y2K: Chrome dreams"
+                    value={outfitName}
+                    onChange={(e) => setOutfitName(e.target.value)}
+                    className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                  />
+                  <button
+                    disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
+                    onClick={handleSaveOutfit}
+                    className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
+                  >
+                    {savingOutfit ? "Saving..." : "Save outfit"}
+                  </button>
+                </div>
               </div>
             </div>
 
             {/* Smart Suggest Sidebar */}
-            <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col">
+            <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col text-left">
               <div className="flex items-center gap-2 mb-1">
                 <Sparkles className="w-4 h-4 text-amber-600" />
                 <h2 className="text-base font-medium">Complete this outfit</h2>
@@ -600,7 +797,9 @@ export default function App() {
                 Suggests missing slots matching your selected aesthetic and undertone.
               </p>
 
-              <label className="text-xs font-medium text-stone-600 mb-1">Target aesthetic</label>
+              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                Target aesthetic
+              </label>
               <select
                 value={targetAesthetic}
                 onChange={(e) => setTargetAesthetic(e.target.value)}
@@ -649,56 +848,11 @@ export default function App() {
           </div>
         )}
 
-        {/* OUTFITS TAB */}
-        {activeTab === "outfits" && (
-          <div>
-            {outfits.length === 0 ? (
-              <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
-                <Bookmark className="w-8 h-8 text-stone-300 mx-auto mb-3" />
-                <h2 className="text-lg font-medium mb-1">No saved outfits yet</h2>
-                <p className="text-sm text-stone-500 max-w-md mx-auto">
-                  Build an outfit in the <strong>Collage builder</strong>, give it a name, and click <strong>Save outfit</strong>!
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {outfits.map((outfit) => {
-                  const itemCount = outfit.outfit_items?.length || 0;
-                  return (
-                    <div
-                      key={outfit.id}
-                      className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm"
-                    >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] uppercase tracking-wider text-stone-500">
-                          {outfit.status}
-                        </span>
-                        <span className="text-xs text-stone-500">{itemCount} pieces</span>
-                      </div>
-                      <h3 className="text-base font-medium">{outfit.name}</h3>
-                      <div className="flex flex-wrap gap-1 mt-2">
-                        {(outfit.aesthetics || []).map((a) => (
-                          <span
-                            key={a}
-                            className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
-                          >
-                            {a}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
         {/* TRIP PLANNER TAB */}
         {activeTab === "trip" && (
           <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
             <MapPin className="w-8 h-8 text-stone-300 mx-auto mb-3" />
-            <h2 className="text-lg font-medium mb-1">Trip Planner</h2>
+            <h2 className="text-lg font-medium mb-1">Trip planner</h2>
             <p className="text-sm text-stone-500 max-w-md mx-auto">
               Once you add a few outfits and pieces, we'll wire up weather & occasion packing lists right here.
             </p>
@@ -706,56 +860,115 @@ export default function App() {
         )}
       </main>
 
-      {/* Add Item Modal */}
-      {addModalOpen && (
+      {/* Add / Edit Item Modal */}
+      {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form
-            onSubmit={handleAddItem}
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4"
+            onSubmit={handleSaveItem}
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4 text-left max-h-[92vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold">Add item to Supabase</h3>
+              <h3 className="text-lg font-semibold text-left">
+                {editingItemId ? "Edit item" : "Add item to closet"}
+              </h3>
               <button
                 type="button"
-                onClick={() => setAddModalOpen(false)}
+                onClick={() => setModalOpen(false)}
                 className="rounded-full p-1 hover:bg-stone-100"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
+            {/* Full-width Upload Photo button FIRST */}
+            <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3">
+              <label className="block text-left text-xs font-medium text-stone-700">
+                Photo
+              </label>
+              <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
+                <Upload className="w-4 h-4" />
+                {uploading ? "Uploading photo…" : "Upload photo"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={uploading}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      setUploading(true);
+                      const url = await uploadToImageKit(file);
+                      setItemForm((prev) => ({ ...prev, image_url: url }));
+                    } catch (err) {
+                      alert("Upload failed: " + err.message);
+                    } finally {
+                      setUploading(false);
+                    }
+                  }}
+                />
+              </label>
+
+              <input
+                type="url"
+                placeholder="Or paste photo URL from the web"
+                value={itemForm.image_url}
+                onChange={(e) => setItemForm({ ...itemForm, image_url: e.target.value })}
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+              />
+
+              {itemForm.image_url && (
+                <div className="flex items-center gap-3 pt-1">
+                  <img
+                    src={itemForm.image_url}
+                    alt="Preview"
+                    className="h-20 w-20 rounded-lg object-contain border border-stone-200 bg-white p-1"
+                  />
+                  <span className="text-xs text-emerald-700 font-medium">
+                    Photo ready ✓
+                  </span>
+                </div>
+              )}
+            </div>
+
             <div>
-              <label className="block text-xs font-medium text-stone-600 mb-1">Item name *</label>
+              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                Item name *
+              </label>
               <input
                 required
                 type="text"
                 placeholder="e.g., Silver metallic pleated mini skirt"
-                value={newItem.name}
-                onChange={(e) => setNewItem({ ...newItem, name: e.target.value })}
+                value={itemForm.name}
+                onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">Category</label>
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  Category
+                </label>
                 <select
-                  value={newItem.category}
-                  onChange={(e) => setNewItem({ ...newItem, category: e.target.value })}
+                  value={itemForm.category}
+                  onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 >
-                  {CATEGORIES.filter((c) => c !== "All").map((c) => (
-                    <option key={c} value={c}>
-                      {c}
+                  {CATEGORIES.filter((c) => c.name !== "All").map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.emoji} {c.name}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">Status</label>
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  Status
+                </label>
                 <select
-                  value={newItem.status}
-                  onChange={(e) => setNewItem({ ...newItem, status: e.target.value })}
+                  value={itemForm.status}
+                  onChange={(e) => setItemForm({ ...itemForm, status: e.target.value })}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 >
                   <option value="Owned">Owned</option>
@@ -767,20 +980,24 @@ export default function App() {
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">Color name</label>
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  Color name
+                </label>
                 <input
                   type="text"
-                  placeholder="e.g., Pewter, Plum, Cognac"
-                  value={newItem.color_name}
-                  onChange={(e) => setNewItem({ ...newItem, color_name: e.target.value })}
+                  placeholder="e.g., Pewter, plum, cognac"
+                  value={itemForm.color_name}
+                  onChange={(e) => setItemForm({ ...itemForm, color_name: e.target.value })}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">Undertone</label>
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  Undertone
+                </label>
                 <select
-                  value={newItem.undertone}
-                  onChange={(e) => setNewItem({ ...newItem, undertone: e.target.value })}
+                  value={itemForm.undertone}
+                  onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 >
                   <option value="Cool">Cool</option>
@@ -790,65 +1007,58 @@ export default function App() {
               </div>
             </div>
 
+            {/* Interactive pill tag input for Aesthetics */}
             <div>
-              <label className="block text-xs font-medium text-stone-600 mb-1">
-                Aesthetics (comma-separated)
+              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                Aesthetics
               </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {itemForm.aesthetics.map((tag) => (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
+                  >
+                    {tag}
+                    <button
+                      type="button"
+                      onClick={() => removeAestheticTag(tag)}
+                      className="text-stone-400 hover:text-stone-700"
+                      aria-label={`Remove ${tag}`}
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
               <input
                 type="text"
-                placeholder="e.g., Y2K, Western, Cybergrime"
-                value={newItem.aesthetics_input}
-                onChange={(e) => setNewItem({ ...newItem, aesthetics_input: e.target.value })}
-                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-              />
-            </div>
-            <div className="flex items-center gap-2">
-  <label className="inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50">
-    {uploading ? "Uploading…" : "Upload Photo"}
-    <input
-      type="file"
-      accept="image/*"
-      className="hidden"
-      disabled={uploading}
-      onChange={async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        try {
-          setUploading(true);
-          const url = await uploadToImageKit(file);
-          setNewItem((prev) => ({ ...prev, image_url: url }));
-        } catch (err) {
-          alert("Upload failed: " + err.message);
-        } finally {
-          setUploading(false);
-        }
-      }}
-    />
-  </label>
-  {newItem.image_url && (
-    <span className="text-xs text-emerald-700 font-medium">Photo ready ✓</span>
-  )}
-</div>
-
-            <div>
-              <label className="block text-xs font-medium text-stone-600 mb-1">
-                ImageKit Photo URL (optional)
-              </label>
-              <input
-                type="url"
-                placeholder="https://ik.imagekit.io/f0rtun3/..."
-                value={newItem.image_url}
-                onChange={(e) => setNewItem({ ...newItem, image_url: e.target.value })}
+                placeholder="Type an aesthetic and press enter"
+                value={aestheticDraft}
+                onChange={(e) => setAestheticDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addAestheticTag(aestheticDraft);
+                  }
+                }}
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
             </div>
 
             <button
               type="submit"
-              disabled={savingItem}
+              disabled={savingItem || uploading}
               className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
             >
-              {savingItem ? "Saving to Supabase..." : "Save item"}
+              {savingItem
+                ? editingItemId
+                  ? "Saving changes..."
+                  : "Adding to closet..."
+                : uploading
+                ? "Uploading photo..."
+                : editingItemId
+                ? "Save changes"
+                : "Add to closet"}
             </button>
           </form>
         </div>
@@ -857,9 +1067,9 @@ export default function App() {
       {/* Slide-over drawer for Add more pieces */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
-          <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col">
+          <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3 mb-4">
-              <h3 className="text-base font-medium">Add pieces from closet</h3>
+              <h3 className="text-base font-medium">Add items from closet</h3>
               <button
                 onClick={() => setDrawerOpen(false)}
                 className="rounded-full p-1 hover:bg-stone-100"
