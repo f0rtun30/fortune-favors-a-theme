@@ -68,7 +68,8 @@ async function analyzeItemPhoto(imageUrl) {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || "Could not analyze photo");
+    const detail = err.details ? ` (${err.details})` : "";
+    throw new Error((err.error || "Could not analyze photo") + detail);
   }
   return res.json();
 }
@@ -335,13 +336,14 @@ const AESTHETIC_TITLE_POOLS = {
   Moto: ["Leather Run", "Midnight Ride", "Fast Lane"],
 };
 
+// All dropdowns start blank by default
 const EMPTY_PIECE = {
   name: "",
-  category: "Tops",
-  status: "Owned",
-  color_family: "Blue",
+  category: "",
+  status: "",
+  color_family: "",
   color_name: "",
-  undertone: "Cool",
+  undertone: "",
   aesthetics: [],
   occasions: [],
   image_url: "",
@@ -352,8 +354,8 @@ const STICKER_FILTER =
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | trips
-  const [isStylingLook, setIsStylingLook] = useState(false); // swap-in view inside Outfits
-  const [isPlanningTrip, setIsPlanningTrip] = useState(false); // swap-in view inside Trips
+  const [isStylingLook, setIsStylingLook] = useState(false);
+  const [isPlanningTrip, setIsPlanningTrip] = useState(false);
 
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
@@ -409,6 +411,7 @@ export default function App() {
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [autofillError, setAutofillError] = useState("");
 
   // Freeform Magazine-Cutout Collage state
   const [canvasItems, setCanvasItems] = useState([]);
@@ -475,6 +478,7 @@ export default function App() {
     setEditingItemId(null);
     setItemForm(EMPTY_PIECE);
     setAestheticDraft("");
+    setAutofillError("");
     setModalOpen(true);
   };
 
@@ -482,17 +486,43 @@ export default function App() {
     setEditingItemId(item.id);
     setItemForm({
       name: item.name || "",
-      category: item.category || "Tops",
-      status: item.status || "Owned",
-      color_family: item.color_family || "Blue",
+      category: item.category || "",
+      status: item.status || "",
+      color_family: item.color_family || "",
       color_name: item.color_name || "",
-      undertone: item.undertone || "Neutral",
+      undertone: item.undertone || "",
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
       occasions: Array.isArray(item.occasions) ? item.occasions : [],
       image_url: item.image_url || "",
     });
     setAestheticDraft("");
+    setAutofillError("");
     setModalOpen(true);
+  };
+
+  const runAutoFill = async (imageUrl) => {
+    if (!imageUrl) return;
+    setAutofillError("");
+    try {
+      setAnalyzing(true);
+      const data = await analyzeItemPhoto(imageUrl);
+      setItemForm((prev) => ({
+        ...prev,
+        name: data.name || prev.name,
+        category: data.category || prev.category,
+        color_family: data.color_family || prev.color_family,
+        color_name: data.color_name || prev.color_name,
+        undertone: data.undertone || prev.undertone,
+        aesthetics:
+          Array.isArray(data.aesthetics) && data.aesthetics.length
+            ? data.aesthetics
+            : prev.aesthetics,
+      }));
+    } catch (err) {
+      setAutofillError(err.message || "Autofill failed");
+    } finally {
+      setAnalyzing(false);
+    }
   };
 
   const addAestheticTag = (raw) => {
@@ -534,11 +564,11 @@ export default function App() {
 
     const payload = {
       name: itemForm.name.trim(),
-      category: itemForm.category,
-      status: itemForm.status,
-      color_family: itemForm.color_family,
-      color_name: itemForm.color_name.trim() || itemForm.color_family,
-      undertone: itemForm.undertone,
+      category: itemForm.category || null,
+      status: itemForm.status || "Owned",
+      color_family: itemForm.color_family || null,
+      color_name: itemForm.color_name.trim() || itemForm.color_family || null,
+      undertone: itemForm.undertone || null,
       aesthetics: itemForm.aesthetics,
       occasions: itemForm.occasions,
       image_url: itemForm.image_url.trim() || null,
@@ -571,6 +601,7 @@ export default function App() {
       setEditingItemId(null);
       setItemForm(EMPTY_PIECE);
       setAestheticDraft("");
+      setAutofillError("");
     } catch (err) {
       setDbError(err.message || "Could not save piece.");
     } finally {
@@ -996,7 +1027,6 @@ export default function App() {
       ? "bg-stone-800"
       : "bg-[#f6f1ea]";
 
-  // 3 short noun-based tabs that fit side-by-side on mobile
   const navTabs = [
     { id: "closet", label: "Closet", icon: HangerIcon },
     { id: "outfits", label: "Outfits", icon: Shirt },
@@ -2256,26 +2286,34 @@ export default function App() {
 
               <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
                 <Upload className="w-4 h-4" />
-                {uploading ? "Uploading photo…" : "Upload photo"}
+                {uploading
+                  ? "Uploading photo…"
+                  : analyzing
+                  ? "Autofilling details…"
+                  : "Upload photo"}
                 <input
                   type="file"
                   accept="image/*"
                   className="hidden"
-                  disabled={uploading}
+                  disabled={uploading || analyzing}
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
                     try {
                       setUploading(true);
-                      const url = await uploadToImageKit(file);
+                      setAutofillError("");
+                      const rawUrl = await uploadToImageKit(file);
+                      const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
                       setItemForm((prev) => ({
                         ...prev,
-                        image_url: removeBgOnUpload ? withTransparentBg(url) : url,
+                        image_url: finalUrl,
                       }));
-                    } catch (err) {
-                      alert("Upload failed: " + err.message);
-                    } finally {
                       setUploading(false);
+                      // Run autofill automatically right after upload finishes
+                      await runAutoFill(finalUrl);
+                    } catch (err) {
+                      setUploading(false);
+                      setAutofillError("Upload failed: " + err.message);
                     }
                   }}
                 />
@@ -2290,49 +2328,30 @@ export default function App() {
               />
 
               {itemForm.image_url && (
-                <>
-                  <div className="flex items-center gap-3 pt-1">
-                    <img
-                      src={itemForm.image_url}
-                      alt="Preview"
-                      className="h-20 w-20 rounded-lg object-contain border border-stone-200 bg-white p-1"
-                    />
-                    <span className="text-xs text-emerald-700 font-medium">
-                      Photo ready ✓
-                    </span>
+                <div className="flex items-center gap-3 pt-1">
+                  <img
+                    src={itemForm.image_url}
+                    alt="Preview"
+                    className="h-20 w-20 rounded-lg object-contain border border-stone-200 bg-white p-1"
+                  />
+                  <div className="space-y-1">
+                    {analyzing ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs text-stone-600 font-medium">
+                        <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                        Analyzing photo…
+                      </span>
+                    ) : (
+                      <span className="text-xs text-emerald-700 font-medium">
+                        Photo ready ✓
+                      </span>
+                    )}
+                    {autofillError && (
+                      <p className="text-[11px] text-rose-600 leading-snug">
+                        {autofillError}
+                      </p>
+                    )}
                   </div>
-
-                  <button
-                    type="button"
-                    disabled={analyzing}
-                    onClick={async () => {
-                      try {
-                        setAnalyzing(true);
-                        const data = await analyzeItemPhoto(itemForm.image_url);
-                        setItemForm((prev) => ({
-                          ...prev,
-                          name: data.name || prev.name,
-                          category: data.category || prev.category,
-                          color_family: data.color_family || prev.color_family,
-                          color_name: data.color_name || prev.color_name,
-                          undertone: data.undertone || prev.undertone,
-                          aesthetics:
-                            Array.isArray(data.aesthetics) && data.aesthetics.length
-                              ? data.aesthetics
-                              : prev.aesthetics,
-                        }));
-                      } catch (err) {
-                        alert("Autofill failed: " + err.message);
-                      } finally {
-                        setAnalyzing(false);
-                      }
-                    }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-3 py-2 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {analyzing ? "Analyzing photo…" : "Autofill details"}
-                  </button>
-                </>
+                </div>
               )}
             </div>
 
@@ -2358,8 +2377,9 @@ export default function App() {
                 <select
                   value={itemForm.category}
                   onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                 >
+                  <option value="">Select category…</option>
                   {CATEGORIES.filter((c) => c.name !== "All").map((c) => (
                     <option key={c.name} value={c.name}>
                       {c.emoji} {c.name}
@@ -2374,8 +2394,9 @@ export default function App() {
                 <select
                   value={itemForm.status}
                   onChange={(e) => setItemForm({ ...itemForm, status: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                 >
+                  <option value="">Select status…</option>
                   <option value="Owned">Owned</option>
                   <option value="Purchased">Purchased</option>
                   <option value="Wishlist">Wishlist</option>
@@ -2391,8 +2412,9 @@ export default function App() {
                 <select
                   value={itemForm.color_family}
                   onChange={(e) => setItemForm({ ...itemForm, color_family: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                 >
+                  <option value="">Select color…</option>
                   {COLOR_FAMILY_DATA.map(({ name }) => (
                     <option key={name} value={name}>
                       {name}
@@ -2421,8 +2443,9 @@ export default function App() {
               <select
                 value={itemForm.undertone}
                 onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
-                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
               >
+                <option value="">Select undertone…</option>
                 <option value="Cool">Cool</option>
                 <option value="Warm">Warm</option>
                 <option value="Neutral">Neutral</option>
