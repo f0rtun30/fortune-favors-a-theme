@@ -256,7 +256,6 @@ function FabricSwatch({ shades, isMetallic = false, size = 22 }) {
   );
 }
 
-// Reusable icon button with a crisp hover tooltip
 function ActionIcon({ label, onClick, className = "", children }) {
   return (
     <div className="relative group/tip flex items-center justify-center">
@@ -376,7 +375,7 @@ const STICKER_FILTER =
   "drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 6px 14px rgba(24,24,27,0.18))";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | trips
+  const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
   const [isStylingLook, setIsStylingLook] = useState(false);
   const [isPlanningTrip, setIsPlanningTrip] = useState(false);
@@ -387,10 +386,8 @@ export default function App() {
   const [dbError, setDbError] = useState("");
   const [formError, setFormError] = useState("");
 
-  // Quick Info modal for a piece
   const [detailItem, setDetailItem] = useState(null);
 
-  // Favorites & Archived (synced via localStorage immediately)
   const [favoriteIds, setFavoriteIds] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_favorites");
@@ -427,16 +424,44 @@ export default function App() {
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const archivedSet = useMemo(() => new Set(archivedIds), [archivedIds]);
 
-  const toggleFavorite = (itemId) => {
+  const toggleFavorite = async (itemId) => {
+    const nextVal = !favoriteSet.has(itemId);
     setFavoriteIds((prev) =>
-      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+      nextVal ? [...prev, itemId] : prev.filter((id) => id !== itemId)
     );
+    setItems((prev) =>
+      prev.map((i) => (i.id === itemId ? { ...i, is_favorite: nextVal } : i))
+    );
+
+    const { error } = await supabase
+      .from("items")
+      .update({ is_favorite: nextVal })
+      .eq("id", itemId);
+
+    if (error) {
+      setDbError(error.message || "Could not update favorite.");
+      fetchCloset(false);
+    }
   };
 
-  const toggleArchive = (itemId) => {
+  const toggleArchive = async (itemId) => {
+    const nextVal = !archivedSet.has(itemId);
     setArchivedIds((prev) =>
-      prev.includes(itemId) ? prev.filter((id) => id !== itemId) : [...prev, itemId]
+      nextVal ? [...prev, itemId] : prev.filter((id) => id !== itemId)
     );
+    setItems((prev) =>
+      prev.map((i) => (i.id === itemId ? { ...i, is_archived: nextVal } : i))
+    );
+
+    const { error } = await supabase
+      .from("items")
+      .update({ is_archived: nextVal })
+      .eq("id", itemId);
+
+    if (error) {
+      setDbError(error.message || "Could not update archive status.");
+      fetchCloset(false);
+    }
   };
 
   // Closet filters
@@ -539,7 +564,16 @@ export default function App() {
 
       if (outfitsErr) throw outfitsErr;
 
-      setItems(itemsData || []);
+      const loadedItems = itemsData || [];
+      setItems(loadedItems);
+
+      if (loadedItems.some((i) => typeof i.is_favorite === "boolean")) {
+        setFavoriteIds(loadedItems.filter((i) => i.is_favorite).map((i) => i.id));
+      }
+      if (loadedItems.some((i) => typeof i.is_archived === "boolean")) {
+        setArchivedIds(loadedItems.filter((i) => i.is_archived).map((i) => i.id));
+      }
+
       setOutfits(outfitsData || []);
 
       const { data: tripsData, error: tripsErr } = await supabase
@@ -647,7 +681,7 @@ export default function App() {
       undertone: item.undertone || "",
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
       occasions: Array.isArray(item.occasions) ? item.occasions : [],
-      image_url: "", // leave blank so user uploads the alternate color photo
+      image_url: "",
     });
     setAestheticDraft("");
     setAutofillError("");
@@ -740,6 +774,7 @@ export default function App() {
     }
 
     setSavingItem(true);
+    const existing = editingItemId ? items.find((i) => i.id === editingItemId) : null;
 
     const payload = {
       name: itemForm.name.trim(),
@@ -751,6 +786,8 @@ export default function App() {
       aesthetics: itemForm.aesthetics,
       occasions: itemForm.occasions,
       image_url: itemForm.image_url.trim(),
+      is_favorite: existing ? Boolean(existing.is_favorite) : favoriteSet.has(editingItemId),
+      is_archived: existing ? Boolean(existing.is_archived) : archivedSet.has(editingItemId),
     };
 
     try {
@@ -1407,7 +1444,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900 font-sans">
-      {/* Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
@@ -1445,10 +1481,9 @@ export default function App() {
           </div>
         )}
 
-        {/* CLOSET TAB — Browse Pieces */}
+        {/* CLOSET TAB */}
         {activeTab === "closet" && !isAddingPiece && (
           <div>
-            {/* Full-width search bar spanning cleanly up to the Add piece button */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1480,7 +1515,6 @@ export default function App() {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Left Filter Sidebar */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -1497,7 +1531,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Quick toggles for Favorites & Archived */}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -1639,7 +1672,6 @@ export default function App() {
                 </div>
               </aside>
 
-              {/* Closet Grid — Clean Visual Cards */}
               <div className="flex-1 w-full min-w-0">
                 {loading ? (
                   <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
@@ -1692,7 +1724,6 @@ export default function App() {
                           }`}
                         >
                           <div>
-                            {/* Clickable, completely unobstructed photo opens Quick Info */}
                             <button
                               type="button"
                               onClick={() => setDetailItem(item)}
@@ -1753,60 +1784,68 @@ export default function App() {
                               {onCanvas ? "View in draft" : "+ Add to look"}
                             </button>
 
-{/* Balanced 5-icon bottom toolbar: Delete, Archive, Favorite, Details, Edit */}
-<div className="flex items-center justify-between pt-0.5 px-0.5">
-  <ActionIcon
-    label="Delete"
-    onClick={() => handleDeleteItem(item)}
-    className="text-stone-400 hover:text-rose-600 hover:bg-rose-50"
-  >
-    <Trash2 className="w-3.5 h-3.5" />
-  </ActionIcon>
+                            {/* 5-icon toolbar: Delete, Archive, Favorite, Details, Edit */}
+                            <div className="flex items-center justify-between pt-0.5 px-0.5">
+                              <ActionIcon
+                                label="Delete"
+                                onClick={() => handleDeleteItem(item)}
+                                className="text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </ActionIcon>
 
-  <ActionIcon
-    label={isArchived ? "Unarchive" : "Archive"}
-    onClick={() => toggleArchive(item.id)}
-    className={
-      isArchived
-        ? "text-amber-700 bg-amber-50"
-        : "text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-    }
-  >
-    <Archive className="w-3.5 h-3.5" />
-  </ActionIcon>
+                              <ActionIcon
+                                label={isArchived ? "Unarchive" : "Archive"}
+                                onClick={() => toggleArchive(item.id)}
+                                className={
+                                  isArchived
+                                    ? "text-amber-700 bg-amber-50"
+                                    : "text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                                }
+                              >
+                                <Archive className="w-3.5 h-3.5" />
+                              </ActionIcon>
 
-  <ActionIcon
-    label={isFav ? "Unfavorite" : "Favorite"}
-    onClick={() => toggleFavorite(item.id)}
-    className={
-      isFav
-        ? "text-rose-500 bg-rose-50"
-        : "text-stone-400 hover:text-rose-500 hover:bg-rose-50"
-    }
-  >
-    <Heart className={`w-3.5 h-3.5 ${isFav ? "fill-rose-500" : ""}`} />
-  </ActionIcon>
+                              <ActionIcon
+                                label={isFav ? "Unfavorite" : "Favorite"}
+                                onClick={() => toggleFavorite(item.id)}
+                                className={
+                                  isFav
+                                    ? "text-rose-500 bg-rose-50"
+                                    : "text-stone-400 hover:text-rose-500 hover:bg-rose-50"
+                                }
+                              >
+                                <Heart className={`w-3.5 h-3.5 ${isFav ? "fill-rose-500" : ""}`} />
+                              </ActionIcon>
 
-  <ActionIcon
-    label="Details"
-    onClick={() => setDetailItem(item)}
-    className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-  >
-    <Eye className="w-3.5 h-3.5" />
-  </ActionIcon>
+                              <ActionIcon
+                                label="Details"
+                                onClick={() => setDetailItem(item)}
+                                className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                              </ActionIcon>
 
-  <ActionIcon
-    label="Edit"
-    onClick={() => openEditPieceView(item)}
-    className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-  >
-    <Pencil className="w-3.5 h-3.5" />
-  </ActionIcon>
-</div>
-
+                              <ActionIcon
+                                label="Edit"
+                                onClick={() => openEditPieceView(item)}
+                                className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </ActionIcon>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
         )}
 
-        {/* CLOSET TAB — Swap-in Full-Width Add / Edit Piece Page */}
+        {/* ADD / EDIT PIECE SWAP-IN PAGE */}
         {activeTab === "closet" && isAddingPiece && (
           <div className="text-left">
             <div className="flex justify-start mb-4">
@@ -1834,7 +1873,6 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Left Column: Photo Upload & Preview */}
                 <div className="lg:col-span-5 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
                   <div className="flex items-center justify-between">
                     <label className="block text-left text-xs font-medium text-stone-700">
@@ -1958,7 +1996,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right Column: Piece Details */}
                 <div className="lg:col-span-7 space-y-4">
                   <div>
                     <label className="block text-left text-xs font-medium text-stone-600 mb-1">
@@ -2152,10 +2189,9 @@ export default function App() {
           </div>
         )}
 
-        {/* OUTFITS TAB (Browse Outfits) */}
+        {/* OUTFITS TAB */}
         {activeTab === "outfits" && !isStylingLook && (
           <div>
-            {/* Full-width search bar spanning cleanly up to the Style a look button */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2211,7 +2247,6 @@ export default function App() {
             )}
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Left Filter Sidebar */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -2340,7 +2375,6 @@ export default function App() {
                 </div>
               </aside>
 
-              {/* Outfits Grid */}
               <div className="flex-1 w-full min-w-0">
                 {filteredOutfits.length === 0 ? (
                   <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
@@ -2459,7 +2493,7 @@ export default function App() {
           </div>
         )}
 
-        {/* OUTFITS TAB — Swap-in Freeform Magazine-Cutout Board */}
+        {/* STYLE A LOOK BOARD */}
         {activeTab === "outfits" && isStylingLook && (
           <div>
             <div className="flex justify-start mb-4">
@@ -2844,7 +2878,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TRIPS TAB (Browse Trips) */}
+        {/* TRIPS TAB */}
         {activeTab === "trips" && !isPlanningTrip && (
           <div className="space-y-6 text-left">
             <div className="flex items-center justify-between gap-4">
@@ -2963,7 +2997,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TRIPS TAB — Swap-in Plan a Trip Form */}
+        {/* PLAN A TRIP SWAP-IN FORM */}
         {activeTab === "trips" && isPlanningTrip && (
           <div className="max-w-2xl mx-auto text-left">
             <div className="flex justify-start mb-4">
@@ -3145,7 +3179,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Quick Info / Piece Details Modal */}
+      {/* QUICK INFO / PIECE DETAILS MODAL */}
       {detailItem && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -3258,7 +3292,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Edit Outfit Modal */}
+      {/* EDIT OUTFIT MODAL */}
       {editingOutfit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <form
@@ -3374,7 +3408,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Slide-over drawer for Add pieces in Style a look */}
+      {/* DRAWER FOR ADDING PIECES IN STYLE A LOOK */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
           <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
