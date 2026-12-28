@@ -336,7 +336,6 @@ const AESTHETIC_TITLE_POOLS = {
   Moto: ["Leather Run", "Midnight Ride", "Fast Lane"],
 };
 
-// All dropdowns start blank by default
 const EMPTY_PIECE = {
   name: "",
   category: "",
@@ -354,8 +353,9 @@ const STICKER_FILTER =
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | trips
-  const [isStylingLook, setIsStylingLook] = useState(false);
-  const [isPlanningTrip, setIsPlanningTrip] = useState(false);
+  const [isAddingPiece, setIsAddingPiece] = useState(false); // swap-in view inside Closet
+  const [isStylingLook, setIsStylingLook] = useState(false); // swap-in view inside Outfits
+  const [isPlanningTrip, setIsPlanningTrip] = useState(false); // swap-in view inside Trips
 
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
@@ -402,8 +402,7 @@ export default function App() {
     }
   }, [trips]);
 
-  // Add / Edit Piece Modal state
-  const [modalOpen, setModalOpen] = useState(false);
+  // Add / Edit Piece form state
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
   const [aestheticDraft, setAestheticDraft] = useState("");
@@ -470,19 +469,21 @@ export default function App() {
 
   const switchTab = (tabId) => {
     setActiveTab(tabId);
+    setIsAddingPiece(false);
     setIsStylingLook(false);
     setIsPlanningTrip(false);
   };
 
-  const openAddModal = () => {
+  const openAddPieceView = () => {
     setEditingItemId(null);
     setItemForm(EMPTY_PIECE);
     setAestheticDraft("");
     setAutofillError("");
-    setModalOpen(true);
+    setActiveTab("closet");
+    setIsAddingPiece(true);
   };
 
-  const openEditModal = (item) => {
+  const openEditPieceView = (item) => {
     setEditingItemId(item.id);
     setItemForm({
       name: item.name || "",
@@ -497,7 +498,8 @@ export default function App() {
     });
     setAestheticDraft("");
     setAutofillError("");
-    setModalOpen(true);
+    setActiveTab("closet");
+    setIsAddingPiece(true);
   };
 
   const runAutoFill = async (imageUrl) => {
@@ -562,16 +564,23 @@ export default function App() {
 
   const handleSaveItem = async (e) => {
     e.preventDefault();
-    if (!itemForm.name.trim()) return;
+    if (
+      !itemForm.name.trim() ||
+      !itemForm.category ||
+      !itemForm.status ||
+      !itemForm.color_family
+    ) {
+      return;
+    }
     setSavingItem(true);
     setDbError("");
 
     const payload = {
       name: itemForm.name.trim(),
-      category: itemForm.category || null,
-      status: itemForm.status || "Owned",
-      color_family: itemForm.color_family || null,
-      color_name: itemForm.color_name.trim() || itemForm.color_family || null,
+      category: itemForm.category,
+      status: itemForm.status,
+      color_family: itemForm.color_family,
+      color_name: itemForm.color_name.trim() || itemForm.color_family,
       undertone: itemForm.undertone || null,
       aesthetics: itemForm.aesthetics,
       occasions: itemForm.occasions,
@@ -601,7 +610,7 @@ export default function App() {
         setItems((prev) => [data, ...prev]);
       }
 
-      setModalOpen(false);
+      setIsAddingPiece(false);
       setEditingItemId(null);
       setItemForm(EMPTY_PIECE);
       setAestheticDraft("");
@@ -1077,8 +1086,8 @@ export default function App() {
           </div>
         )}
 
-        {/* CLOSET TAB */}
-        {activeTab === "closet" && (
+        {/* CLOSET TAB — Browse Pieces */}
+        {activeTab === "closet" && !isAddingPiece && (
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5">
               <div className="relative flex-1 max-w-md">
@@ -1092,7 +1101,7 @@ export default function App() {
                 />
               </div>
               <button
-                onClick={openAddModal}
+                onClick={openAddPieceView}
                 className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
               >
                 <Plus className="w-4 h-4" />
@@ -1250,7 +1259,7 @@ export default function App() {
                     </p>
                     {items.length === 0 ? (
                       <button
-                        onClick={openAddModal}
+                        onClick={openAddPieceView}
                         className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
                       >
                         <Plus className="w-4 h-4" />
@@ -1292,7 +1301,7 @@ export default function App() {
                                   {item.status}
                                 </span>
                                 <button
-                                  onClick={() => openEditModal(item)}
+                                  onClick={() => openEditPieceView(item)}
                                   className="text-stone-400 hover:text-stone-900 p-0.5"
                                   title="Edit piece"
                                   aria-label={`Edit ${item.name}`}
@@ -1320,7 +1329,8 @@ export default function App() {
 
                             <h3 className="text-sm font-medium leading-snug">{item.name}</h3>
                             <p className="text-xs text-stone-500 mt-1">
-                              {item.color_name || item.color_family} · {item.undertone}
+                              {item.color_name || item.color_family}
+                              {item.undertone ? ` · ${item.undertone}` : ""}
                             </p>
                             <div className="flex flex-wrap gap-1 mt-3">
                               {aes.map((a) => (
@@ -1355,6 +1365,315 @@ export default function App() {
                 )}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* CLOSET TAB — Swap-in Full-Width Add / Edit Piece Page */}
+        {activeTab === "closet" && isAddingPiece && (
+          <div className="text-left">
+            <div className="flex justify-start mb-4">
+              <button
+                type="button"
+                onClick={() => setIsAddingPiece(false)}
+                className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Back to closet
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveItem}
+              className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm"
+            >
+              <div className="flex items-center justify-between mb-5">
+                <h2 className="text-lg font-semibold">
+                  {editingItemId ? "Edit piece" : "Add piece to closet"}
+                </h2>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Left Column: Photo Upload & Preview */}
+                <div className="lg:col-span-5 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-left text-xs font-medium text-stone-700">
+                      Photo
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <span className="text-[11px] font-medium text-stone-600">
+                        Remove Background
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={removeBgOnUpload}
+                        onChange={(e) => setRemoveBgOnUpload(e.target.checked)}
+                        className="h-4 w-4 accent-stone-900 rounded"
+                      />
+                    </label>
+                  </div>
+
+                  <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
+                    <Upload className="w-4 h-4" />
+                    {uploading
+                      ? "Uploading photo…"
+                      : analyzing
+                      ? "Autofilling details…"
+                      : "Upload photo"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={uploading || analyzing}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        try {
+                          setUploading(true);
+                          setAutofillError("");
+                          const rawUrl = await uploadToImageKit(file);
+                          const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
+                          setItemForm((prev) => ({
+                            ...prev,
+                            image_url: finalUrl,
+                          }));
+                          setUploading(false);
+                          await runAutoFill(finalUrl);
+                        } catch (err) {
+                          setUploading(false);
+                          setAutofillError("Upload failed: " + err.message);
+                        }
+                      }}
+                    />
+                  </label>
+
+                  <input
+                    type="url"
+                    placeholder="Or paste photo URL from the web"
+                    value={itemForm.image_url}
+                    onChange={(e) => setItemForm({ ...itemForm, image_url: e.target.value })}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                  />
+
+                  <div className="rounded-xl border border-dashed border-stone-200 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                    {itemForm.image_url ? (
+                      <>
+                        <img
+                          src={itemForm.image_url}
+                          alt="Preview"
+                          className="max-h-60 w-auto object-contain"
+                        />
+                        <div className="mt-3 text-center space-y-1">
+                          {analyzing ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs text-stone-600 font-medium">
+                              <Sparkles className="w-3.5 h-3.5 animate-pulse" />
+                              Analyzing photo…
+                            </span>
+                          ) : (
+                            <span className="text-xs text-emerald-700 font-medium">
+                              Photo ready ✓
+                            </span>
+                          )}
+                          {autofillError && (
+                            <p className="text-[11px] text-rose-600 leading-snug">
+                              {autofillError}
+                            </p>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-center text-xs text-stone-400 space-y-1">
+                        <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
+                        <p>Photo preview will appear here</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right Column: Piece Details */}
+                <div className="lg:col-span-7 space-y-4">
+                  <div>
+                    <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                      Piece name *
+                    </label>
+                    <input
+                      required
+                      type="text"
+                      placeholder="e.g., Silver metallic pleated mini skirt"
+                      value={itemForm.name}
+                      onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
+                      className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Category *
+                      </label>
+                      <select
+                        required
+                        value={itemForm.category}
+                        onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Select category…</option>
+                        {CATEGORIES.filter((c) => c.name !== "All").map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.emoji} {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Status *
+                      </label>
+                      <select
+                        required
+                        value={itemForm.status}
+                        onChange={(e) => setItemForm({ ...itemForm, status: e.target.value })}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Select status…</option>
+                        <option value="Owned">Owned</option>
+                        <option value="Purchased">Purchased</option>
+                        <option value="Wishlist">Wishlist</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Color *
+                      </label>
+                      <select
+                        required
+                        value={itemForm.color_family}
+                        onChange={(e) => setItemForm({ ...itemForm, color_family: e.target.value })}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Select color…</option>
+                        {COLOR_FAMILY_DATA.map(({ name }) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Color name
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g., Violet, espresso"
+                        value={itemForm.color_name}
+                        onChange={(e) => setItemForm({ ...itemForm, color_name: e.target.value })}
+                        className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Undertone
+                      </label>
+                      <select
+                        value={itemForm.undertone}
+                        onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Select undertone…</option>
+                        <option value="Cool">Cool</option>
+                        <option value="Warm">Warm</option>
+                        <option value="Neutral">Neutral</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                      Aesthetics
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="Type an aesthetic and press enter"
+                      value={aestheticDraft}
+                      onChange={(e) => setAestheticDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addAestheticTag(aestheticDraft);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    />
+                    {itemForm.aesthetics.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {itemForm.aesthetics.map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
+                          >
+                            {tag}
+                            <button
+                              type="button"
+                              onClick={() => removeAestheticTag(tag)}
+                              className="text-stone-400 hover:text-stone-700"
+                              aria-label={`Remove ${tag}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
+                      Occasion & wearability
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {OCCASION_TAGS.map((tag) => {
+                        const selected = itemForm.occasions.includes(tag);
+                        return (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => toggleItemOccasion(tag)}
+                            className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
+                              selected
+                                ? "border-stone-900 bg-stone-900 text-white"
+                                : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                            }`}
+                          >
+                            {tag}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="pt-2">
+                    <button
+                      type="submit"
+                      disabled={savingItem || uploading}
+                      className="w-full sm:w-auto sm:min-w-[200px] rounded-lg bg-stone-900 px-6 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                    >
+                      {savingItem
+                        ? editingItemId
+                          ? "Saving changes..."
+                          : "Adding to closet..."
+                        : uploading
+                        ? "Uploading photo..."
+                        : editingItemId
+                        ? "Save changes"
+                        : "Add to closet"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
           </div>
         )}
 
@@ -2250,296 +2569,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Add / Edit Piece Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <form
-            onSubmit={handleSaveItem}
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4 text-left max-h-[92vh] overflow-y-auto"
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-left">
-                {editingItemId ? "Edit piece" : "Add piece to closet"}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="rounded-full p-1 hover:bg-stone-100"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3">
-              <div className="flex items-center justify-between">
-                <label className="block text-left text-xs font-medium text-stone-700">
-                  Photo
-                </label>
-                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                  <span className="text-[11px] font-medium text-stone-600">
-                    Remove Background
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={removeBgOnUpload}
-                    onChange={(e) => setRemoveBgOnUpload(e.target.checked)}
-                    className="h-4 w-4 accent-stone-900 rounded"
-                  />
-                </label>
-              </div>
-
-              <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
-                <Upload className="w-4 h-4" />
-                {uploading
-                  ? "Uploading photo…"
-                  : analyzing
-                  ? "Autofilling details…"
-                  : "Upload photo"}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={uploading || analyzing}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    try {
-                      setUploading(true);
-                      setAutofillError("");
-                      const rawUrl = await uploadToImageKit(file);
-                      const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
-                      setItemForm((prev) => ({
-                        ...prev,
-                        image_url: finalUrl,
-                      }));
-                      setUploading(false);
-                      // Run autofill automatically right after upload finishes
-                      await runAutoFill(finalUrl);
-                    } catch (err) {
-                      setUploading(false);
-                      setAutofillError("Upload failed: " + err.message);
-                    }
-                  }}
-                />
-              </label>
-
-              <input
-                type="url"
-                placeholder="Or paste photo URL from the web"
-                value={itemForm.image_url}
-                onChange={(e) => setItemForm({ ...itemForm, image_url: e.target.value })}
-                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
-              />
-
-              {itemForm.image_url && (
-                <div className="flex items-center gap-3 pt-1">
-                  <img
-                    src={itemForm.image_url}
-                    alt="Preview"
-                    className="h-20 w-20 rounded-lg object-contain border border-stone-200 bg-white p-1"
-                  />
-                  <div className="space-y-1">
-                    {analyzing ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs text-stone-600 font-medium">
-                        <Sparkles className="w-3.5 h-3.5 animate-pulse" />
-                        Analyzing photo…
-                      </span>
-                    ) : (
-                      <span className="text-xs text-emerald-700 font-medium">
-                        Photo ready ✓
-                      </span>
-                    )}
-                    {autofillError && (
-                      <p className="text-[11px] text-rose-600 leading-snug">
-                        {autofillError}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                Piece name *
-              </label>
-              <input
-                required
-                type="text"
-                placeholder="e.g., Silver metallic pleated mini skirt"
-                value={itemForm.name}
-                onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
-                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  Category
-                </label>
-                <select
-                  value={itemForm.category}
-                  onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">Select category…</option>
-                  {CATEGORIES.filter((c) => c.name !== "All").map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {c.emoji} {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  Status
-                </label>
-                <select
-                  value={itemForm.status}
-                  onChange={(e) => setItemForm({ ...itemForm, status: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">Select status…</option>
-                  <option value="Owned">Owned</option>
-                  <option value="Purchased">Purchased</option>
-                  <option value="Wishlist">Wishlist</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  Color
-                </label>
-                <select
-                  value={itemForm.color_family}
-                  onChange={(e) => setItemForm({ ...itemForm, color_family: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                >
-                  <option value="">Select color…</option>
-                  {COLOR_FAMILY_DATA.map(({ name }) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  Color name
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g., Espresso, pewter, plum"
-                  value={itemForm.color_name}
-                  onChange={(e) => setItemForm({ ...itemForm, color_name: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                Undertone
-              </label>
-              <select
-                value={itemForm.undertone}
-                onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
-                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-              >
-                <option value="">Select undertone…</option>
-                <option value="Cool">Cool</option>
-                <option value="Warm">Warm</option>
-                <option value="Neutral">Neutral</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                Aesthetics
-              </label>
-              <input
-                type="text"
-                placeholder="Type an aesthetic and press enter"
-                value={aestheticDraft}
-                onChange={(e) => setAestheticDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addAestheticTag(aestheticDraft);
-                  }
-                }}
-                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-              />
-              {itemForm.aesthetics.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {itemForm.aesthetics.map((tag) => (
-                    <span
-                      key={tag}
-                      className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
-                    >
-                      {tag}
-                      <button
-                        type="button"
-                        onClick={() => removeAestheticTag(tag)}
-                        className="text-stone-400 hover:text-stone-700"
-                        aria-label={`Remove ${tag}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div>
-              <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
-                Occasion & wearability
-              </label>
-              <div className="flex flex-wrap gap-1.5">
-                {OCCASION_TAGS.map((tag) => {
-                  const selected = itemForm.occasions.includes(tag);
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleItemOccasion(tag)}
-                      className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
-                        selected
-                          ? "border-stone-900 bg-stone-900 text-white"
-                          : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
-                      }`}
-                    >
-                      {tag}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={savingItem || uploading}
-              className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
-            >
-              {savingItem
-                ? editingItemId
-                  ? "Saving changes..."
-                  : "Adding to closet..."
-                : uploading
-                ? "Uploading photo..."
-                : editingItemId
-                ? "Save changes"
-                : "Add to closet"}
-            </button>
-          </form>
-        </div>
-      )}
-
-      {/* Slide-over drawer for Add more pieces */}
+      {/* Slide-over drawer for Add more pieces in Style a look */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
           <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
