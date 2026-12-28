@@ -42,6 +42,29 @@ async function uploadToImageKit(file) {
   return data.url;
 }
 
+// Adds transparent PNG background removal via your existing image CDN
+function withTransparentBg(url) {
+  if (!url) return url;
+  if (!url.includes("ik.imagekit.io")) return url;
+  if (url.includes("bgremove") || url.includes("bg-remove")) return url;
+  const separator = url.includes("?") ? "&" : "?";
+  return `${url}${separator}tr=e-bgremove,f-png`;
+}
+
+// Calls your Vercel serverless function to autofill name, category, color, undertone, aesthetics
+async function analyzeItemPhoto(imageUrl) {
+  const res = await fetch("/api/analyze-photo", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ imageUrl }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || "Could not analyze photo");
+  }
+  return res.json();
+}
+
 // Custom Icons
 function HangerIcon({ className = "w-4 h-4" }) {
   return (
@@ -156,6 +179,7 @@ export default function App() {
   const [aestheticDraft, setAestheticDraft] = useState("");
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
 
   // Style a Look state
   const [canvasItems, setCanvasItems] = useState([]);
@@ -918,16 +942,65 @@ export default function App() {
               />
 
               {itemForm.image_url && (
-                <div className="flex items-center gap-3 pt-1">
-                  <img
-                    src={itemForm.image_url}
-                    alt="Preview"
-                    className="h-20 w-20 rounded-lg object-contain border border-stone-200 bg-white p-1"
-                  />
-                  <span className="text-xs text-emerald-700 font-medium">
-                    Photo ready ✓
-                  </span>
-                </div>
+                <>
+                  <div className="flex items-center gap-3 pt-1">
+                    <img
+                      src={itemForm.image_url}
+                      alt="Preview"
+                      className="h-20 w-20 rounded-lg object-contain border border-stone-200 bg-white p-1"
+                    />
+                    <span className="text-xs text-emerald-700 font-medium">
+                      Photo ready ✓
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={analyzing}
+                      onClick={async () => {
+                        try {
+                          setAnalyzing(true);
+                          const data = await analyzeItemPhoto(itemForm.image_url);
+                          setItemForm((prev) => ({
+                            ...prev,
+                            name: data.name || prev.name,
+                            category: data.category || prev.category,
+                            color_name: data.color_name || prev.color_name,
+                            undertone: data.undertone || prev.undertone,
+                            aesthetics:
+                              Array.isArray(data.aesthetics) && data.aesthetics.length
+                                ? data.aesthetics
+                                : prev.aesthetics,
+                          }));
+                        } catch (err) {
+                          alert("Autofill failed: " + err.message);
+                        } finally {
+                          setAnalyzing(false);
+                        }
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-3 py-2 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {analyzing ? "Analyzing photo…" : "Autofill details"}
+                    </button>
+
+                    {itemForm.image_url.includes("ik.imagekit.io") && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setItemForm((prev) => ({
+                            ...prev,
+                            image_url: withTransparentBg(prev.image_url),
+                          }))
+                        }
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                      >
+                        Remove background
+                      </button>
+                    )}
+                  </div>
+                </>
               )}
             </div>
 
