@@ -373,6 +373,7 @@ export default function App() {
   const [outfitUndertoneFilter, setOutfitUndertoneFilter] = useState("All");
   const [outfitStatusFilter, setOutfitStatusFilter] = useState("All");
   const [outfitOccasionFilter, setOutfitOccasionFilter] = useState("All");
+  const [outfitPieceFilterId, setOutfitPieceFilterId] = useState(null);
 
   // Edit Outfit modal state
   const [editingOutfit, setEditingOutfit] = useState(null);
@@ -496,6 +497,21 @@ export default function App() {
       document.removeEventListener("visibilitychange", handleBackgroundSync);
     };
   }, [fetchCloset]);
+
+  const clearDraft = () => {
+    setCanvasItems([]);
+    setLayouts({});
+    setSelectedId(null);
+    setOutfitName("");
+  };
+
+  const handleBackFromStyling = () => {
+    if (canvasItems.length > 0) {
+      if (!window.confirm("Discard this unsaved look?")) return;
+      clearDraft();
+    }
+    setIsStylingLook(false);
+  };
 
   const switchTab = (tabId) => {
     setActiveTab(tabId);
@@ -715,8 +731,7 @@ export default function App() {
       if (joinErr) throw joinErr;
 
       await fetchCloset(false);
-      setOutfitName("");
-      setSelectedId(null);
+      clearDraft();
       setIsStylingLook(false);
       setActiveTab("outfits");
     } catch (err) {
@@ -904,6 +919,21 @@ export default function App() {
     return map;
   }, [items]);
 
+  // Map each item ID -> array of saved outfits it belongs to
+  const outfitCountByItemId = useMemo(() => {
+    const counts = {};
+    outfits.forEach((o) => {
+      const seen = new Set();
+      (o.outfit_items || []).forEach((link) => {
+        if (!seen.has(link.item_id)) {
+          seen.add(link.item_id);
+          counts[link.item_id] = (counts[link.item_id] || 0) + 1;
+        }
+      });
+    });
+    return counts;
+  }, [outfits]);
+
   const availableOutfitAesthetics = useMemo(() => {
     const set = new Set();
     outfits.forEach((o) => {
@@ -971,6 +1001,10 @@ export default function App() {
         .map((link) => itemsById[link.item_id])
         .filter(Boolean);
 
+      const matchesPiece =
+        !outfitPieceFilterId ||
+        (outfit.outfit_items || []).some((link) => link.item_id === outfitPieceFilterId);
+
       const normalizedStatus =
         outfit.status === "Complete" ? "Completed" : outfit.status;
       const matchesStatus =
@@ -1008,6 +1042,7 @@ export default function App() {
         );
 
       return (
+        matchesPiece &&
         matchesStatus &&
         matchesAesthetic &&
         matchesColor &&
@@ -1018,6 +1053,7 @@ export default function App() {
     });
   }, [
     outfits,
+    outfitPieceFilterId,
     outfitSearch,
     outfitColorFilter,
     outfitAestheticFilter,
@@ -1043,6 +1079,7 @@ export default function App() {
   };
 
   const hasActiveOutfitFilters =
+    outfitPieceFilterId !== null ||
     outfitColorFilter !== "All" ||
     outfitAestheticFilter !== "All" ||
     outfitUndertoneFilter !== "All" ||
@@ -1050,6 +1087,7 @@ export default function App() {
     outfitOccasionFilter !== "All";
 
   const clearOutfitFilters = () => {
+    setOutfitPieceFilterId(null);
     setOutfitColorFilter("All");
     setOutfitAestheticFilter("All");
     setOutfitUndertoneFilter("All");
@@ -1194,6 +1232,7 @@ export default function App() {
   };
 
   const selectedItem = selectedId ? canvasItems.find((i) => i.id === selectedId) : null;
+  const filteredByPieceItem = outfitPieceFilterId ? itemsById[outfitPieceFilterId] : null;
 
   const canvasToneClass =
     canvasBgTone === "white"
@@ -1282,7 +1321,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Left Filter Sidebar: Item -> Status -> Color -> Undertone -> Occasion */}
+              {/* Left Filter Sidebar */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -1454,32 +1493,15 @@ export default function App() {
                     {filteredItems.map((item) => {
                       const onCanvas = canvasIds.has(item.id);
                       const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
+                      const outfitCount = outfitCountByItemId[item.id] || 0;
                       return (
                         <div
                           key={item.id}
-                          className="group rounded-2xl border border-stone-200 bg-white p-3 shadow-sm flex flex-col justify-between text-left"
+                          className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm flex flex-col justify-between text-left"
                         >
                           <div>
-                            <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
-                              <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
-                                <button
-                                  onClick={() => openEditPieceView(item)}
-                                  className="rounded-full bg-white/90 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-stone-900 transition"
-                                  title="Edit piece"
-                                  aria-label={`Edit ${item.name}`}
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => handleDeleteItem(item)}
-                                  className="rounded-full bg-white/90 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-rose-600 hover:border-rose-200 transition"
-                                  title="Delete piece"
-                                  aria-label={`Delete ${item.name}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-
+                            {/* Completely unobstructed photo */}
+                            <div className="aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
                               <img
                                 src={item.image_url}
                                 alt={item.name}
@@ -1487,6 +1509,7 @@ export default function App() {
                               />
                             </div>
 
+                            {/* Clickable aesthetic pills */}
                             {aes.length > 0 && (
                               <div className="flex flex-wrap gap-1.5 mt-3">
                                 {aes.map((a) => (
@@ -1502,22 +1525,61 @@ export default function App() {
                                 ))}
                               </div>
                             )}
+
+                            {/* Outfit count link when piece is used in 1+ saved outfits */}
+                            {outfitCount > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOutfitPieceFilterId(item.id);
+                                  setIsStylingLook(false);
+                                  setActiveTab("outfits");
+                                }}
+                                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-stone-500 hover:text-stone-900 underline underline-offset-2 transition"
+                              >
+                                In {outfitCount} outfit{outfitCount === 1 ? "" : "s"}
+                              </button>
+                            )}
                           </div>
 
-                          <button
-                            onClick={() => {
-                              addToCanvas(item);
-                              setActiveTab("outfits");
-                              setIsStylingLook(true);
-                            }}
-                            className={`mt-3 w-full rounded-lg py-1.5 text-xs font-medium transition ${
-                              onCanvas
-                                ? "bg-stone-100 text-stone-500"
-                                : "bg-stone-900 text-white hover:bg-stone-700"
-                            }`}
-                          >
-                            {onCanvas ? "In look → View" : "+ Add to look"}
-                          </button>
+                          <div className="mt-3 space-y-2">
+                            <button
+                              onClick={() => {
+                                addToCanvas(item);
+                                setActiveTab("outfits");
+                                setIsStylingLook(true);
+                              }}
+                              className={`w-full rounded-lg py-1.5 text-xs font-medium transition ${
+                                onCanvas
+                                  ? "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                                  : "bg-stone-900 text-white hover:bg-stone-700"
+                              }`}
+                            >
+                              {onCanvas ? "View in draft" : "+ Add to look"}
+                            </button>
+
+                            {/* Subtle Delete (left) & Edit (right) icons below the button */}
+                            <div className="flex items-center justify-between px-1 pt-0.5">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteItem(item)}
+                                className="text-stone-400 hover:text-rose-600 p-1 transition"
+                                title="Delete piece"
+                                aria-label={`Delete ${item.name}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditPieceView(item)}
+                                className="text-stone-400 hover:text-stone-900 p-1 transition"
+                                title="Edit piece"
+                                aria-label={`Edit ${item.name}`}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         </div>
                       );
                     })}
@@ -1845,7 +1907,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Inline save error notice directly above the submit button */}
                   {formError && (
                     <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 text-left">
                       <strong>Couldn't save:</strong> {formError}
@@ -1898,8 +1959,32 @@ export default function App() {
               </button>
             </div>
 
+            {filteredByPieceItem && (
+              <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-xs">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={filteredByPieceItem.image_url}
+                    alt={filteredByPieceItem.name}
+                    className="h-8 w-8 rounded-md object-contain bg-stone-50 border border-stone-100 shrink-0"
+                  />
+                  <span className="truncate text-stone-700">
+                    Showing outfits featuring{" "}
+                    <strong className="text-stone-900">{filteredByPieceItem.name}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOutfitPieceFilterId(null)}
+                  className="shrink-0 inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 font-medium text-stone-600 hover:bg-stone-100"
+                >
+                  <X className="w-3 h-3" />
+                  Clear
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Left Filter Sidebar: Status -> Color -> Undertone -> Aesthetic -> Occasion */}
+              {/* Left Filter Sidebar */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -2150,7 +2235,7 @@ export default function App() {
             <div className="flex justify-start mb-4">
               <button
                 type="button"
-                onClick={() => setIsStylingLook(false)}
+                onClick={handleBackFromStyling}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -2171,13 +2256,26 @@ export default function App() {
                       <strong>{dominantUndertone}</strong>
                     </span>
                     {canvasItems.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={autoRearrangeAll}
-                        className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
-                      >
-                        Auto-arrange
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={autoRearrangeAll}
+                          className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                        >
+                          Auto-arrange
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm("Clear all pieces from this draft?")) {
+                              clearDraft();
+                            }
+                          }}
+                          className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                        >
+                          Clear draft
+                        </button>
+                      </>
                     )}
                     <button
                       onClick={() => setDrawerOpen(true)}
@@ -2933,7 +3031,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Slide-over drawer for Add pieces in Style a look (with search + category pills) */}
+      {/* Slide-over drawer for Add pieces in Style a look */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
           <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
