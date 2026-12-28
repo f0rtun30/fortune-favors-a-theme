@@ -13,9 +13,11 @@ import {
   RotateCw,
   ArrowUp,
   ArrowDown,
+  ArrowLeft,
   ZoomIn,
   ZoomOut,
   Image as ImageIcon,
+  Luggage,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -349,13 +351,16 @@ const STICKER_FILTER =
   "drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 6px 14px rgba(24,24,27,0.18))";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | collage | trip
+  const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | trips
+  const [isStylingLook, setIsStylingLook] = useState(false); // swap-in view inside Outfits
+  const [isPlanningTrip, setIsPlanningTrip] = useState(false); // swap-in view inside Trips
+
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState("");
 
-  // Shop Closet filters
+  // Closet filters
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [colorFamilyFilter, setColorFamilyFilter] = useState("All");
@@ -363,7 +368,7 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState("All");
   const [occasionFilter, setOccasionFilter] = useState("All");
 
-  // Find Outfit filters
+  // Outfits filters
   const [outfitSearch, setOutfitSearch] = useState("");
   const [outfitColorFilter, setOutfitColorFilter] = useState("All");
   const [outfitAestheticFilter, setOutfitAestheticFilter] = useState("All");
@@ -371,7 +376,7 @@ export default function App() {
   const [outfitStatusFilter, setOutfitStatusFilter] = useState("All");
   const [outfitOccasionFilter, setOutfitOccasionFilter] = useState("All");
 
-  // Trip Planner state
+  // Trips state
   const [trips, setTrips] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_trips");
@@ -459,6 +464,12 @@ export default function App() {
       document.removeEventListener("visibilitychange", handleBackgroundSync);
     };
   }, [fetchCloset]);
+
+  const switchTab = (tabId) => {
+    setActiveTab(tabId);
+    setIsStylingLook(false);
+    setIsPlanningTrip(false);
+  };
 
   const openAddModal = () => {
     setEditingItemId(null);
@@ -616,6 +627,7 @@ export default function App() {
       await fetchCloset(false);
       setOutfitName("");
       setSelectedId(null);
+      setIsStylingLook(false);
       setActiveTab("outfits");
     } catch (err) {
       setDbError(err.message || "Could not save outfit.");
@@ -663,6 +675,7 @@ export default function App() {
     setTripStartDate("");
     setTripEndDate("");
     setCityQuery("");
+    setIsPlanningTrip(false);
   };
 
   const handleDeleteTrip = (tripId) => {
@@ -983,39 +996,39 @@ export default function App() {
       ? "bg-stone-800"
       : "bg-[#f6f1ea]";
 
+  // 3 short noun-based tabs that fit side-by-side on mobile
   const navTabs = [
-    { id: "closet", label: "Shop closet", icon: HangerIcon },
-    { id: "outfits", label: "Find outfit", icon: Shirt },
-    { id: "collage", label: "Style a look", icon: Sparkles },
-    { id: "trip", label: "Trip planner", icon: MapPin },
+    { id: "closet", label: "Closet", icon: HangerIcon },
+    { id: "outfits", label: "Outfits", icon: Shirt },
+    { id: "trips", label: "Trips", icon: MapPin },
   ];
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900 font-sans">
-      {/* Sticky Header with Horizontal Scroll Nav on Mobile */}
+      {/* Sticky Header — All 3 tabs fit cleanly on mobile */}
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
-          <button onClick={() => setActiveTab("closet")} className="text-left group shrink-0">
+          <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
             <h1 className="text-lg sm:text-xl font-semibold tracking-tight group-hover:text-stone-600 transition">
               Fortune Favors a Theme
             </h1>
           </button>
 
-          <nav className="flex items-center gap-1.5 overflow-x-auto flex-nowrap pb-0.5 sm:pb-0 -mx-4 px-4 sm:mx-0 sm:px-0">
+          <nav className="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto">
             {navTabs.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
               return (
                 <button
                   key={id}
-                  onClick={() => setActiveTab(id)}
-                  className={`shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
+                  onClick={() => switchTab(id)}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
                     active
                       ? "bg-stone-900 text-white"
                       : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
                   }`}
                 >
                   <Icon className="w-4 h-4" />
-                  {label}
+                  <span>{label}</span>
                 </button>
               );
             })}
@@ -1030,7 +1043,7 @@ export default function App() {
           </div>
         )}
 
-        {/* SHOP CLOSET TAB */}
+        {/* CLOSET TAB */}
         {activeTab === "closet" && (
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5">
@@ -1290,7 +1303,8 @@ export default function App() {
                           <button
                             onClick={() => {
                               addToCanvas(item);
-                              setActiveTab("collage");
+                              setActiveTab("outfits");
+                              setIsStylingLook(true);
                             }}
                             className={`mt-4 w-full rounded-lg py-1.5 text-xs font-medium transition ${
                               onCanvas
@@ -1310,22 +1324,31 @@ export default function App() {
           </div>
         )}
 
-        {/* FIND OUTFIT TAB */}
-        {activeTab === "outfits" && (
+        {/* OUTFITS TAB (Browse Outfits OR Swap-in Style a Look Board) */}
+        {activeTab === "outfits" && !isStylingLook && (
           <div>
-            <div className="mb-5 max-w-md relative">
-              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Search outfits by name, color, or aesthetic..."
-                value={outfitSearch}
-                onChange={(e) => setOutfitSearch(e.target.value)}
-                className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-stone-900"
-              />
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search outfits by name, color, or aesthetic..."
+                  value={outfitSearch}
+                  onChange={(e) => setOutfitSearch(e.target.value)}
+                  className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-stone-900"
+                />
+              </div>
+              <button
+                onClick={() => setIsStylingLook(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+              >
+                <Sparkles className="w-4 h-4" />
+                Style a look
+              </button>
             </div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Mirrored Independently Scrollable Left Filter Sidebar: Status -> Color -> Undertone -> Aesthetic -> Occasion */}
+              {/* Independently Scrollable Left Filter Sidebar: Status -> Color -> Undertone -> Aesthetic -> Occasion */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -1462,11 +1485,20 @@ export default function App() {
                     <h2 className="text-lg font-medium mb-1">
                       {outfits.length === 0 ? "No saved outfits yet" : "No matching outfits"}
                     </h2>
-                    <p className="text-sm text-stone-500 max-w-md mx-auto">
+                    <p className="text-sm text-stone-500 max-w-md mx-auto mb-4">
                       {outfits.length === 0
                         ? "Save your first outfit to see it here."
                         : "Try clearing a filter or searching a different name, color, or aesthetic."}
                     </p>
+                    {outfits.length === 0 && (
+                      <button
+                        onClick={() => setIsStylingLook(true)}
+                        className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+                      >
+                        <Sparkles className="w-4 h-4" />
+                        Style a look
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1511,374 +1543,513 @@ export default function App() {
           </div>
         )}
 
-        {/* STYLE A LOOK TAB — Freeform Magazine-Cutout Board */}
-        {activeTab === "collage" && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-stone-500" />
-                  <h2 className="text-base font-medium">Style a look</h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-stone-500">
-                    {canvasItems.length} piece{canvasItems.length === 1 ? "" : "s"} ·{" "}
-                    <strong>{dominantUndertone}</strong>
-                  </span>
-                  {canvasItems.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={autoRearrangeAll}
-                      className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
-                    >
-                      Auto-arrange
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setDrawerOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Add piece
-                  </button>
-                </div>
-              </div>
+        {/* OUTFITS TAB — Swap-in Freeform Magazine-Cutout Board */}
+        {activeTab === "outfits" && isStylingLook && (
+          <div>
+            <button
+              type="button"
+              onClick={() => setIsStylingLook(false)}
+              className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to outfits
+            </button>
 
-              <div className="space-y-2.5 mb-3 pb-3 border-b border-stone-100 text-xs">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-stone-500 mr-1">Backdrop:</span>
-                  {[
-                    { id: "paper", label: "Warm paper" },
-                    { id: "white", label: "Studio white" },
-                    { id: "charcoal", label: "Moody dark" },
-                  ].map((opt) => (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+              <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-stone-500" />
+                    <h2 className="text-base font-medium">Style a look</h2>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-stone-500">
+                      {canvasItems.length} piece{canvasItems.length === 1 ? "" : "s"} ·{" "}
+                      <strong>{dominantUndertone}</strong>
+                    </span>
+                    {canvasItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={autoRearrangeAll}
+                        className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                      >
+                        Auto-arrange
+                      </button>
+                    )}
                     <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setCanvasBgTone(opt.id);
-                        setCanvasBgUrl("");
-                      }}
-                      className={`rounded-full px-2.5 py-0.5 font-medium border transition ${
-                        canvasBgTone === opt.id && !canvasBgUrl
-                          ? "border-stone-900 bg-stone-900 text-white"
-                          : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
-                      }`}
+                      onClick={() => setDrawerOpen(true)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
                     >
-                      {opt.label}
-                    </button>
-                  ))}
-                  <label className="inline-flex items-center gap-1.5 ml-2 cursor-pointer select-none text-stone-600">
-                    <input
-                      type="checkbox"
-                      checked={stickerOutline}
-                      onChange={(e) => setStickerOutline(e.target.checked)}
-                      className="h-3.5 w-3.5 accent-stone-900 rounded"
-                    />
-                    White sticker edge
-                  </label>
-                </div>
-
-                <div className="relative w-full">
-                  <ImageIcon className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="url"
-                    placeholder="Mood backdrop URL (optional)"
-                    value={canvasBgUrl}
-                    onChange={(e) => setCanvasBgUrl(e.target.value)}
-                    className="w-full rounded-full border border-stone-200 bg-stone-50 pl-8 pr-4 py-1.5 text-xs focus:outline-none focus:border-stone-900"
-                  />
-                </div>
-              </div>
-
-              <div
-                ref={boardRef}
-                onPointerDown={() => setSelectedId(null)}
-                className={`relative w-full aspect-[4/5] max-h-[640px] mx-auto rounded-2xl overflow-hidden border border-stone-200 select-none touch-none transition ${canvasToneClass}`}
-                style={
-                  canvasBgUrl
-                    ? {
-                        backgroundImage: `url(${canvasBgUrl})`,
-                        backgroundSize: "cover",
-                        backgroundPosition: "center",
-                      }
-                    : undefined
-                }
-              >
-                {canvasItems.length === 0 ? (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
-                    <p className="mb-3 max-w-xs">
-                      Add pieces as magazine cutouts, drag, resize, and rotate them to make it your own outfit.
-                    </p>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDrawerOpen(true);
-                      }}
-                      className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
-                    >
-                      + Add pieces from closet
+                      <Plus className="w-3.5 h-3.5" />
+                      Add piece
                     </button>
                   </div>
-                ) : (
-                  canvasItems.map((item) => {
-                    const pos = layouts[item.id] || getAutoLayout(item.category, 0);
-                    const isSelected = selectedId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        onPointerDown={(e) => handlePiecePointerDown(e, item.id)}
-                        onPointerMove={handlePiecePointerMove}
-                        onPointerUp={handlePiecePointerUp}
-                        onPointerCancel={handlePiecePointerUp}
-                        style={{
-                          left: `${pos.x}%`,
-                          top: `${pos.y}%`,
-                          width: `${pos.width}%`,
-                          zIndex: pos.z,
-                          transform: `translate(-50%, -50%) rotate(${pos.rotation}deg)`,
+                </div>
+
+                <div className="space-y-2.5 mb-3 pb-3 border-b border-stone-100 text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-stone-500 mr-1">Backdrop:</span>
+                    {[
+                      { id: "paper", label: "Warm paper" },
+                      { id: "white", label: "Studio white" },
+                      { id: "charcoal", label: "Moody dark" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setCanvasBgTone(opt.id);
+                          setCanvasBgUrl("");
                         }}
-                        className={`absolute cursor-grab active:cursor-grabbing transition-shadow ${
-                          isSelected
-                            ? "ring-2 ring-stone-900 ring-offset-2 ring-offset-transparent rounded-xl"
-                            : ""
+                        className={`rounded-full px-2.5 py-0.5 font-medium border transition ${
+                          canvasBgTone === opt.id && !canvasBgUrl
+                            ? "border-stone-900 bg-stone-900 text-white"
+                            : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
                         }`}
                       >
-                        {item.image_url ? (
-                          <img
-                            src={item.image_url}
-                            alt={item.name}
-                            draggable={false}
-                            style={
-                              stickerOutline ? { filter: STICKER_FILTER } : undefined
-                            }
-                            className="w-full h-auto object-contain pointer-events-none"
-                          />
-                        ) : (
-                          <div className="rounded-xl border border-stone-300 bg-white/95 px-3 py-2 text-center shadow-sm">
-                            <p className="text-[9px] uppercase tracking-wider text-stone-500">
-                              {item.category}
-                            </p>
-                            <p className="text-xs font-medium leading-tight">{item.name}</p>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                        {opt.label}
+                      </button>
+                    ))}
+                    <label className="inline-flex items-center gap-1.5 ml-2 cursor-pointer select-none text-stone-600">
+                      <input
+                        type="checkbox"
+                        checked={stickerOutline}
+                        onChange={(e) => setStickerOutline(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-stone-900 rounded"
+                      />
+                      White sticker edge
+                    </label>
+                  </div>
 
-              {selectedItem && (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
-                  <span className="font-medium text-stone-800 truncate max-w-[180px]">
-                    {selectedItem.name}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1">
+                  <div className="relative w-full">
+                    <ImageIcon className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="url"
+                      placeholder="Mood backdrop URL (optional)"
+                      value={canvasBgUrl}
+                      onChange={(e) => setCanvasBgUrl(e.target.value)}
+                      className="w-full rounded-full border border-stone-200 bg-stone-50 pl-8 pr-4 py-1.5 text-xs focus:outline-none focus:border-stone-900"
+                    />
+                  </div>
+                </div>
+
+                <div
+                  ref={boardRef}
+                  onPointerDown={() => setSelectedId(null)}
+                  className={`relative w-full aspect-[4/5] max-h-[640px] mx-auto rounded-2xl overflow-hidden border border-stone-200 select-none touch-none transition ${canvasToneClass}`}
+                  style={
+                    canvasBgUrl
+                      ? {
+                          backgroundImage: `url(${canvasBgUrl})`,
+                          backgroundSize: "cover",
+                          backgroundPosition: "center",
+                        }
+                      : undefined
+                  }
+                >
+                  {canvasItems.length === 0 ? (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
+                      <p className="mb-3 max-w-xs">
+                        Add pieces as magazine cutouts, drag, resize, and rotate them to make it your own outfit.
+                      </p>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDrawerOpen(true);
+                        }}
+                        className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
+                      >
+                        + Add pieces from closet
+                      </button>
+                    </div>
+                  ) : (
+                    canvasItems.map((item) => {
+                      const pos = layouts[item.id] || getAutoLayout(item.category, 0);
+                      const isSelected = selectedId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          onPointerDown={(e) => handlePiecePointerDown(e, item.id)}
+                          onPointerMove={handlePiecePointerMove}
+                          onPointerUp={handlePiecePointerUp}
+                          onPointerCancel={handlePiecePointerUp}
+                          style={{
+                            left: `${pos.x}%`,
+                            top: `${pos.y}%`,
+                            width: `${pos.width}%`,
+                            zIndex: pos.z,
+                            transform: `translate(-50%, -50%) rotate(${pos.rotation}deg)`,
+                          }}
+                          className={`absolute cursor-grab active:cursor-grabbing transition-shadow ${
+                            isSelected
+                              ? "ring-2 ring-stone-900 ring-offset-2 ring-offset-transparent rounded-xl"
+                              : ""
+                          }`}
+                        >
+                          {item.image_url ? (
+                            <img
+                              src={item.image_url}
+                              alt={item.name}
+                              draggable={false}
+                              style={
+                                stickerOutline ? { filter: STICKER_FILTER } : undefined
+                              }
+                              className="w-full h-auto object-contain pointer-events-none"
+                            />
+                          ) : (
+                            <div className="rounded-xl border border-stone-300 bg-white/95 px-3 py-2 text-center shadow-sm">
+                              <p className="text-[9px] uppercase tracking-wider text-stone-500">
+                                {item.category}
+                              </p>
+                              <p className="text-xs font-medium leading-tight">{item.name}</p>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {selectedItem && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                    <span className="font-medium text-stone-800 truncate max-w-[180px]">
+                      {selectedItem.name}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePieceLayout(selectedItem.id, (cur) => ({
+                            ...cur,
+                            width: Math.max(10, cur.width - 4),
+                          }))
+                        }
+                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                        title="Shrink"
+                      >
+                        <ZoomOut className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePieceLayout(selectedItem.id, (cur) => ({
+                            ...cur,
+                            width: Math.min(72, cur.width + 4),
+                          }))
+                        }
+                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                        title="Enlarge"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePieceLayout(selectedItem.id, (cur) => ({
+                            ...cur,
+                            rotation: cur.rotation - 6,
+                          }))
+                        }
+                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                        title="Rotate left"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePieceLayout(selectedItem.id, (cur) => ({
+                            ...cur,
+                            rotation: cur.rotation + 6,
+                          }))
+                        }
+                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                        title="Rotate right"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePieceLayout(selectedItem.id, (cur) => ({
+                            ...cur,
+                            z: Math.max(1, cur.z - 5),
+                          }))
+                        }
+                        className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
+                        title="Send backward"
+                      >
+                        <ArrowDown className="w-3 h-3" />
+                        Back
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updatePieceLayout(selectedItem.id, (cur) => ({
+                            ...cur,
+                            z: cur.z + 5,
+                          }))
+                        }
+                        className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
+                        title="Bring forward"
+                      >
+                        <ArrowUp className="w-3 h-3" />
+                        Front
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeFromCanvas(selectedItem.id)}
+                        className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
+                        title="Remove from look"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-4 pt-4 border-t border-stone-200 space-y-2.5 text-left">
+                  {suggestedOutfitNames.length > 0 && (
+                    <div>
+                      <p className="text-[11px] font-medium text-stone-500 mb-1.5">
+                        Suggested names (tap to use, or type your own)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {suggestedOutfitNames.map((suggestion) => (
+                          <button
+                            key={suggestion}
+                            type="button"
+                            onClick={() => setOutfitName(suggestion)}
+                            className={`rounded-full px-3 py-1 text-xs font-medium border transition ${
+                              outfitName === suggestion
+                                ? "border-stone-900 bg-stone-900 text-white"
+                                : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                            }`}
+                          >
+                            {suggestion}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      placeholder="e.g., Y2K: Chrome dreams"
+                      value={outfitName}
+                      onChange={(e) => setOutfitName(e.target.value)}
+                      className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                    />
                     <button
-                      type="button"
-                      onClick={() =>
-                        updatePieceLayout(selectedItem.id, (cur) => ({
-                          ...cur,
-                          width: Math.max(10, cur.width - 4),
-                        }))
-                      }
-                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                      title="Shrink"
+                      disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
+                      onClick={handleSaveOutfit}
+                      className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
                     >
-                      <ZoomOut className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updatePieceLayout(selectedItem.id, (cur) => ({
-                          ...cur,
-                          width: Math.min(72, cur.width + 4),
-                        }))
-                      }
-                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                      title="Enlarge"
-                    >
-                      <ZoomIn className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updatePieceLayout(selectedItem.id, (cur) => ({
-                          ...cur,
-                          rotation: cur.rotation - 6,
-                        }))
-                      }
-                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                      title="Rotate left"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updatePieceLayout(selectedItem.id, (cur) => ({
-                          ...cur,
-                          rotation: cur.rotation + 6,
-                        }))
-                      }
-                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                      title="Rotate right"
-                    >
-                      <RotateCw className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updatePieceLayout(selectedItem.id, (cur) => ({
-                          ...cur,
-                          z: Math.max(1, cur.z - 5),
-                        }))
-                      }
-                      className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
-                      title="Send backward"
-                    >
-                      <ArrowDown className="w-3 h-3" />
-                      Back
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updatePieceLayout(selectedItem.id, (cur) => ({
-                          ...cur,
-                          z: cur.z + 5,
-                        }))
-                      }
-                      className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
-                      title="Bring forward"
-                    >
-                      <ArrowUp className="w-3 h-3" />
-                      Front
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeFromCanvas(selectedItem.id)}
-                      className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
-                      title="Remove from look"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      {savingOutfit ? "Saving..." : "Save outfit"}
                     </button>
                   </div>
                 </div>
-              )}
+              </div>
 
-              <div className="mt-4 pt-4 border-t border-stone-200 space-y-2.5 text-left">
-                {suggestedOutfitNames.length > 0 && (
-                  <div>
-                    <p className="text-[11px] font-medium text-stone-500 mb-1.5">
-                      Suggested names (tap to use, or type your own)
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {suggestedOutfitNames.map((suggestion) => (
+              <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col text-left">
+                <div className="flex items-center gap-2 mb-1">
+                  <Sparkles className="w-4 h-4 text-amber-600" />
+                  <h2 className="text-base font-medium">Complete this outfit</h2>
+                </div>
+                <p className="text-xs text-stone-500 mb-4">
+                  Suggests missing slots matching your selected aesthetic and undertone.
+                </p>
+
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  Target aesthetic
+                </label>
+                <select
+                  value={targetAesthetic}
+                  onChange={(e) => setTargetAesthetic(e.target.value)}
+                  className="mb-4 w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
+                >
+                  {["Y2K", "Cybergrime", "Western", "Preppy", "Mod", "Whimsigoth", "Moto"].map(
+                    (aes) => (
+                      <option key={aes} value={aes}>
+                        {aes}
+                      </option>
+                    )
+                  )}
+                </select>
+
+                <div className="space-y-3 flex-1">
+                  {suggestedPieces.length === 0 ? (
+                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-xs text-stone-600">
+                      Add more pieces to your closet to see suggestions for missing slots.
+                    </div>
+                  ) : (
+                    suggestedPieces.map(({ slot, item }) => (
+                      <div
+                        key={slot}
+                        className="rounded-xl border border-stone-200 bg-stone-50 p-3 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[10px] uppercase tracking-wider text-stone-500">
+                            Missing: {slot}
+                          </p>
+                          <p className="text-sm font-medium truncate">{item.name}</p>
+                          <p className="text-xs text-stone-500">
+                            {item.color_name || item.color_family}
+                          </p>
+                        </div>
                         <button
-                          key={suggestion}
-                          type="button"
-                          onClick={() => setOutfitName(suggestion)}
-                          className={`rounded-full px-3 py-1 text-xs font-medium border transition ${
-                            outfitName === suggestion
-                              ? "border-stone-900 bg-stone-900 text-white"
-                              : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
-                          }`}
+                          onClick={() => addToCanvas(item)}
+                          className="shrink-0 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
                         >
-                          {suggestion}
+                          + Add
                         </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </aside>
+            </div>
+          </div>
+        )}
+
+        {/* TRIPS TAB (Browse Trips OR Swap-in Plan a Trip Form) */}
+        {activeTab === "trips" && !isPlanningTrip && (
+          <div className="space-y-6 text-left">
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-lg font-semibold">Your trips</h2>
+              <button
+                onClick={() => setIsPlanningTrip(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+              >
+                <Luggage className="w-4 h-4" />
+                Plan a trip
+              </button>
+            </div>
+
+            {trips.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
+                <Luggage className="w-8 h-8 text-stone-300 mx-auto mb-3" />
+                <h3 className="text-base font-medium mb-1">No trips planned yet</h3>
+                <p className="text-sm text-stone-500 mb-4">
+                  Plan a trip to start organizing your destinations and packing list.
+                </p>
+                <button
+                  onClick={() => setIsPlanningTrip(true)}
+                  className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+                >
+                  <Luggage className="w-4 h-4" />
+                  Plan your first trip
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
+                    Upcoming trips
+                  </h3>
+                  {upcomingTrips.length === 0 ? (
+                    <p className="text-xs text-stone-400">No upcoming trips saved yet.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {upcomingTrips.map((trip) => (
+                        <div
+                          key={trip.id}
+                          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col justify-between gap-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <h4 className="text-sm font-semibold text-stone-900">
+                                {trip.title}
+                              </h4>
+                              <p className="text-xs text-stone-500 mt-0.5">
+                                {trip.destinations.join(" · ")}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTrip(trip.id)}
+                              className="text-stone-300 hover:text-rose-600 p-0.5"
+                              title="Delete trip"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {(trip.startDate || trip.endDate) && (
+                            <p className="text-xs text-stone-600">
+                              {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
+                              {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {pastTrips.length > 0 && (
+                  <div>
+                    <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
+                      Past trips
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {pastTrips.map((trip) => (
+                        <div
+                          key={trip.id}
+                          className="rounded-2xl border border-stone-200 bg-stone-50 p-5 flex flex-col justify-between gap-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <h4 className="text-sm font-semibold text-stone-700">
+                                {trip.title}
+                              </h4>
+                              <p className="text-xs text-stone-500 mt-0.5">
+                                {trip.destinations.join(" · ")}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteTrip(trip.id)}
+                              className="text-stone-300 hover:text-rose-600 p-0.5"
+                              title="Delete trip"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {(trip.startDate || trip.endDate) && (
+                            <p className="text-xs text-stone-500">
+                              {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
+                              {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
+                            </p>
+                          )}
+                        </div>
                       ))}
                     </div>
                   </div>
                 )}
-
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    placeholder="e.g., Y2K: Chrome dreams"
-                    value={outfitName}
-                    onChange={(e) => setOutfitName(e.target.value)}
-                    className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
-                  />
-                  <button
-                    disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
-                    onClick={handleSaveOutfit}
-                    className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
-                  >
-                    {savingOutfit ? "Saving..." : "Save outfit"}
-                  </button>
-                </div>
               </div>
-            </div>
-
-            <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col text-left">
-              <div className="flex items-center gap-2 mb-1">
-                <Sparkles className="w-4 h-4 text-amber-600" />
-                <h2 className="text-base font-medium">Complete this outfit</h2>
-              </div>
-              <p className="text-xs text-stone-500 mb-4">
-                Suggests missing slots matching your selected aesthetic and undertone.
-              </p>
-
-              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                Target aesthetic
-              </label>
-              <select
-                value={targetAesthetic}
-                onChange={(e) => setTargetAesthetic(e.target.value)}
-                className="mb-4 w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-              >
-                {["Y2K", "Cybergrime", "Western", "Preppy", "Mod", "Whimsigoth", "Moto"].map(
-                  (aes) => (
-                    <option key={aes} value={aes}>
-                      {aes}
-                    </option>
-                  )
-                )}
-              </select>
-
-              <div className="space-y-3 flex-1">
-                {suggestedPieces.length === 0 ? (
-                  <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-xs text-stone-600">
-                    Add more pieces to your closet to see suggestions for missing slots.
-                  </div>
-                ) : (
-                  suggestedPieces.map(({ slot, item }) => (
-                    <div
-                      key={slot}
-                      className="rounded-xl border border-stone-200 bg-stone-50 p-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-[10px] uppercase tracking-wider text-stone-500">
-                          Missing: {slot}
-                        </p>
-                        <p className="text-sm font-medium truncate">{item.name}</p>
-                        <p className="text-xs text-stone-500">
-                          {item.color_name || item.color_family}
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => addToCanvas(item)}
-                        className="shrink-0 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
-                      >
-                        + Add
-                      </button>
-                    </div>
-                  ))
-                )}
-              </div>
-            </aside>
+            )}
           </div>
         )}
 
-        {/* TRIP PLANNER TAB */}
-        {activeTab === "trip" && (
-          <div className="max-w-3xl mx-auto space-y-6 text-left">
+        {/* TRIPS TAB — Swap-in Plan a Trip Form */}
+        {activeTab === "trips" && isPlanningTrip && (
+          <div className="max-w-2xl mx-auto text-left">
+            <button
+              type="button"
+              onClick={() => setIsPlanningTrip(false)}
+              className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to trips
+            </button>
+
             <form
               onSubmit={handleSaveTrip}
               className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm space-y-4"
             >
               <div className="flex items-center gap-2">
-                <MapPin className="w-5 h-5 text-stone-500" />
+                <Luggage className="w-5 h-5 text-stone-500" />
                 <h2 className="text-lg font-semibold">Plan a trip</h2>
               </div>
 
@@ -2037,93 +2208,6 @@ export default function App() {
                 Save trip
               </button>
             </form>
-
-            {/* Saved Trips: Upcoming & Past */}
-            <div className="space-y-4">
-              <div>
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                  Upcoming trips
-                </h3>
-                {upcomingTrips.length === 0 ? (
-                  <p className="text-xs text-stone-400">No upcoming trips saved yet.</p>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {upcomingTrips.map((trip) => (
-                      <div
-                        key={trip.id}
-                        className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col justify-between gap-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h4 className="text-sm font-semibold text-stone-900">
-                              {trip.title}
-                            </h4>
-                            <p className="text-xs text-stone-500 mt-0.5">
-                              {trip.destinations.join(" · ")}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTrip(trip.id)}
-                            className="text-stone-300 hover:text-rose-600 p-0.5"
-                            title="Delete trip"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                        {(trip.startDate || trip.endDate) && (
-                          <p className="text-xs text-stone-600">
-                            {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
-                            {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {pastTrips.length > 0 && (
-                <div>
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                    Past trips
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {pastTrips.map((trip) => (
-                      <div
-                        key={trip.id}
-                        className="rounded-2xl border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between gap-2"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <h4 className="text-sm font-semibold text-stone-700">
-                              {trip.title}
-                            </h4>
-                            <p className="text-xs text-stone-500 mt-0.5">
-                              {trip.destinations.join(" · ")}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteTrip(trip.id)}
-                            className="text-stone-300 hover:text-rose-600 p-0.5"
-                            title="Delete trip"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                        {(trip.startDate || trip.endDate) && (
-                          <p className="text-xs text-stone-500">
-                            {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
-                            {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
-                          </p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
         )}
       </main>
