@@ -303,6 +303,13 @@ const OUTFIT_STATUS_OPTIONS = [
   { label: "On hold", dot: "bg-orange-500" },
 ];
 
+const OUTFIT_STATUS_DOTS = {
+  Completed: "bg-emerald-500",
+  Complete: "bg-emerald-500",
+  "In progress": "bg-amber-400",
+  "On hold": "bg-orange-500",
+};
+
 const OCCASION_TAGS = [
   "Casual",
   "Dressy",
@@ -313,19 +320,6 @@ const OCCASION_TAGS = [
 ];
 
 const CORE_SLOTS = ["Tops", "Bottoms", "Shoes", "Bags", "Glasses", "Accessories"];
-
-const ITEM_STATUS_STYLES = {
-  Owned: "bg-emerald-100 text-emerald-800",
-  Purchased: "bg-yellow-100 text-yellow-800",
-  Wishlist: "bg-purple-100 text-purple-800",
-};
-
-const OUTFIT_STATUS_STYLES = {
-  Completed: "bg-emerald-100 text-emerald-800",
-  Complete: "bg-emerald-100 text-emerald-800",
-  "In progress": "bg-amber-100 text-amber-800",
-  "On hold": "bg-orange-100 text-orange-800",
-};
 
 const AESTHETIC_TITLE_POOLS = {
   Y2K: ["Chrome Dreams", "Silver Rush", "After Dark"],
@@ -362,6 +356,7 @@ export default function App() {
   const [outfits, setOutfits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState("");
+  const [formError, setFormError] = useState("");
 
   // Closet filters
   const [searchQuery, setSearchQuery] = useState("");
@@ -463,7 +458,6 @@ export default function App() {
       setItems(itemsData || []);
       setOutfits(outfitsData || []);
 
-      // Try syncing trips from Supabase; gracefully fall back to localStorage if table doesn't exist yet
       const { data: tripsData, error: tripsErr } = await supabase
         .from("trips")
         .select("*")
@@ -508,6 +502,7 @@ export default function App() {
     setIsAddingPiece(false);
     setIsStylingLook(false);
     setIsPlanningTrip(false);
+    setFormError("");
   };
 
   const openAddPieceView = () => {
@@ -515,6 +510,7 @@ export default function App() {
     setItemForm(EMPTY_PIECE);
     setAestheticDraft("");
     setAutofillError("");
+    setFormError("");
     setActiveTab("closet");
     setIsAddingPiece(true);
   };
@@ -534,6 +530,7 @@ export default function App() {
     });
     setAestheticDraft("");
     setAutofillError("");
+    setFormError("");
     setActiveTab("closet");
     setIsAddingPiece(true);
   };
@@ -605,16 +602,23 @@ export default function App() {
 
   const handleSaveItem = async (e) => {
     e.preventDefault();
+    setFormError("");
+
+    if (!itemForm.image_url.trim()) {
+      setFormError("Please upload a photo or paste a photo URL before saving.");
+      return;
+    }
     if (
       !itemForm.name.trim() ||
       !itemForm.category ||
       !itemForm.status ||
       !itemForm.color_family
     ) {
+      setFormError("Please fill out Name, Category, Status, and Color.");
       return;
     }
+
     setSavingItem(true);
-    setDbError("");
 
     const payload = {
       name: itemForm.name.trim(),
@@ -625,7 +629,7 @@ export default function App() {
       undertone: itemForm.undertone || null,
       aesthetics: itemForm.aesthetics,
       occasions: itemForm.occasions,
-      image_url: itemForm.image_url.trim() || null,
+      image_url: itemForm.image_url.trim(),
     };
 
     try {
@@ -656,8 +660,9 @@ export default function App() {
       setItemForm(EMPTY_PIECE);
       setAestheticDraft("");
       setAutofillError("");
+      setFormError("");
     } catch (err) {
-      setDbError(err.message || "Could not save piece.");
+      setFormError(err.message || "Could not save piece.");
     } finally {
       setSavingItem(false);
     }
@@ -1256,6 +1261,16 @@ export default function App() {
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-stone-900"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700"
+                    aria-label="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
               <button
                 onClick={openAddPieceView}
@@ -1398,7 +1413,7 @@ export default function App() {
                 </div>
               </aside>
 
-              {/* Closet Grid */}
+              {/* Closet Grid — Clean Visual Cards */}
               <div className="flex-1 w-full min-w-0">
                 {loading ? (
                   <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
@@ -1442,24 +1457,14 @@ export default function App() {
                       return (
                         <div
                           key={item.id}
-                          className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col justify-between text-left"
+                          className="group rounded-2xl border border-stone-200 bg-white p-3 shadow-sm flex flex-col justify-between text-left"
                         >
                           <div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="text-[10px] uppercase tracking-wider text-stone-500">
-                                {item.category}
-                              </span>
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                                    ITEM_STATUS_STYLES[item.status] || "bg-stone-100 text-stone-700"
-                                  }`}
-                                >
-                                  {item.status}
-                                </span>
+                            <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
+                              <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
                                 <button
                                   onClick={() => openEditPieceView(item)}
-                                  className="text-stone-400 hover:text-stone-900 p-0.5"
+                                  className="rounded-full bg-white/90 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-stone-900 transition"
                                   title="Edit piece"
                                   aria-label={`Edit ${item.name}`}
                                 >
@@ -1467,38 +1472,36 @@ export default function App() {
                                 </button>
                                 <button
                                   onClick={() => handleDeleteItem(item)}
-                                  className="text-stone-400 hover:text-rose-600 p-0.5"
+                                  className="rounded-full bg-white/90 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-rose-600 hover:border-rose-200 transition"
                                   title="Delete piece"
                                   aria-label={`Delete ${item.name}`}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               </div>
-                            </div>
 
-                            {item.image_url && (
                               <img
                                 src={item.image_url}
                                 alt={item.name}
-                                className="w-full h-36 object-contain rounded-lg bg-stone-50 mb-3"
+                                className="h-full w-full object-contain"
                               />
-                            )}
-
-                            <h3 className="text-sm font-medium leading-snug">{item.name}</h3>
-                            <p className="text-xs text-stone-500 mt-1">
-                              {item.color_name || item.color_family}
-                              {item.undertone ? ` · ${item.undertone}` : ""}
-                            </p>
-                            <div className="flex flex-wrap gap-1 mt-3">
-                              {aes.map((a) => (
-                                <span
-                                  key={a}
-                                  className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
-                                >
-                                  {a}
-                                </span>
-                              ))}
                             </div>
+
+                            {aes.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 mt-3">
+                                {aes.map((a) => (
+                                  <button
+                                    key={a}
+                                    type="button"
+                                    onClick={() => setSearchQuery(a)}
+                                    title={`Filter by ${a}`}
+                                    className="text-[11px] px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 hover:bg-stone-900 hover:text-white transition"
+                                  >
+                                    {a}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                           </div>
 
                           <button
@@ -1507,7 +1510,7 @@ export default function App() {
                               setActiveTab("outfits");
                               setIsStylingLook(true);
                             }}
-                            className={`mt-4 w-full rounded-lg py-1.5 text-xs font-medium transition ${
+                            className={`mt-3 w-full rounded-lg py-1.5 text-xs font-medium transition ${
                               onCanvas
                                 ? "bg-stone-100 text-stone-500"
                                 : "bg-stone-900 text-white hover:bg-stone-700"
@@ -1531,7 +1534,10 @@ export default function App() {
             <div className="flex justify-start mb-4">
               <button
                 type="button"
-                onClick={() => setIsAddingPiece(false)}
+                onClick={() => {
+                  setIsAddingPiece(false);
+                  setFormError("");
+                }}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -1554,7 +1560,7 @@ export default function App() {
                 <div className="lg:col-span-5 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
                   <div className="flex items-center justify-between">
                     <label className="block text-left text-xs font-medium text-stone-700">
-                      Photo
+                      Photo *
                     </label>
                     <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                       <span className="text-[11px] font-medium text-stone-600">
@@ -1587,6 +1593,7 @@ export default function App() {
                         try {
                           setUploading(true);
                           setAutofillError("");
+                          setFormError("");
                           const rawUrl = await uploadToImageKit(file);
                           const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
                           setItemForm((prev) => ({
@@ -1610,6 +1617,7 @@ export default function App() {
                     onChange={(e) => {
                       setItemForm({ ...itemForm, image_url: e.target.value });
                       setAutofillError("");
+                      setFormError("");
                     }}
                     className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                   />
@@ -1666,7 +1674,7 @@ export default function App() {
                     ) : (
                       <div className="text-center text-xs text-stone-400 space-y-1">
                         <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
-                        <p>Photo preview will appear here</p>
+                        <p>Upload a photo to get started</p>
                       </div>
                     )}
                   </div>
@@ -1837,7 +1845,14 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="pt-2">
+                  {/* Inline save error notice directly above the submit button */}
+                  {formError && (
+                    <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 text-left">
+                      <strong>Couldn't save:</strong> {formError}
+                    </div>
+                  )}
+
+                  <div className="pt-1">
                     <button
                       type="submit"
                       disabled={savingItem || uploading}
@@ -2045,6 +2060,7 @@ export default function App() {
                       const itemCount = linkedPieces.length;
                       const displayStatus =
                         outfit.status === "Complete" ? "Completed" : outfit.status;
+                      const statusDot = OUTFIT_STATUS_DOTS[displayStatus] || "bg-stone-400";
                       return (
                         <div
                           key={outfit.id}
@@ -2052,13 +2068,9 @@ export default function App() {
                         >
                           <div>
                             <div className="flex items-center justify-between mb-2">
-                              <span
-                                className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                                  OUTFIT_STATUS_STYLES[displayStatus] ||
-                                  "bg-stone-100 text-stone-700"
-                                }`}
-                              >
-                                {displayStatus}
+                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-700">
+                                <span className={`w-2 h-2 rounded-full ${statusDot}`} />
+                                <span>{displayStatus}</span>
                               </span>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-xs text-stone-500 mr-1">
@@ -2099,7 +2111,6 @@ export default function App() {
                             </div>
                           </div>
 
-                          {/* Piece thumbnail row */}
                           {linkedPieces.length > 0 && (
                             <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-stone-100">
                               {linkedPieces.map((piece) => (
