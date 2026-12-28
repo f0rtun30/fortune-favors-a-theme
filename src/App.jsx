@@ -18,6 +18,7 @@ import {
   ZoomOut,
   Image as ImageIcon,
   Luggage,
+  RefreshCw,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -353,9 +354,9 @@ const STICKER_FILTER =
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | trips
-  const [isAddingPiece, setIsAddingPiece] = useState(false); // swap-in view inside Closet
-  const [isStylingLook, setIsStylingLook] = useState(false); // swap-in view inside Outfits
-  const [isPlanningTrip, setIsPlanningTrip] = useState(false); // swap-in view inside Trips
+  const [isAddingPiece, setIsAddingPiece] = useState(false);
+  const [isStylingLook, setIsStylingLook] = useState(false);
+  const [isPlanningTrip, setIsPlanningTrip] = useState(false);
 
   const [items, setItems] = useState([]);
   const [outfits, setOutfits] = useState([]);
@@ -378,7 +379,17 @@ export default function App() {
   const [outfitStatusFilter, setOutfitStatusFilter] = useState("All");
   const [outfitOccasionFilter, setOutfitOccasionFilter] = useState("All");
 
-  // Trips state
+  // Edit Outfit modal state
+  const [editingOutfit, setEditingOutfit] = useState(null);
+  const [editOutfitForm, setEditOutfitForm] = useState({
+    name: "",
+    status: "Completed",
+    aesthetics: [],
+  });
+  const [editOutfitAestheticDraft, setEditOutfitAestheticDraft] = useState("");
+  const [savingEditedOutfit, setSavingEditedOutfit] = useState(false);
+
+  // Trips state (Supabase with localStorage fallback)
   const [trips, setTrips] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_trips");
@@ -387,12 +398,14 @@ export default function App() {
       return [];
     }
   });
+  const [tripsUsingLocal, setTripsUsingLocal] = useState(false);
   const [tripTitle, setTripTitle] = useState("");
   const [tripDestinations, setTripDestinations] = useState([]);
   const [cityQuery, setCityQuery] = useState("");
   const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
   const [tripStartDate, setTripStartDate] = useState("");
   const [tripEndDate, setTripEndDate] = useState("");
+  const [savingTrip, setSavingTrip] = useState(false);
 
   useEffect(() => {
     try {
@@ -422,6 +435,8 @@ export default function App() {
   const [outfitName, setOutfitName] = useState("");
   const [targetAesthetic, setTargetAesthetic] = useState("Y2K");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerSearch, setDrawerSearch] = useState("");
+  const [drawerCategory, setDrawerCategory] = useState("All");
   const [savingOutfit, setSavingOutfit] = useState(false);
 
   const boardRef = useRef(null);
@@ -447,6 +462,27 @@ export default function App() {
 
       setItems(itemsData || []);
       setOutfits(outfitsData || []);
+
+      // Try syncing trips from Supabase; gracefully fall back to localStorage if table doesn't exist yet
+      const { data: tripsData, error: tripsErr } = await supabase
+        .from("trips")
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (!tripsErr && Array.isArray(tripsData)) {
+        setTripsUsingLocal(false);
+        setTrips(
+          tripsData.map((t) => ({
+            id: t.id,
+            title: t.title,
+            destinations: Array.isArray(t.destinations) ? t.destinations : [],
+            startDate: t.start_date || "",
+            endDate: t.end_date || "",
+          }))
+        );
+      } else {
+        setTripsUsingLocal(true);
+      }
     } catch (err) {
       setDbError(err.message || "Could not load your closet right now.");
     } finally {
@@ -529,6 +565,11 @@ export default function App() {
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const handleRemovePhoto = () => {
+    setItemForm((prev) => ({ ...prev, image_url: "" }));
+    setAutofillError("");
   };
 
   const addAestheticTag = (raw) => {
@@ -680,6 +721,58 @@ export default function App() {
     }
   };
 
+  const openEditOutfitModal = (outfit) => {
+    const normalizedStatus =
+      outfit.status === "Complete" ? "Completed" : outfit.status || "Completed";
+    setEditingOutfit(outfit);
+    setEditOutfitForm({
+      name: outfit.name || "",
+      status: normalizedStatus,
+      aesthetics: Array.isArray(outfit.aesthetics) ? outfit.aesthetics : [],
+    });
+    setEditOutfitAestheticDraft("");
+  };
+
+  const handleUpdateOutfit = async (e) => {
+    e.preventDefault();
+    if (!editingOutfit || !editOutfitForm.name.trim()) return;
+    setSavingEditedOutfit(true);
+    setDbError("");
+
+    try {
+      const { data, error } = await supabase
+        .from("outfits")
+        .update({
+          name: editOutfitForm.name.trim(),
+          status: editOutfitForm.status,
+          aesthetics: editOutfitForm.aesthetics,
+        })
+        .eq("id", editingOutfit.id)
+        .select("*, outfit_items(item_id)")
+        .single();
+
+      if (error) throw error;
+      setOutfits((prev) => prev.map((o) => (o.id === editingOutfit.id ? data : o)));
+      setEditingOutfit(null);
+    } catch (err) {
+      setDbError(err.message || "Could not update outfit.");
+    } finally {
+      setSavingEditedOutfit(false);
+    }
+  };
+
+  const handleDeleteOutfit = async (outfit) => {
+    if (!window.confirm(`Delete "${outfit.name}" from your outfits?`)) return;
+    try {
+      await supabase.from("outfit_items").delete().eq("outfit_id", outfit.id);
+      const { error } = await supabase.from("outfits").delete().eq("id", outfit.id);
+      if (error) throw error;
+      setOutfits((prev) => prev.filter((o) => o.id !== outfit.id));
+    } catch (err) {
+      setDbError(err.message || "Could not delete outfit.");
+    }
+  };
+
   const filteredCitySuggestions = useMemo(() => {
     const q = cityQuery.trim().toLowerCase();
     if (!q) return [];
@@ -703,12 +796,55 @@ export default function App() {
     setTripDestinations((prev) => prev.filter((c) => c !== city));
   };
 
-  const handleSaveTrip = (e) => {
+  const handleSaveTrip = async (e) => {
     e.preventDefault();
     if (tripDestinations.length === 0) return;
+    setSavingTrip(true);
+    const title = tripTitle.trim() || tripDestinations.join(" & ");
+
+    if (!tripsUsingLocal) {
+      try {
+        const { data, error } = await supabase
+          .from("trips")
+          .insert([
+            {
+              title,
+              destinations: tripDestinations,
+              start_date: tripStartDate || null,
+              end_date: tripEndDate || null,
+            },
+          ])
+          .select()
+          .single();
+
+        if (!error && data) {
+          setTrips((prev) => [
+            {
+              id: data.id,
+              title: data.title,
+              destinations: Array.isArray(data.destinations) ? data.destinations : [],
+              startDate: data.start_date || "",
+              endDate: data.end_date || "",
+            },
+            ...prev,
+          ]);
+          setTripTitle("");
+          setTripDestinations([]);
+          setTripStartDate("");
+          setTripEndDate("");
+          setCityQuery("");
+          setIsPlanningTrip(false);
+          setSavingTrip(false);
+          return;
+        }
+      } catch {
+        // fall through to localStorage
+      }
+    }
+
     const newTrip = {
       id: `trip-${Date.now()}`,
-      title: tripTitle.trim() || tripDestinations.join(" & "),
+      title,
       destinations: tripDestinations,
       startDate: tripStartDate,
       endDate: tripEndDate,
@@ -720,10 +856,18 @@ export default function App() {
     setTripEndDate("");
     setCityQuery("");
     setIsPlanningTrip(false);
+    setSavingTrip(false);
   };
 
-  const handleDeleteTrip = (tripId) => {
+  const handleDeleteTrip = async (tripId) => {
     if (!window.confirm("Remove this trip?")) return;
+    if (!tripsUsingLocal && !String(tripId).startsWith("trip-")) {
+      try {
+        await supabase.from("trips").delete().eq("id", tripId);
+      } catch {
+        // ignore if offline
+      }
+    }
     setTrips((prev) => prev.filter((t) => t.id !== tripId));
   };
 
@@ -801,6 +945,19 @@ export default function App() {
     occasionFilter,
     searchQuery,
   ]);
+
+  const filteredDrawerItems = useMemo(() => {
+    const q = drawerSearch.trim().toLowerCase();
+    return items.filter((item) => {
+      const matchesCat = drawerCategory === "All" || item.category === drawerCategory;
+      const matchesSearch =
+        !q ||
+        (item.name || "").toLowerCase().includes(q) ||
+        (item.color_name || "").toLowerCase().includes(q) ||
+        (item.color_family || "").toLowerCase().includes(q);
+      return matchesCat && matchesSearch;
+    });
+  }, [items, drawerSearch, drawerCategory]);
 
   const filteredOutfits = useMemo(() => {
     const q = outfitSearch.trim().toLowerCase();
@@ -1048,7 +1205,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900 font-sans">
-      {/* Sticky Header — All 3 tabs fit cleanly on mobile */}
+      {/* Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
@@ -1110,7 +1267,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Independently Scrollable Left Filter Sidebar: Item -> Status -> Color -> Undertone -> Occasion */}
+              {/* Left Filter Sidebar: Item -> Status -> Color -> Undertone -> Occasion */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -1450,33 +1607,59 @@ export default function App() {
                     type="url"
                     placeholder="Or paste photo URL from the web"
                     value={itemForm.image_url}
-                    onChange={(e) => setItemForm({ ...itemForm, image_url: e.target.value })}
+                    onChange={(e) => {
+                      setItemForm({ ...itemForm, image_url: e.target.value });
+                      setAutofillError("");
+                    }}
                     className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                   />
 
-                  <div className="rounded-xl border border-dashed border-stone-200 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                  <div className="relative rounded-xl border border-dashed border-stone-200 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
                     {itemForm.image_url ? (
                       <>
+                        <button
+                          type="button"
+                          onClick={handleRemovePhoto}
+                          className="absolute top-2.5 right-2.5 rounded-full bg-white/95 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-rose-600 hover:border-rose-200 transition"
+                          title="Remove photo"
+                          aria-label="Remove photo"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+
                         <img
                           src={itemForm.image_url}
                           alt="Preview"
                           className="max-h-60 w-auto object-contain"
                         />
-                        <div className="mt-3 text-center space-y-1">
+
+                        <div className="mt-3 w-full text-center space-y-2">
                           {analyzing ? (
                             <span className="inline-flex items-center gap-1.5 text-xs text-stone-600 font-medium">
                               <Sparkles className="w-3.5 h-3.5 animate-pulse" />
                               Analyzing photo…
                             </span>
+                          ) : autofillError ? (
+                            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-left space-y-2">
+                              <p className="text-xs font-medium text-amber-900">
+                                Photo uploaded, but autofill couldn't finish
+                              </p>
+                              <p className="text-[11px] text-amber-800/90 leading-snug break-words">
+                                {autofillError}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => runAutoFill(itemForm.image_url)}
+                                className="inline-flex items-center gap-1.5 rounded-md bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700 transition"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                Retry autofill
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-xs text-emerald-700 font-medium">
                               Photo ready ✓
                             </span>
-                          )}
-                          {autofillError && (
-                            <p className="text-[11px] text-rose-600 leading-snug">
-                              {autofillError}
-                            </p>
                           )}
                         </div>
                       </>
@@ -1658,7 +1841,7 @@ export default function App() {
                     <button
                       type="submit"
                       disabled={savingItem || uploading}
-                      className="w-full sm:w-auto sm:min-w-[200px] rounded-lg bg-stone-900 px-6 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                      className="w-full rounded-lg bg-stone-900 px-6 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
                     >
                       {savingItem
                         ? editingItemId
@@ -1677,7 +1860,7 @@ export default function App() {
           </div>
         )}
 
-        {/* OUTFITS TAB (Browse Outfits OR Swap-in Style a Look Board) */}
+        {/* OUTFITS TAB (Browse Outfits) */}
         {activeTab === "outfits" && !isStylingLook && (
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 mb-5">
@@ -1701,7 +1884,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Independently Scrollable Left Filter Sidebar: Status -> Color -> Undertone -> Aesthetic -> Occasion */}
+              {/* Left Filter Sidebar: Status -> Color -> Undertone -> Aesthetic -> Occasion */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -1856,36 +2039,90 @@ export default function App() {
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {filteredOutfits.map((outfit) => {
-                      const itemCount = outfit.outfit_items?.length || 0;
+                      const linkedPieces = (outfit.outfit_items || [])
+                        .map((link) => itemsById[link.item_id])
+                        .filter(Boolean);
+                      const itemCount = linkedPieces.length;
                       const displayStatus =
                         outfit.status === "Complete" ? "Completed" : outfit.status;
                       return (
                         <div
                           key={outfit.id}
-                          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm text-left"
+                          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm text-left flex flex-col justify-between gap-3"
                         >
-                          <div className="flex items-center justify-between mb-2">
-                            <span
-                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                                OUTFIT_STATUS_STYLES[displayStatus] ||
-                                "bg-stone-100 text-stone-700"
-                              }`}
-                            >
-                              {displayStatus}
-                            </span>
-                            <span className="text-xs text-stone-500">{itemCount} pieces</span>
-                          </div>
-                          <h3 className="text-base font-medium">{outfit.name}</h3>
-                          <div className="flex flex-wrap gap-1 mt-2">
-                            {(outfit.aesthetics || []).map((a) => (
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
                               <span
-                                key={a}
-                                className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
+                                className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                  OUTFIT_STATUS_STYLES[displayStatus] ||
+                                  "bg-stone-100 text-stone-700"
+                                }`}
                               >
-                                {a}
+                                {displayStatus}
                               </span>
-                            ))}
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-stone-500 mr-1">
+                                  {itemCount} piece{itemCount === 1 ? "" : "s"}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => openEditOutfitModal(outfit)}
+                                  className="text-stone-400 hover:text-stone-900 p-0.5"
+                                  title="Edit outfit"
+                                  aria-label={`Edit ${outfit.name}`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteOutfit(outfit)}
+                                  className="text-stone-400 hover:text-rose-600 p-0.5"
+                                  title="Delete outfit"
+                                  aria-label={`Delete ${outfit.name}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            <h3 className="text-base font-medium">{outfit.name}</h3>
+
+                            <div className="flex flex-wrap gap-1 mt-2">
+                              {(outfit.aesthetics || []).map((a) => (
+                                <span
+                                  key={a}
+                                  className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
+                                >
+                                  {a}
+                                </span>
+                              ))}
+                            </div>
                           </div>
+
+                          {/* Piece thumbnail row */}
+                          {linkedPieces.length > 0 && (
+                            <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-stone-100">
+                              {linkedPieces.map((piece) => (
+                                <div
+                                  key={piece.id}
+                                  title={piece.name}
+                                  className="h-12 w-12 shrink-0 rounded-lg border border-stone-200 bg-stone-50 flex items-center justify-center overflow-hidden p-0.5"
+                                >
+                                  {piece.image_url ? (
+                                    <img
+                                      src={piece.image_url}
+                                      alt={piece.name}
+                                      className="h-full w-full object-contain"
+                                    />
+                                  ) : (
+                                    <span className="text-[9px] text-stone-400 text-center leading-tight px-0.5 truncate">
+                                      {piece.category || "Piece"}
+                                    </span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -2268,7 +2505,7 @@ export default function App() {
           </div>
         )}
 
-        {/* TRIPS TAB (Browse Trips OR Swap-in Plan a Trip Form) */}
+        {/* TRIPS TAB (Browse Trips) */}
         {activeTab === "trips" && !isPlanningTrip && (
           <div className="space-y-6 text-left">
             <div className="flex items-center justify-between gap-4">
@@ -2559,21 +2796,137 @@ export default function App() {
 
               <button
                 type="submit"
-                disabled={tripDestinations.length === 0}
+                disabled={savingTrip || tripDestinations.length === 0}
                 className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
               >
-                Save trip
+                {savingTrip ? "Saving trip..." : "Save trip"}
               </button>
             </form>
           </div>
         )}
       </main>
 
-      {/* Slide-over drawer for Add more pieces in Style a look */}
+      {/* Edit Outfit Modal */}
+      {editingOutfit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={handleUpdateOutfit}
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4 text-left"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold">Edit outfit</h3>
+              <button
+                type="button"
+                onClick={() => setEditingOutfit(null)}
+                className="rounded-full p-1 hover:bg-stone-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-stone-600 mb-1">
+                Outfit name *
+              </label>
+              <input
+                required
+                type="text"
+                value={editOutfitForm.name}
+                onChange={(e) =>
+                  setEditOutfitForm((prev) => ({ ...prev, name: e.target.value }))
+                }
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-stone-600 mb-1">
+                Status
+              </label>
+              <select
+                value={editOutfitForm.status}
+                onChange={(e) =>
+                  setEditOutfitForm((prev) => ({ ...prev, status: e.target.value }))
+                }
+                className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+              >
+                <option value="Completed">Completed</option>
+                <option value="In progress">In progress</option>
+                <option value="On hold">On hold</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-stone-600 mb-1">
+                Aesthetics
+              </label>
+              <input
+                type="text"
+                placeholder="Type an aesthetic and press enter"
+                value={editOutfitAestheticDraft}
+                onChange={(e) => setEditOutfitAestheticDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    const clean = editOutfitAestheticDraft.trim();
+                    if (
+                      clean &&
+                      !editOutfitForm.aesthetics.some(
+                        (a) => a.toLowerCase() === clean.toLowerCase()
+                      )
+                    ) {
+                      setEditOutfitForm((prev) => ({
+                        ...prev,
+                        aesthetics: [...prev.aesthetics, clean],
+                      }));
+                    }
+                    setEditOutfitAestheticDraft("");
+                  }
+                }}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
+              {editOutfitForm.aesthetics.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {editOutfitForm.aesthetics.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
+                    >
+                      {tag}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditOutfitForm((prev) => ({
+                            ...prev,
+                            aesthetics: prev.aesthetics.filter((a) => a !== tag),
+                          }))
+                        }
+                        className="text-stone-400 hover:text-stone-700"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={savingEditedOutfit}
+              className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+            >
+              {savingEditedOutfit ? "Saving changes..." : "Save changes"}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Slide-over drawer for Add pieces in Style a look (with search + category pills) */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
           <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
-            <div className="flex items-center justify-between border-b border-stone-200 pb-3 mb-4">
+            <div className="flex items-center justify-between border-b border-stone-200 pb-3 mb-3">
               <h3 className="text-base font-medium">Add pieces from closet</h3>
               <button
                 onClick={() => setDrawerOpen(false)}
@@ -2582,37 +2935,83 @@ export default function App() {
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="space-y-2 overflow-y-auto flex-1">
-              {items.map((item) => {
-                const onCanvas = canvasIds.has(item.id);
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between rounded-xl border border-stone-200 p-3"
+
+            <div className="space-y-2.5 mb-3">
+              <div className="relative">
+                <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search pieces or colors..."
+                  value={drawerSearch}
+                  onChange={(e) => setDrawerSearch(e.target.value)}
+                  className="w-full rounded-full border border-stone-300 bg-stone-50 pl-9 pr-4 py-1.5 text-xs focus:outline-none focus:border-stone-900"
+                />
+              </div>
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                {CATEGORIES.map(({ name, emoji }) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setDrawerCategory(name)}
+                    className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                      drawerCategory === name
+                        ? "bg-stone-900 text-white"
+                        : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                    }`}
                   >
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wider text-stone-500">
-                        {item.category}
-                      </p>
-                      <p className="text-sm font-medium">{item.name}</p>
-                      <p className="text-xs text-stone-500">
-                        {item.color_name || item.color_family}
-                      </p>
-                    </div>
-                    <button
-                      disabled={onCanvas}
-                      onClick={() => addToCanvas(item)}
-                      className={`rounded-lg px-3 py-1.5 text-xs font-medium ${
-                        onCanvas
-                          ? "bg-stone-100 text-stone-400 cursor-default"
-                          : "bg-stone-900 text-white hover:bg-stone-700"
-                      }`}
+                    <span>{emoji}</span>
+                    <span>{name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 overflow-y-auto flex-1">
+              {filteredDrawerItems.length === 0 ? (
+                <p className="text-xs text-stone-400 text-center py-6">
+                  No matching pieces found.
+                </p>
+              ) : (
+                filteredDrawerItems.map((item) => {
+                  const onCanvas = canvasIds.has(item.id);
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 p-3"
                     >
-                      {onCanvas ? "Added" : "+ Add"}
-                    </button>
-                  </div>
-                );
-              })}
+                      <div className="flex items-center gap-3 min-w-0">
+                        {item.image_url && (
+                          <img
+                            src={item.image_url}
+                            alt={item.name}
+                            className="h-10 w-10 rounded-md object-contain bg-stone-50 border border-stone-100 shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-[10px] uppercase tracking-wider text-stone-500">
+                            {item.category}
+                          </p>
+                          <p className="text-sm font-medium truncate">{item.name}</p>
+                          <p className="text-xs text-stone-500">
+                            {item.color_name || item.color_family}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        disabled={onCanvas}
+                        onClick={() => addToCanvas(item)}
+                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                          onCanvas
+                            ? "bg-stone-100 text-stone-400 cursor-default"
+                            : "bg-stone-900 text-white hover:bg-stone-700"
+                        }`}
+                      >
+                        {onCanvas ? "Added" : "+ Add"}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
