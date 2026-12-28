@@ -1545,15 +1545,16 @@ export default function App() {
 
         {/* OUTFITS TAB — Swap-in Freeform Magazine-Cutout Board */}
         {activeTab === "outfits" && isStylingLook && (
-          <div>
-            <button
-              type="button"
-              onClick={() => setIsStylingLook(false)}
-              className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              Back to outfits
-            </button>
+         <div className="flex justify-start mb-4">
+  <button
+    type="button"
+    onClick={() => setIsStylingLook(false)}
+    className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
+  >
+    <ArrowLeft className="w-4 h-4" />
+    Back to outfits
+  </button>
+</div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col">
