@@ -28,9 +28,9 @@ export default async function handler(req, res) {
 - "name": concise, descriptive piece name in sentence case (e.g., "Silver metallic pleated mini skirt")
 - "category": MUST be one of: ["Tops", "Bottoms", "Dresses", "Jumpsuits", "Outerwear", "Shoes", "Bags", "Glasses", "Accessories"]
 - "color_family": MUST be one of: ["White", "Beige", "Pink", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Brown", "Gray", "Black", "Metallic"] (map cream, ivory, ecru, oatmeal, sand to "Beige"; map silver, gold, bronze, chrome to "Metallic")
-- "color_name": specific color name in sentence case (e.g., "Espresso", "Pewter", "Plum", "Cream")
+- "color_name": specific, familiar fashion color name in sentence case (e.g., "Violet", "Espresso", "Pewter", "Plum", "Cream", "Burgundy"). Avoid overly ornate gemstone names.
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
-- "aesthetics": array of 1 to 3 short aesthetic tags (e.g., ["Y2K", "Western", "Cybergrime", "Preppy", "Mod", "Whimsigoth", "Moto"])
+- "aesthetics": array of 1 to 3 recognized, Pinterest-searchable fashion subcultures or style eras (e.g., ["Y2K", "Mob Wife", "Indie Sleaze", "Western", "Cybergrime", "Preppy", "Mod", "Whimsigoth", "Moto", "Grunge", "Coquette", "Bohemian"]). Do NOT use generic adjectives or vague labels like "Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", or "Cute".
 - "occasions": array of 0 to 3 matching tags chosen strictly from: ["Casual", "Dressy", "All-day standing", "Small bag", "Closed-toe", "Comfy"] (only include "Closed-toe" for closed-toe shoes; only include "All-day standing" for comfortable shoes/flats/sneakers/boots; only include "Small bag" for compact bags/clutches/crossbodies; use "Casual", "Dressy", and/or "Comfy" for clothing as appropriate)`;
 
     const geminiRes = await fetch(
@@ -54,6 +54,7 @@ export default async function handler(req, res) {
           ],
           generationConfig: {
             responseMimeType: "application/json",
+            temperature: 0.2,
           },
         }),
       }
