@@ -506,6 +506,9 @@ export default function App() {
     try {
       setAnalyzing(true);
       const data = await analyzeItemPhoto(imageUrl);
+      const validOccasions = Array.isArray(data.occasions)
+        ? data.occasions.filter((tag) => OCCASION_TAGS.includes(tag))
+        : [];
       setItemForm((prev) => ({
         ...prev,
         name: data.name || prev.name,
@@ -517,6 +520,7 @@ export default function App() {
           Array.isArray(data.aesthetics) && data.aesthetics.length
             ? data.aesthetics
             : prev.aesthetics,
+        occasions: validOccasions.length ? validOccasions : prev.occasions,
       }));
     } catch (err) {
       setAutofillError(err.message || "Autofill failed");
@@ -2456,8 +2460,21 @@ export default function App() {
               <label className="block text-left text-xs font-medium text-stone-600 mb-1">
                 Aesthetics
               </label>
+              <input
+                type="text"
+                placeholder="Type an aesthetic and press enter"
+                value={aestheticDraft}
+                onChange={(e) => setAestheticDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    addAestheticTag(aestheticDraft);
+                  }
+                }}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              />
               {itemForm.aesthetics.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 mb-2">
+                <div className="flex flex-wrap gap-1.5 mt-2">
                   {itemForm.aesthetics.map((tag) => (
                     <span
                       key={tag}
@@ -2476,19 +2493,6 @@ export default function App() {
                   ))}
                 </div>
               )}
-              <input
-                type="text"
-                placeholder="Type an aesthetic and press enter"
-                value={aestheticDraft}
-                onChange={(e) => setAestheticDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    addAestheticTag(aestheticDraft);
-                  }
-                }}
-                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-              />
             </div>
 
             <div>
