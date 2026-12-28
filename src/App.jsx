@@ -71,6 +71,78 @@ async function analyzeItemPhoto(imageUrl) {
   return res.json();
 }
 
+// Format YYYY-MM-DD as "January 1st, 2027"
+function formatUsDate(dateStr) {
+  if (!dateStr) return "";
+  const [y, m, d] = dateStr.split("-").map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dateObj = new Date(y, m - 1, d);
+  const month = dateObj.toLocaleString("en-US", { month: "long" });
+  const mod100 = d % 100;
+  let suffix = "th";
+  if (mod100 < 11 || mod100 > 13) {
+    if (d % 10 === 1) suffix = "st";
+    else if (d % 10 === 2) suffix = "nd";
+    else if (d % 10 === 3) suffix = "rd";
+  }
+  return `${month} ${d}${suffix}, ${y}`;
+}
+
+// Starter list of popular cities for fast dropdown autocomplete
+const CITY_SUGGESTIONS = [
+  "Miami, Florida",
+  "Miami Beach, Florida",
+  "Orlando, Florida",
+  "Fort Lauderdale, Florida",
+  "Key West, Florida",
+  "Tampa, Florida",
+  "New York, New York",
+  "Los Angeles, California",
+  "San Francisco, California",
+  "San Diego, California",
+  "Chicago, Illinois",
+  "Austin, Texas",
+  "Dallas, Texas",
+  "Houston, Texas",
+  "Nashville, Tennessee",
+  "New Orleans, Louisiana",
+  "Atlanta, Georgia",
+  "Savannah, Georgia",
+  "Charleston, South Carolina",
+  "Boston, Massachusetts",
+  "Seattle, Washington",
+  "Portland, Oregon",
+  "Denver, Colorado",
+  "Las Vegas, Nevada",
+  "Phoenix, Arizona",
+  "Scottsdale, Arizona",
+  "Honolulu, Hawaii",
+  "Washington, D.C.",
+  "Philadelphia, Pennsylvania",
+  "Minneapolis, Minnesota",
+  "Detroit, Michigan",
+  "London, United Kingdom",
+  "Paris, France",
+  "Tokyo, Japan",
+  "Kyoto, Japan",
+  "Osaka, Japan",
+  "Seoul, South Korea",
+  "Rome, Italy",
+  "Milan, Italy",
+  "Florence, Italy",
+  "Barcelona, Spain",
+  "Madrid, Spain",
+  "Lisbon, Portugal",
+  "Amsterdam, Netherlands",
+  "Berlin, Germany",
+  "Mexico City, Mexico",
+  "Tulum, Mexico",
+  "Cancún, Mexico",
+  "Montreal, Canada",
+  "Toronto, Canada",
+  "Vancouver, Canada",
+];
+
 // Smart magazine-cutout auto-layout coordinates (percentages of canvas width/height)
 function getAutoLayout(category, existingCountForCat) {
   const stagger = existingCountForCat * 4.5;
@@ -81,7 +153,6 @@ function getAutoLayout(category, existingCountForCat) {
     Dresses: { x: 48 + stagger, y: 45, width: 38, rotation: -1, z: 22 },
     Jumpsuits: { x: 48 + stagger, y: 47, width: 38, rotation: 1, z: 22 },
     Bottoms: { x: 50 + stagger, y: 63, width: 38, rotation: 3, z: 18 },
-    // Shoes rest slightly angled at the bottom like gathered by the heels
     Shoes: { x: 64 + stagger, y: 80, width: 26, rotation: -8, z: 28 },
     Bags: { x: 24 + stagger, y: 62, width: 25, rotation: -6, z: 34 },
     Accessories: {
@@ -124,8 +195,9 @@ function HangerIcon({ className = "w-4 h-4" }) {
 const PINKING_PATH =
   "M3,3 L6,1.5 L9,3 L12,1.5 L15,3 L18,1.5 L21,3 L22.5,6 L21,9 L22.5,12 L21,15 L22.5,18 L21,21 L18,22.5 L15,21 L12,22.5 L9,21 L6,22.5 L3,21 L1.5,18 L3,15 L1.5,12 L3,9 L1.5,6 Z";
 
-function FabricSwatch({ shades, size = 22 }) {
+function FabricSwatch({ shades, isMetallic = false, size = 22 }) {
   if (!shades) return null;
+  const uid = isMetallic ? "metal" : "solid";
   return (
     <svg
       width={size + 12}
@@ -134,14 +206,48 @@ function FabricSwatch({ shades, size = 22 }) {
       className="shrink-0 overflow-visible"
       aria-hidden="true"
     >
+      {isMetallic && (
+        <defs>
+          <linearGradient id={`grad-silver-${uid}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#f4f4f5" />
+            <stop offset="50%" stopColor="#a1a1aa" />
+            <stop offset="100%" stopColor="#52525b" />
+          </linearGradient>
+          <linearGradient id={`grad-gold-${uid}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fef3c7" />
+            <stop offset="50%" stopColor="#eab308" />
+            <stop offset="100%" stopColor="#92400e" />
+          </linearGradient>
+          <linearGradient id={`grad-bronze-${uid}`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#fed7aa" />
+            <stop offset="50%" stopColor="#b45309" />
+            <stop offset="100%" stopColor="#451a03" />
+          </linearGradient>
+        </defs>
+      )}
       <g transform="translate(0, 2) rotate(-7 12 12) scale(0.86)">
-        <path d={PINKING_PATH} fill={shades[0]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+        <path
+          d={PINKING_PATH}
+          fill={isMetallic ? `url(#grad-silver-${uid})` : shades[0]}
+          stroke="rgba(0,0,0,0.08)"
+          strokeWidth="0.6"
+        />
       </g>
       <g transform="translate(6.5, 1) rotate(2 12 12) scale(0.88)">
-        <path d={PINKING_PATH} fill={shades[1]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+        <path
+          d={PINKING_PATH}
+          fill={isMetallic ? `url(#grad-gold-${uid})` : shades[1]}
+          stroke="rgba(0,0,0,0.08)"
+          strokeWidth="0.6"
+        />
       </g>
       <g transform="translate(13, 2) rotate(8 12 12) scale(0.86)">
-        <path d={PINKING_PATH} fill={shades[2]} stroke="rgba(0,0,0,0.12)" strokeWidth="0.6" />
+        <path
+          d={PINKING_PATH}
+          fill={isMetallic ? `url(#grad-bronze-${uid})` : shades[2]}
+          stroke="rgba(0,0,0,0.12)"
+          strokeWidth="0.6"
+        />
       </g>
     </svg>
   );
@@ -160,25 +266,36 @@ const CATEGORIES = [
   { name: "Accessories", emoji: "💍" },
 ];
 
+// Light-to-dark rainbow order: White -> Beige -> Pink -> Red -> Orange -> Yellow -> Green -> Blue -> Purple -> Brown -> Gray -> Black -> Metallic
 const COLOR_FAMILY_DATA = [
-  { name: "Black", shades: ["#52525b", "#27272a", "#09090b"] },
-  { name: "White", shades: ["#fafaf9", "#e7e5e4", "#d6d3d1"] },
-  { name: "Blue", shades: ["#93c5fd", "#3b82f6", "#1e3a8a"] },
-  { name: "Red", shades: ["#fca5a5", "#dc2626", "#7f1d1d"] },
+  { name: "White", shades: ["#ffffff", "#f5f5f4", "#e7e5e4"] },
+  { name: "Beige", shades: ["#fffdf5", "#e8d8be", "#c2a87e"] },
   { name: "Pink", shades: ["#fbcfe8", "#ec4899", "#9d174d"] },
-  { name: "Green", shades: ["#86efac", "#16a34a", "#14532d"] },
-  { name: "Yellow", shades: ["#fef08a", "#eab308", "#a16207"] },
+  { name: "Red", shades: ["#fca5a5", "#dc2626", "#7f1d1d"] },
   { name: "Orange", shades: ["#fdba74", "#ea580c", "#9a3412"] },
+  { name: "Yellow", shades: ["#fef08a", "#eab308", "#a16207"] },
+  { name: "Green", shades: ["#86efac", "#16a34a", "#14532d"] },
+  { name: "Blue", shades: ["#93c5fd", "#3b82f6", "#1e3a8a"] },
   { name: "Purple", shades: ["#d8b4fe", "#9333ea", "#4c1d95"] },
   { name: "Brown", shades: ["#d6a985", "#92400e", "#3b1f14"] },
-  { name: "Silver/Metallic", shades: ["#e4e4e7", "#a1a1aa", "#52525b"] },
-  { name: "Gold/Metallic", shades: ["#fde68a", "#d97706", "#92400e"] },
-  { name: "Neutral", shades: ["#f5f0e6", "#d6cbb9", "#a89b87"] },
+  { name: "Gray", shades: ["#e4e4e7", "#a1a1aa", "#52525b"] },
+  { name: "Black", shades: ["#52525b", "#27272a", "#09090b"] },
+  { name: "Metallic", shades: ["#d4d4d8", "#eab308", "#b45309"], isMetallic: true },
 ];
 
-const UNDERTONES = ["All", "Cool", "Warm", "Neutral"];
+const UNDERTONE_OPTIONS = [
+  { label: "All", dot: null },
+  { label: "Cool", dot: "bg-sky-400" },
+  { label: "Warm", dot: "bg-red-500" },
+  { label: "Neutral", dot: "bg-stone-400" },
+];
 
-const ITEM_STATUS_OPTIONS = ["All", "Owned", "Purchased", "Wishlist"];
+const ITEM_STATUS_OPTIONS = [
+  { label: "All", dot: null },
+  { label: "Owned", dot: "bg-emerald-500" },
+  { label: "Purchased", dot: "bg-amber-400" },
+  { label: "Wishlist", dot: "bg-purple-500" },
+];
 
 const OUTFIT_STATUS_OPTIONS = [
   { label: "All", dot: null },
@@ -233,7 +350,6 @@ const EMPTY_ITEM = {
   image_url: "",
 };
 
-// Subtle white sticker contour for magazine-cutout look
 const STICKER_FILTER =
   "drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 6px 14px rgba(24,24,27,0.18))";
 
@@ -260,10 +376,29 @@ export default function App() {
   const [outfitStatusFilter, setOutfitStatusFilter] = useState("All");
   const [outfitOccasionFilter, setOutfitOccasionFilter] = useState("All");
 
-  // Trip Planner form
-  const [tripDestination, setTripDestination] = useState("");
+  // Trip Planner state (multi-city + saved trips in localStorage)
+  const [trips, setTrips] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ffat_trips");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [tripTitle, setTripTitle] = useState("");
+  const [tripDestinations, setTripDestinations] = useState([]);
+  const [cityQuery, setCityQuery] = useState("");
+  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
   const [tripStartDate, setTripStartDate] = useState("");
   const [tripEndDate, setTripEndDate] = useState("");
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ffat_trips", JSON.stringify(trips));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [trips]);
 
   // Add / Edit Item Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -277,11 +412,11 @@ export default function App() {
 
   // Freeform Magazine-Cutout Collage state
   const [canvasItems, setCanvasItems] = useState([]);
-  const [layouts, setLayouts] = useState({}); // { [itemId]: { x, y, width, rotation, z } }
+  const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
   const [stickerOutline, setStickerOutline] = useState(true);
   const [canvasBgUrl, setCanvasBgUrl] = useState("");
-  const [canvasBgTone, setCanvasBgTone] = useState("paper"); // paper | white | charcoal
+  const [canvasBgTone, setCanvasBgTone] = useState("paper");
   const [outfitName, setOutfitName] = useState("");
   const [targetAesthetic, setTargetAesthetic] = useState("Y2K");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -494,6 +629,73 @@ export default function App() {
     }
   };
 
+  // Trip planner handlers
+  const filteredCitySuggestions = useMemo(() => {
+    const q = cityQuery.trim().toLowerCase();
+    if (!q) return [];
+    return CITY_SUGGESTIONS.filter(
+      (city) =>
+        city.toLowerCase().includes(q) && !tripDestinations.includes(city)
+    ).slice(0, 6);
+  }, [cityQuery, tripDestinations]);
+
+  const addDestination = (city) => {
+    const clean = city.trim();
+    if (!clean) return;
+    if (!tripDestinations.includes(clean)) {
+      setTripDestinations((prev) => [...prev, clean]);
+    }
+    setCityQuery("");
+    setCityDropdownOpen(false);
+  };
+
+  const removeDestination = (city) => {
+    setTripDestinations((prev) => prev.filter((c) => c !== city));
+  };
+
+  const handleSaveTrip = (e) => {
+    e.preventDefault();
+    if (tripDestinations.length === 0) return;
+    const newTrip = {
+      id: `trip-${Date.now()}`,
+      title: tripTitle.trim() || tripDestinations.join(" & "),
+      destinations: tripDestinations,
+      startDate: tripStartDate,
+      endDate: tripEndDate,
+    };
+    setTrips((prev) => [newTrip, ...prev]);
+    setTripTitle("");
+    setTripDestinations([]);
+    setTripStartDate("");
+    setTripEndDate("");
+    setCityQuery("");
+  };
+
+  const handleDeleteTrip = (tripId) => {
+    if (!window.confirm("Remove this trip?")) return;
+    setTrips((prev) => prev.filter((t) => t.id !== tripId));
+  };
+
+  const { upcomingTrips, pastTrips } = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const upcoming = [];
+    const past = [];
+    trips.forEach((t) => {
+      const compareDate = t.endDate || t.startDate;
+      if (compareDate) {
+        const [y, m, d] = compareDate.split("-").map(Number);
+        const dt = new Date(y, m - 1, d);
+        if (dt < today) {
+          past.push(t);
+          return;
+        }
+      }
+      upcoming.push(t);
+    });
+    return { upcomingTrips: upcoming, pastTrips: past };
+  }, [trips]);
+
   const itemsById = useMemo(() => {
     const map = {};
     items.forEach((i) => {
@@ -701,7 +903,6 @@ export default function App() {
       .filter(Boolean);
   }, [items, canvasIds, filledCategories, targetAesthetic, dominantUndertone]);
 
-  // Freeform Collage Handlers
   const addToCanvas = (item) => {
     if (canvasIds.has(item.id)) {
       setSelectedId(item.id);
@@ -859,7 +1060,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Scrollable Left Filter Sidebar */}
+              {/* Independently Scrollable Left Filter Sidebar */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -911,7 +1112,7 @@ export default function App() {
                     >
                       All
                     </button>
-                    {COLOR_FAMILY_DATA.map(({ name, shades }) => {
+                    {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
                       const active = colorFamilyFilter === name;
                       return (
                         <button
@@ -924,7 +1125,7 @@ export default function App() {
                           }`}
                           title={name}
                         >
-                          <FabricSwatch shades={shades} size={16} />
+                          <FabricSwatch shades={shades} isMetallic={isMetallic} size={16} />
                           <span>{name}</span>
                         </button>
                       );
@@ -935,17 +1136,18 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Filter by undertone</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {UNDERTONES.map((u) => (
+                    {UNDERTONE_OPTIONS.map(({ label, dot }) => (
                       <button
-                        key={u}
-                        onClick={() => setUndertoneFilter(u)}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          undertoneFilter === u
+                        key={label}
+                        onClick={() => setUndertoneFilter(label)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          undertoneFilter === label
                             ? "bg-stone-900 text-white"
                             : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                         }`}
                       >
-                        {u}
+                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
@@ -954,17 +1156,18 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Filter by status</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {ITEM_STATUS_OPTIONS.map((status) => (
+                    {ITEM_STATUS_OPTIONS.map(({ label, dot }) => (
                       <button
-                        key={status}
-                        onClick={() => setStatusFilter(status)}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          statusFilter === status
+                        key={label}
+                        onClick={() => setStatusFilter(label)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          statusFilter === label
                             ? "bg-stone-900 text-white"
                             : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                         }`}
                       >
-                        {status}
+                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
@@ -1132,7 +1335,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-6 items-start">
-              {/* Mirrored Scrollable Left Filter Sidebar */}
+              {/* Mirrored Independently Scrollable Left Filter Sidebar */}
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
@@ -1184,7 +1387,7 @@ export default function App() {
                     >
                       All
                     </button>
-                    {COLOR_FAMILY_DATA.map(({ name, shades }) => {
+                    {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
                       const active = outfitColorFilter === name;
                       return (
                         <button
@@ -1196,7 +1399,7 @@ export default function App() {
                               : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
                           }`}
                         >
-                          <FabricSwatch shades={shades} size={16} />
+                          <FabricSwatch shades={shades} isMetallic={isMetallic} size={16} />
                           <span>{name}</span>
                         </button>
                       );
@@ -1228,17 +1431,18 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Filter by undertone</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {UNDERTONES.map((u) => (
+                    {UNDERTONE_OPTIONS.map(({ label, dot }) => (
                       <button
-                        key={u}
-                        onClick={() => setOutfitUndertoneFilter(u)}
-                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                          outfitUndertoneFilter === u
+                        key={label}
+                        onClick={() => setOutfitUndertoneFilter(label)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          outfitUndertoneFilter === label
                             ? "bg-stone-900 text-white"
                             : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                         }`}
                       >
-                        {u}
+                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                        <span>{label}</span>
                       </button>
                     ))}
                   </div>
@@ -1327,7 +1531,6 @@ export default function App() {
         {activeTab === "collage" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col">
-              {/* Top Controls Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-stone-500" />
@@ -1343,7 +1546,6 @@ export default function App() {
                       type="button"
                       onClick={autoRearrangeAll}
                       className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
-                      title="Reset pieces to natural silhouette positions"
                     >
                       Auto-arrange
                     </button>
@@ -1358,7 +1560,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Backdrop + Sticker Controls */}
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-stone-100 text-xs">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-stone-500 mr-1">Backdrop:</span>
@@ -1406,7 +1607,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Freeform Interactive Collage Canvas */}
               <div
                 ref={boardRef}
                 onPointerDown={() => setSelectedId(null)}
@@ -1484,7 +1684,6 @@ export default function App() {
                 )}
               </div>
 
-              {/* Selected Piece Floating Control Bar (disappears when nothing is selected) */}
               {selectedItem && (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
                   <span className="font-medium text-stone-800 truncate max-w-[180px]">
@@ -1583,7 +1782,6 @@ export default function App() {
                 </div>
               )}
 
-              {/* Save Outfit Bar */}
               <div className="mt-4 pt-4 border-t border-stone-200 space-y-2.5 text-left">
                 {suggestedOutfitNames.length > 0 && (
                   <div>
@@ -1690,71 +1888,258 @@ export default function App() {
 
         {/* TRIP PLANNER TAB */}
         {activeTab === "trip" && (
-          <div className="max-w-xl mx-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-sm text-left space-y-4">
-            <div className="flex items-center gap-2">
-              <MapPin className="w-5 h-5 text-stone-500" />
-              <h2 className="text-lg font-semibold">Trip planner</h2>
-            </div>
+          <div className="max-w-3xl mx-auto space-y-6 text-left">
+            <form
+              onSubmit={handleSaveTrip}
+              className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm space-y-4"
+            >
+              <div className="flex items-center gap-2">
+                <MapPin className="w-5 h-5 text-stone-500" />
+                <h2 className="text-lg font-semibold">Plan a trip</h2>
+              </div>
 
-            <div>
-              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                Destination
-              </label>
-              <input
-                type="text"
-                placeholder="e.g., Tokyo, Japan"
-                value={tripDestination}
-                onChange={(e) => setTripDestination(e.target.value)}
-                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  Start date
+                  Trip title
                 </label>
                 <input
-                  type="date"
-                  value={tripStartDate}
-                  onChange={(e) => setTripStartDate(e.target.value)}
+                  type="text"
+                  placeholder="e.g., Christmas trip"
+                  value={tripTitle}
+                  onChange={(e) => setTripTitle(e.target.value)}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
                 />
               </div>
-              <div>
+
+              <div className="relative">
                 <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  End date
+                  Destinations (add one or more cities)
                 </label>
+                {tripDestinations.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {tripDestinations.map((city) => (
+                      <span
+                        key={city}
+                        className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-xs font-medium text-stone-800"
+                      >
+                        {city}
+                        <button
+                          type="button"
+                          onClick={() => removeDestination(city)}
+                          className="text-stone-400 hover:text-stone-700"
+                          aria-label={`Remove ${city}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <input
-                  type="date"
-                  value={tripEndDate}
-                  onChange={(e) => setTripEndDate(e.target.value)}
+                  type="text"
+                  placeholder="Start typing a city (e.g., Miami, Orlando...)"
+                  value={cityQuery}
+                  onChange={(e) => {
+                    setCityQuery(e.target.value);
+                    setCityDropdownOpen(true);
+                  }}
+                  onFocus={() => setCityDropdownOpen(true)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (filteredCitySuggestions.length > 0) {
+                        addDestination(filteredCitySuggestions[0]);
+                      } else if (cityQuery.trim()) {
+                        addDestination(cityQuery);
+                      }
+                    }
+                  }}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
                 />
-              </div>
-            </div>
 
-            {(tripDestination || tripStartDate || tripEndDate) && (
-              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-600">
-                Planning{" "}
-                <strong className="text-stone-900">
-                  {tripDestination || "your trip"}
-                </strong>
-                {tripStartDate && (
-                  <>
-                    {" "}
-                    from <strong className="text-stone-900">{tripStartDate}</strong>
-                  </>
+                {cityDropdownOpen && cityQuery.trim() && (
+                  <div className="absolute z-20 mt-1 w-full rounded-xl border border-stone-200 bg-white shadow-lg overflow-hidden">
+                    {filteredCitySuggestions.map((city) => (
+                      <button
+                        key={city}
+                        type="button"
+                        onClick={() => addDestination(city)}
+                        className="w-full text-left px-3 py-2 text-sm text-stone-800 hover:bg-stone-100 flex items-center gap-2"
+                      >
+                        <MapPin className="w-3.5 h-3.5 text-stone-400" />
+                        <span>{city}</span>
+                      </button>
+                    ))}
+                    {filteredCitySuggestions.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => addDestination(cityQuery)}
+                        className="w-full text-left px-3 py-2 text-sm text-stone-700 hover:bg-stone-100"
+                      >
+                        Add "{cityQuery.trim()}"
+                      </button>
+                    )}
+                  </div>
                 )}
-                {tripEndDate && (
-                  <>
-                    {" "}
-                    to <strong className="text-stone-900">{tripEndDate}</strong>
-                  </>
-                )}
-                . Packing lists and occasion filters will attach here once you save outfits.
               </div>
-            )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                    Start date
+                  </label>
+                  <input
+                    type="date"
+                    value={tripStartDate}
+                    onChange={(e) => setTripStartDate(e.target.value)}
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                    End date
+                  </label>
+                  <input
+                    type="date"
+                    value={tripEndDate}
+                    onChange={(e) => setTripEndDate(e.target.value)}
+                    className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                  />
+                </div>
+              </div>
+
+              {(tripDestinations.length > 0 || tripStartDate || tripEndDate) && (
+                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-600">
+                  Planning{" "}
+                  <strong className="text-stone-900">
+                    {tripTitle.trim() || tripDestinations.join(" & ") || "your trip"}
+                  </strong>
+                  {tripDestinations.length > 0 && (
+                    <>
+                      {" "}
+                      to{" "}
+                      <strong className="text-stone-900">
+                        {tripDestinations.join(" · ")}
+                      </strong>
+                    </>
+                  )}
+                  {tripStartDate && (
+                    <>
+                      {" "}
+                      from{" "}
+                      <strong className="text-stone-900">
+                        {formatUsDate(tripStartDate)}
+                      </strong>
+                    </>
+                  )}
+                  {tripEndDate && (
+                    <>
+                      {" "}
+                      to{" "}
+                      <strong className="text-stone-900">
+                        {formatUsDate(tripEndDate)}
+                      </strong>
+                    </>
+                  )}
+                  .
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={tripDestinations.length === 0}
+                className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+              >
+                Save trip
+              </button>
+            </form>
+
+            {/* Saved Trips: Upcoming & Past */}
+            <div className="space-y-4">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
+                  Upcoming trips
+                </h3>
+                {upcomingTrips.length === 0 ? (
+                  <p className="text-xs text-stone-400">No upcoming trips saved yet.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {upcomingTrips.map((trip) => (
+                      <div
+                        key={trip.id}
+                        className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col justify-between gap-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-semibold text-stone-900">
+                              {trip.title}
+                            </h4>
+                            <p className="text-xs text-stone-500 mt-0.5">
+                              {trip.destinations.join(" · ")}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTrip(trip.id)}
+                            className="text-stone-300 hover:text-rose-600 p-0.5"
+                            title="Delete trip"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {(trip.startDate || trip.endDate) && (
+                          <p className="text-xs text-stone-600">
+                            {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
+                            {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {pastTrips.length > 0 && (
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
+                    Past trips
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {pastTrips.map((trip) => (
+                      <div
+                        key={trip.id}
+                        className="rounded-2xl border border-stone-200 bg-stone-50 p-4 flex flex-col justify-between gap-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h4 className="text-sm font-semibold text-stone-700">
+                              {trip.title}
+                            </h4>
+                            <p className="text-xs text-stone-500 mt-0.5">
+                              {trip.destinations.join(" · ")}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTrip(trip.id)}
+                            className="text-stone-300 hover:text-rose-600 p-0.5"
+                            title="Delete trip"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        {(trip.startDate || trip.endDate) && (
+                          <p className="text-xs text-stone-500">
+                            {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
+                            {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </main>
