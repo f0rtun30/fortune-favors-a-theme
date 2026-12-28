@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
   Sparkles,
+  Shirt,
   Plus,
   X,
   Trash2,
@@ -42,7 +43,6 @@ async function uploadToImageKit(file) {
   return data.url;
 }
 
-// Adds transparent PNG background removal via your existing image CDN
 function withTransparentBg(url) {
   if (!url) return url;
   if (!url.includes("ik.imagekit.io")) return url;
@@ -51,7 +51,6 @@ function withTransparentBg(url) {
   return `${url}${separator}tr=e-bgremove,f-png`;
 }
 
-// Calls your Vercel serverless function to autofill name, category, color, undertone, aesthetics
 async function analyzeItemPhoto(imageUrl) {
   const res = await fetch("/api/analyze-photo", {
     method: "POST",
@@ -65,7 +64,7 @@ async function analyzeItemPhoto(imageUrl) {
   return res.json();
 }
 
-// Custom Icons
+// Simple hanger icon for Shop closet
 function HangerIcon({ className = "w-4 h-4" }) {
   return (
     <svg
@@ -83,38 +82,32 @@ function HangerIcon({ className = "w-4 h-4" }) {
   );
 }
 
-function OutfitIcon({ className = "w-4 h-4" }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      <path d="M9 3h6l2.5 2.5-1.7 2-1.3-1V11h-5V6.5l-1.3 1-1.7-2L9 3Z" />
-      <path d="M9.5 13h5l1 8h-2.5L12 16l-1 5H8.5l1-8Z" />
-    </svg>
-  );
-}
+// Pinking-shear fabric swatch path (serrated zigzag square)
+const PINKING_PATH =
+  "M3,3 L6,1.5 L9,3 L12,1.5 L15,3 L18,1.5 L21,3 L22.5,6 L21,9 L22.5,12 L21,15 L22.5,18 L21,21 L18,22.5 L15,21 L12,22.5 L9,21 L6,22.5 L3,21 L1.5,18 L3,15 L1.5,12 L3,9 L1.5,6 Z";
 
-function CollageGridIcon({ className = "w-4 h-4" }) {
+function FabricSwatch({ shades, size = 22 }) {
+  if (!shades) return null;
   return (
     <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
+      width={size + 12}
+      height={size + 2}
+      viewBox="0 0 38 26"
+      className="shrink-0 overflow-visible"
+      aria-hidden="true"
     >
-      <rect x="3" y="3" width="18" height="18" rx="4" />
-      <line x1="12" y1="3" x2="12" y2="21" />
-      <line x1="3" y1="15.5" x2="12" y2="15.5" />
-      <line x1="12" y1="9" x2="21" y2="9" />
+      {/* Back / light shade */}
+      <g transform="translate(0, 2) rotate(-7 12 12) scale(0.86)">
+        <path d={PINKING_PATH} fill={shades[0]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+      </g>
+      {/* Middle shade */}
+      <g transform="translate(6.5, 1) rotate(2 12 12) scale(0.88)">
+        <path d={PINKING_PATH} fill={shades[1]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
+      </g>
+      {/* Front / deep shade */}
+      <g transform="translate(13, 2) rotate(8 12 12) scale(0.86)">
+        <path d={PINKING_PATH} fill={shades[2]} stroke="rgba(0,0,0,0.12)" strokeWidth="0.6" />
+      </g>
     </svg>
   );
 }
@@ -132,12 +125,55 @@ const CATEGORIES = [
   { name: "Accessories", emoji: "💍" },
 ];
 
+const COLOR_FAMILY_DATA = [
+  { name: "Black", shades: ["#52525b", "#27272a", "#09090b"] },
+  { name: "White", shades: ["#fafaf9", "#e7e5e4", "#d6d3d1"] },
+  { name: "Blue", shades: ["#93c5fd", "#3b82f6", "#1e3a8a"] },
+  { name: "Red", shades: ["#fca5a5", "#dc2626", "#7f1d1d"] },
+  { name: "Pink", shades: ["#fbcfe8", "#ec4899", "#9d174d"] },
+  { name: "Green", shades: ["#86efac", "#16a34a", "#14532d"] },
+  { name: "Yellow", shades: ["#fef08a", "#eab308", "#a16207"] },
+  { name: "Orange", shades: ["#fdba74", "#ea580c", "#9a3412"] },
+  { name: "Purple", shades: ["#d8b4fe", "#9333ea", "#4c1d95"] },
+  { name: "Brown", shades: ["#d6a985", "#92400e", "#3b1f14"] },
+  { name: "Silver/Metallic", shades: ["#e4e4e7", "#a1a1aa", "#52525b"] },
+  { name: "Gold/Metallic", shades: ["#fde68a", "#d97706", "#92400e"] },
+  { name: "Neutral", shades: ["#f5f0e6", "#d6cbb9", "#a89b87"] },
+];
+
+const UNDERTONES = ["All", "Cool", "Warm", "Neutral"];
+
+const ITEM_STATUS_OPTIONS = ["All", "Owned", "Purchased", "Wishlist"];
+
+const OUTFIT_STATUS_OPTIONS = [
+  { label: "All", dot: null },
+  { label: "Completed", dot: "bg-emerald-500" },
+  { label: "In progress", dot: "bg-amber-400" },
+  { label: "On hold", dot: "bg-rose-500" },
+];
+
+const OCCASION_TAGS = [
+  "Casual",
+  "Dressy",
+  "All-day standing",
+  "Small bag",
+  "Closed-toe",
+  "Comfy",
+];
+
 const CORE_SLOTS = ["Tops", "Bottoms", "Shoes", "Bags", "Glasses", "Accessories"];
 
-const STATUS_STYLES = {
+const ITEM_STATUS_STYLES = {
   Owned: "bg-emerald-100 text-emerald-800",
   Purchased: "bg-yellow-100 text-yellow-800",
   Wishlist: "bg-purple-100 text-purple-800",
+};
+
+const OUTFIT_STATUS_STYLES = {
+  Completed: "bg-emerald-100 text-emerald-800",
+  Complete: "bg-emerald-100 text-emerald-800",
+  "In progress": "bg-amber-100 text-amber-800",
+  "On hold": "bg-rose-100 text-rose-800",
 };
 
 const AESTHETIC_TITLE_POOLS = {
@@ -157,7 +193,8 @@ const EMPTY_ITEM = {
   color_family: "Blue",
   color_name: "",
   undertone: "Cool",
-  aesthetics: ["Y2K"],
+  aesthetics: [],
+  occasions: [],
   image_url: "",
 };
 
@@ -168,15 +205,33 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState("");
 
-  // Closet filters
+  // Shop Closet filters
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
+  const [colorFamilyFilter, setColorFamilyFilter] = useState("All");
+  const [undertoneFilter, setUndertoneFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [occasionFilter, setOccasionFilter] = useState("All");
+
+  // Find Outfit filters
+  const [outfitSearch, setOutfitSearch] = useState("");
+  const [outfitColorFilter, setOutfitColorFilter] = useState("All");
+  const [outfitAestheticFilter, setOutfitAestheticFilter] = useState("All");
+  const [outfitUndertoneFilter, setOutfitUndertoneFilter] = useState("All");
+  const [outfitStatusFilter, setOutfitStatusFilter] = useState("All");
+  const [outfitOccasionFilter, setOutfitOccasionFilter] = useState("All");
+
+  // Trip Planner form
+  const [tripDestination, setTripDestination] = useState("");
+  const [tripStartDate, setTripStartDate] = useState("");
+  const [tripEndDate, setTripEndDate] = useState("");
 
   // Add / Edit Item Modal state
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_ITEM);
   const [aestheticDraft, setAestheticDraft] = useState("");
+  const [removeBgOnUpload, setRemoveBgOnUpload] = useState(false); // OFF by default
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -215,16 +270,11 @@ export default function App() {
     }
   }, []);
 
-  // Initial load + automatic background refresh when returning to the tab
   useEffect(() => {
     fetchCloset(true);
-
     const handleBackgroundSync = () => {
-      if (document.visibilityState === "visible") {
-        fetchCloset(false);
-      }
+      if (document.visibilityState === "visible") fetchCloset(false);
     };
-
     window.addEventListener("focus", handleBackgroundSync);
     document.addEventListener("visibilitychange", handleBackgroundSync);
     return () => {
@@ -250,6 +300,7 @@ export default function App() {
       color_name: item.color_name || "",
       undertone: item.undertone || "Neutral",
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
+      occasions: Array.isArray(item.occasions) ? item.occasions : [],
       image_url: item.image_url || "",
     });
     setAestheticDraft("");
@@ -275,6 +326,18 @@ export default function App() {
     }));
   };
 
+  const toggleItemOccasion = (tag) => {
+    setItemForm((prev) => {
+      const exists = prev.occasions.includes(tag);
+      return {
+        ...prev,
+        occasions: exists
+          ? prev.occasions.filter((t) => t !== tag)
+          : [...prev.occasions, tag],
+      };
+    });
+  };
+
   const handleSaveItem = async (e) => {
     e.preventDefault();
     if (!itemForm.name.trim()) return;
@@ -289,6 +352,7 @@ export default function App() {
       color_name: itemForm.color_name.trim() || itemForm.color_family,
       undertone: itemForm.undertone,
       aesthetics: itemForm.aesthetics,
+      occasions: itemForm.occasions,
       image_url: itemForm.image_url.trim() || null,
     };
 
@@ -302,7 +366,6 @@ export default function App() {
           .single();
 
         if (error) throw error;
-
         setItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
       } else {
@@ -328,9 +391,7 @@ export default function App() {
   };
 
   const handleDeleteItem = async (item) => {
-    const confirmed = window.confirm(`Delete "${item.name}" from your closet?`);
-    if (!confirmed) return;
-
+    if (!window.confirm(`Delete "${item.name}" from your closet?`)) return;
     try {
       const { error } = await supabase.from("items").delete().eq("id", item.id);
       if (error) throw error;
@@ -353,7 +414,7 @@ export default function App() {
           {
             name: outfitName.trim(),
             aesthetics: targetAesthetic ? [targetAesthetic] : [],
-            status: "Complete",
+            status: "Completed",
           },
         ])
         .select()
@@ -379,19 +440,153 @@ export default function App() {
     }
   };
 
+  const itemsById = useMemo(() => {
+    const map = {};
+    items.forEach((i) => {
+      map[i.id] = i;
+    });
+    return map;
+  }, [items]);
+
+  const availableOutfitAesthetics = useMemo(() => {
+    const set = new Set();
+    outfits.forEach((o) => {
+      (o.aesthetics || []).forEach((a) => set.add(a));
+    });
+    return ["All", ...Array.from(set)];
+  }, [outfits]);
+
   const filteredItems = useMemo(() => {
     return items.filter((item) => {
       const matchesCat = categoryFilter === "All" || item.category === categoryFilter;
+      const matchesColor =
+        colorFamilyFilter === "All" ||
+        (item.color_family || "").toLowerCase() === colorFamilyFilter.toLowerCase();
+      const matchesUndertone =
+        undertoneFilter === "All" || item.undertone === undertoneFilter;
+      const matchesStatus = statusFilter === "All" || item.status === statusFilter;
+      const itemOccasions = Array.isArray(item.occasions) ? item.occasions : [];
+      const matchesOccasion =
+        occasionFilter === "All" || itemOccasions.includes(occasionFilter);
       const q = searchQuery.toLowerCase();
       const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
       const matchesSearch =
         !q ||
         (item.name || "").toLowerCase().includes(q) ||
         (item.color_name || "").toLowerCase().includes(q) ||
+        (item.color_family || "").toLowerCase().includes(q) ||
         aes.some((a) => a.toLowerCase().includes(q));
-      return matchesCat && matchesSearch;
+      return (
+        matchesCat &&
+        matchesColor &&
+        matchesUndertone &&
+        matchesStatus &&
+        matchesOccasion &&
+        matchesSearch
+      );
     });
-  }, [items, categoryFilter, searchQuery]);
+  }, [
+    items,
+    categoryFilter,
+    colorFamilyFilter,
+    undertoneFilter,
+    statusFilter,
+    occasionFilter,
+    searchQuery,
+  ]);
+
+  const filteredOutfits = useMemo(() => {
+    const q = outfitSearch.trim().toLowerCase();
+    return outfits.filter((outfit) => {
+      const linkedPieces = (outfit.outfit_items || [])
+        .map((link) => itemsById[link.item_id])
+        .filter(Boolean);
+
+      const normalizedStatus =
+        outfit.status === "Complete" ? "Completed" : outfit.status;
+      const matchesStatus =
+        outfitStatusFilter === "All" || normalizedStatus === outfitStatusFilter;
+
+      const matchesAesthetic =
+        outfitAestheticFilter === "All" ||
+        (outfit.aesthetics || []).includes(outfitAestheticFilter);
+
+      const matchesColor =
+        outfitColorFilter === "All" ||
+        linkedPieces.some(
+          (p) =>
+            (p.color_family || "").toLowerCase() === outfitColorFilter.toLowerCase()
+        );
+
+      const matchesUndertone =
+        outfitUndertoneFilter === "All" ||
+        linkedPieces.some((p) => p.undertone === outfitUndertoneFilter);
+
+      const matchesOccasion =
+        outfitOccasionFilter === "All" ||
+        linkedPieces.some(
+          (p) => Array.isArray(p.occasions) && p.occasions.includes(outfitOccasionFilter)
+        );
+
+      const matchesSearch =
+        !q ||
+        (outfit.name || "").toLowerCase().includes(q) ||
+        (outfit.aesthetics || []).some((a) => a.toLowerCase().includes(q)) ||
+        linkedPieces.some(
+          (p) =>
+            (p.color_name || "").toLowerCase().includes(q) ||
+            (p.color_family || "").toLowerCase().includes(q)
+        );
+
+      return (
+        matchesStatus &&
+        matchesAesthetic &&
+        matchesColor &&
+        matchesUndertone &&
+        matchesOccasion &&
+        matchesSearch
+      );
+    });
+  }, [
+    outfits,
+    outfitSearch,
+    outfitColorFilter,
+    outfitAestheticFilter,
+    outfitUndertoneFilter,
+    outfitStatusFilter,
+    outfitOccasionFilter,
+    itemsById,
+  ]);
+
+  const hasActiveClosetFilters =
+    categoryFilter !== "All" ||
+    colorFamilyFilter !== "All" ||
+    undertoneFilter !== "All" ||
+    statusFilter !== "All" ||
+    occasionFilter !== "All";
+
+  const clearClosetFilters = () => {
+    setCategoryFilter("All");
+    setColorFamilyFilter("All");
+    setUndertoneFilter("All");
+    setStatusFilter("All");
+    setOccasionFilter("All");
+  };
+
+  const hasActiveOutfitFilters =
+    outfitColorFilter !== "All" ||
+    outfitAestheticFilter !== "All" ||
+    outfitUndertoneFilter !== "All" ||
+    outfitStatusFilter !== "All" ||
+    outfitOccasionFilter !== "All";
+
+  const clearOutfitFilters = () => {
+    setOutfitColorFilter("All");
+    setOutfitAestheticFilter("All");
+    setOutfitUndertoneFilter("All");
+    setOutfitStatusFilter("All");
+    setOutfitOccasionFilter("All");
+  };
 
   const canvasIds = useMemo(() => new Set(canvasItems.map((i) => i.id)), [canvasItems]);
   const filledCategories = useMemo(
@@ -411,6 +606,7 @@ export default function App() {
   }, [canvasItems]);
 
   const suggestedOutfitNames = useMemo(() => {
+    if (canvasItems.length < 3) return [];
     const pool = AESTHETIC_TITLE_POOLS[targetAesthetic] || [
       "Main Event",
       "Clean Edit",
@@ -463,8 +659,8 @@ export default function App() {
 
   const navTabs = [
     { id: "closet", label: "Shop closet", icon: HangerIcon },
-    { id: "outfits", label: "Find outfit", icon: OutfitIcon },
-    { id: "collage", label: "Style a look", icon: CollageGridIcon },
+    { id: "outfits", label: "Find outfit", icon: Shirt },
+    { id: "collage", label: "Style a look", icon: Sparkles },
     { id: "trip", label: "Trip planner", icon: MapPin },
   ];
 
@@ -531,171 +727,468 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-2 mb-6">
-              {CATEGORIES.map(({ name, emoji }) => (
-                <button
-                  key={name}
-                  onClick={() => setCategoryFilter(name)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition ${
-                    categoryFilter === name
-                      ? "bg-stone-900 text-white"
-                      : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-100"
-                  }`}
-                >
-                  <span>{emoji}</span>
-                  <span>{name}</span>
-                </button>
-              ))}
-            </div>
-
-            {loading ? (
-              <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
-                Loading your closet...
-              </div>
-            ) : filteredItems.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
-                <p className="text-base font-medium mb-1">Your closet is ready!</p>
-                <p className="text-sm text-stone-500 mb-4">
-                  Click <strong>+ Add item</strong> above to save your very first piece.
-                </p>
-                <button
-                  onClick={openAddModal}
-                  className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
-                >
-                  <Plus className="w-4 h-4" />
-                  Add your first item
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {filteredItems.map((item) => {
-                  const onCanvas = canvasIds.has(item.id);
-                  const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
-                  return (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col justify-between text-left"
+            <div className="flex flex-col lg:flex-row gap-6 items-start">
+              {/* Scrollable Left Filter Sidebar */}
+              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+                    Filters
+                  </h2>
+                  {hasActiveClosetFilters && (
+                    <button
+                      type="button"
+                      onClick={clearClosetFilters}
+                      className="text-xs font-medium text-stone-600 hover:text-stone-900 underline"
                     >
-                      <div>
-                        <div className="flex items-center justify-between mb-2">
-                          <span className="text-[10px] uppercase tracking-wider text-stone-500">
-                            {item.category}
-                          </span>
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
-                                STATUS_STYLES[item.status] || "bg-stone-100 text-stone-700"
-                              }`}
-                            >
-                              {item.status}
-                            </span>
-                            <button
-                              onClick={() => openEditModal(item)}
-                              className="text-stone-400 hover:text-stone-900 p-0.5"
-                              title="Edit item"
-                              aria-label={`Edit ${item.name}`}
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteItem(item)}
-                              className="text-stone-400 hover:text-rose-600 p-0.5"
-                              title="Delete item"
-                              aria-label={`Delete ${item.name}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
+                      Clear all
+                    </button>
+                  )}
+                </div>
 
-                        {item.image_url && (
-                          <img
-                            src={item.image_url}
-                            alt={item.name}
-                            className="w-full h-36 object-contain rounded-lg bg-stone-50 mb-3"
-                          />
-                        )}
-
-                        <h3 className="text-sm font-medium leading-snug">{item.name}</h3>
-                        <p className="text-xs text-stone-500 mt-1">
-                          {item.color_name || item.color_family} · {item.undertone}
-                        </p>
-                        <div className="flex flex-wrap gap-1 mt-3">
-                          {aes.map((a) => (
-                            <span
-                              key={a}
-                              className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
-                            >
-                              {a}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">Filter by item</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CATEGORIES.map(({ name, emoji }) => (
                       <button
-                        onClick={() => {
-                          addToCanvas(item);
-                          setActiveTab("collage");
-                        }}
-                        className={`mt-4 w-full rounded-lg py-1.5 text-xs font-medium transition ${
-                          onCanvas
-                            ? "bg-stone-100 text-stone-500"
-                            : "bg-stone-900 text-white hover:bg-stone-700"
+                        key={name}
+                        onClick={() => setCategoryFilter(name)}
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          categoryFilter === name
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                         }`}
                       >
-                        {onCanvas ? "In look → View" : "+ Add to look"}
+                        <span>{emoji}</span>
+                        <span>{name}</span>
                       </button>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">
+                    Filter by color family
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      onClick={() => setColorFamilyFilter("All")}
+                      className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                        colorFamilyFilter === "All"
+                          ? "bg-stone-900 text-white"
+                          : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                      }`}
+                    >
+                      All
+                    </button>
+                    {COLOR_FAMILY_DATA.map(({ name, shades }) => {
+                      const active = colorFamilyFilter === name;
+                      return (
+                        <button
+                          key={name}
+                          onClick={() => setColorFamilyFilter(active ? "All" : name)}
+                          className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs font-medium transition border ${
+                            active
+                              ? "border-stone-900 bg-stone-900 text-white"
+                              : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                          }`}
+                          title={name}
+                        >
+                          <FabricSwatch shades={shades} size={16} />
+                          <span>{name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">Filter by undertone</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {UNDERTONES.map((u) => (
+                      <button
+                        key={u}
+                        onClick={() => setUndertoneFilter(u)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          undertoneFilter === u
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {u}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">Filter by status</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ITEM_STATUS_OPTIONS.map((status) => (
+                      <button
+                        key={status}
+                        onClick={() => setStatusFilter(status)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          statusFilter === status
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">
+                    Filter by occasion
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {["All", ...OCCASION_TAGS].map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() => setOccasionFilter(tag)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          occasionFilter === tag
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </aside>
+
+              {/* Closet Grid */}
+              <div className="flex-1 w-full min-w-0">
+                {loading ? (
+                  <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
+                    Loading your closet...
+                  </div>
+                ) : filteredItems.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
+                    <p className="text-base font-medium mb-1">
+                      {items.length === 0 ? "Your closet is ready!" : "No matching items"}
+                    </p>
+                    <p className="text-sm text-stone-500 mb-4">
+                      {items.length === 0
+                        ? "Click + Add item above to save your very first piece."
+                        : "Try clearing a filter or searching a different term."}
+                    </p>
+                    {items.length === 0 ? (
+                      <button
+                        onClick={openAddModal}
+                        className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add your first item
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => {
+                          clearClosetFilters();
+                          setSearchQuery("");
+                        }}
+                        className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50"
+                      >
+                        Reset filters
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {filteredItems.map((item) => {
+                      const onCanvas = canvasIds.has(item.id);
+                      const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col justify-between text-left"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[10px] uppercase tracking-wider text-stone-500">
+                                {item.category}
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                    ITEM_STATUS_STYLES[item.status] || "bg-stone-100 text-stone-700"
+                                  }`}
+                                >
+                                  {item.status}
+                                </span>
+                                <button
+                                  onClick={() => openEditModal(item)}
+                                  className="text-stone-400 hover:text-stone-900 p-0.5"
+                                  title="Edit item"
+                                  aria-label={`Edit ${item.name}`}
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteItem(item)}
+                                  className="text-stone-400 hover:text-rose-600 p-0.5"
+                                  title="Delete item"
+                                  aria-label={`Delete ${item.name}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {item.image_url && (
+                              <img
+                                src={item.image_url}
+                                alt={item.name}
+                                className="w-full h-36 object-contain rounded-lg bg-stone-50 mb-3"
+                              />
+                            )}
+
+                            <h3 className="text-sm font-medium leading-snug">{item.name}</h3>
+                            <p className="text-xs text-stone-500 mt-1">
+                              {item.color_name || item.color_family} · {item.undertone}
+                            </p>
+                            <div className="flex flex-wrap gap-1 mt-3">
+                              {aes.map((a) => (
+                                <span
+                                  key={a}
+                                  className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
+                                >
+                                  {a}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <button
+                            onClick={() => {
+                              addToCanvas(item);
+                              setActiveTab("collage");
+                            }}
+                            className={`mt-4 w-full rounded-lg py-1.5 text-xs font-medium transition ${
+                              onCanvas
+                                ? "bg-stone-100 text-stone-500"
+                                : "bg-stone-900 text-white hover:bg-stone-700"
+                            }`}
+                          >
+                            {onCanvas ? "In look → View" : "+ Add to look"}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         )}
 
         {/* FIND OUTFIT TAB */}
         {activeTab === "outfits" && (
           <div>
-            {outfits.length === 0 ? (
-              <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
-                <OutfitIcon className="w-8 h-8 text-stone-300 mx-auto mb-3" />
-                <h2 className="text-lg font-medium mb-1">No saved outfits yet</h2>
-                <p className="text-sm text-stone-500 max-w-md mx-auto">
-                  Build an outfit in <strong>Style a look</strong>, give it a name, and click{" "}
-                  <strong>Save outfit</strong>!
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {outfits.map((outfit) => {
-                  const itemCount = outfit.outfit_items?.length || 0;
-                  return (
-                    <div
-                      key={outfit.id}
-                      className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm text-left"
+            <div className="mb-5 max-w-md relative">
+              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Search outfits by name, color, or aesthetic..."
+                value={outfitSearch}
+                onChange={(e) => setOutfitSearch(e.target.value)}
+                className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-stone-900"
+              />
+            </div>
+
+            <div className="flex flex-col lg:flex-row gap-6 items-start">
+              {/* Mirrored Scrollable Left Filter Sidebar */}
+              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+                    Filters
+                  </h2>
+                  {hasActiveOutfitFilters && (
+                    <button
+                      type="button"
+                      onClick={clearOutfitFilters}
+                      className="text-xs font-medium text-stone-600 hover:text-stone-900 underline"
                     >
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-[10px] uppercase tracking-wider text-stone-500">
-                          {outfit.status}
-                        </span>
-                        <span className="text-xs text-stone-500">{itemCount} pieces</span>
-                      </div>
-                      <h3 className="text-base font-medium">{outfit.name}</h3>
-                      <div className="flex flex-wrap gap-1 mt-2">
-                        {(outfit.aesthetics || []).map((a) => (
-                          <span
-                            key={a}
-                            className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
-                          >
-                            {a}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  );
-                })}
+                      Clear all
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">Filter by status</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OUTFIT_STATUS_OPTIONS.map(({ label, dot }) => (
+                      <button
+                        key={label}
+                        onClick={() => setOutfitStatusFilter(label)}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          outfitStatusFilter === label
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">
+                    Filter by color family
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button
+                      onClick={() => setOutfitColorFilter("All")}
+                      className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                        outfitColorFilter === "All"
+                          ? "bg-stone-900 text-white"
+                          : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                      }`}
+                    >
+                      All
+                    </button>
+                    {COLOR_FAMILY_DATA.map(({ name, shades }) => {
+                      const active = outfitColorFilter === name;
+                      return (
+                        <button
+                          key={name}
+                          onClick={() => setOutfitColorFilter(active ? "All" : name)}
+                          className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs font-medium transition border ${
+                            active
+                              ? "border-stone-900 bg-stone-900 text-white"
+                              : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                          }`}
+                        >
+                          <FabricSwatch shades={shades} size={16} />
+                          <span>{name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">
+                    Filter by aesthetic
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {availableOutfitAesthetics.map((aes) => (
+                      <button
+                        key={aes}
+                        onClick={() => setOutfitAestheticFilter(aes)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          outfitAestheticFilter === aes
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {aes}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">Filter by undertone</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {UNDERTONES.map((u) => (
+                      <button
+                        key={u}
+                        onClick={() => setOutfitUndertoneFilter(u)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          outfitUndertoneFilter === u
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {u}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">
+                    Filter by occasion
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {["All", ...OCCASION_TAGS].map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() => setOutfitOccasionFilter(tag)}
+                        className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                          outfitOccasionFilter === tag
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </aside>
+
+              {/* Outfits Grid */}
+              <div className="flex-1 w-full min-w-0">
+                {filteredOutfits.length === 0 ? (
+                  <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
+                    <Shirt className="w-8 h-8 text-stone-300 mx-auto mb-3" />
+                    <h2 className="text-lg font-medium mb-1">
+                      {outfits.length === 0 ? "No saved outfits yet" : "No matching outfits"}
+                    </h2>
+                    <p className="text-sm text-stone-500 max-w-md mx-auto">
+                      {outfits.length === 0
+                        ? "Build an outfit in Style a look, give it a name, and click Save outfit!"
+                        : "Try clearing a filter or searching a different name, color, or aesthetic."}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {filteredOutfits.map((outfit) => {
+                      const itemCount = outfit.outfit_items?.length || 0;
+                      const displayStatus =
+                        outfit.status === "Complete" ? "Completed" : outfit.status;
+                      return (
+                        <div
+                          key={outfit.id}
+                          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm text-left"
+                        >
+                          <div className="flex items-center justify-between mb-2">
+                            <span
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-medium ${
+                                OUTFIT_STATUS_STYLES[displayStatus] ||
+                                "bg-stone-100 text-stone-700"
+                              }`}
+                            >
+                              {displayStatus}
+                            </span>
+                            <span className="text-xs text-stone-500">{itemCount} pieces</span>
+                          </div>
+                          <h3 className="text-base font-medium">{outfit.name}</h3>
+                          <div className="flex flex-wrap gap-1 mt-2">
+                            {(outfit.aesthetics || []).map((a) => (
+                              <span
+                                key={a}
+                                className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
+                              >
+                                {a}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         )}
 
@@ -705,7 +1198,7 @@ export default function App() {
             <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div className="flex items-center gap-2">
-                  <CollageGridIcon className="w-4 h-4 text-stone-500" />
+                  <Sparkles className="w-4 h-4 text-stone-500" />
                   <h2 className="text-base font-medium">Current outfit canvas</h2>
                 </div>
                 <div className="flex items-center gap-3">
@@ -768,29 +1261,30 @@ export default function App() {
                 </div>
               )}
 
-              {/* Suggested Outfit Names (top 3 pills) + Save Outfit Bar */}
               <div className="mt-5 pt-4 border-t border-stone-200 space-y-2.5 text-left">
-                <div>
-                  <p className="text-[11px] font-medium text-stone-500 mb-1.5">
-                    Suggested names (tap to use, or type your own)
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {suggestedOutfitNames.map((suggestion) => (
-                      <button
-                        key={suggestion}
-                        type="button"
-                        onClick={() => setOutfitName(suggestion)}
-                        className={`rounded-full px-3 py-1 text-xs font-medium border transition ${
-                          outfitName === suggestion
-                            ? "border-stone-900 bg-stone-900 text-white"
-                            : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
-                        }`}
-                      >
-                        {suggestion}
-                      </button>
-                    ))}
+                {suggestedOutfitNames.length > 0 && (
+                  <div>
+                    <p className="text-[11px] font-medium text-stone-500 mb-1.5">
+                      Suggested names (tap to use, or type your own)
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {suggestedOutfitNames.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          type="button"
+                          onClick={() => setOutfitName(suggestion)}
+                          className={`rounded-full px-3 py-1 text-xs font-medium border transition ${
+                            outfitName === suggestion
+                              ? "border-stone-900 bg-stone-900 text-white"
+                              : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                          }`}
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
@@ -811,7 +1305,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Smart Suggest Sidebar */}
             <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col text-left">
               <div className="flex items-center gap-2 mb-1">
                 <Sparkles className="w-4 h-4 text-amber-600" />
@@ -874,12 +1367,71 @@ export default function App() {
 
         {/* TRIP PLANNER TAB */}
         {activeTab === "trip" && (
-          <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
-            <MapPin className="w-8 h-8 text-stone-300 mx-auto mb-3" />
-            <h2 className="text-lg font-medium mb-1">Trip planner</h2>
-            <p className="text-sm text-stone-500 max-w-md mx-auto">
-              Once you add a few outfits and pieces, we'll wire up weather & occasion packing lists right here.
-            </p>
+          <div className="max-w-xl mx-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-sm text-left space-y-4">
+            <div className="flex items-center gap-2">
+              <MapPin className="w-5 h-5 text-stone-500" />
+              <h2 className="text-lg font-semibold">Trip planner</h2>
+            </div>
+
+            <div>
+              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                Destination
+              </label>
+              <input
+                type="text"
+                placeholder="e.g., Tokyo, Japan"
+                value={tripDestination}
+                onChange={(e) => setTripDestination(e.target.value)}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  Start date
+                </label>
+                <input
+                  type="date"
+                  value={tripStartDate}
+                  onChange={(e) => setTripStartDate(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                />
+              </div>
+              <div>
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  End date
+                </label>
+                <input
+                  type="date"
+                  value={tripEndDate}
+                  onChange={(e) => setTripEndDate(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                />
+              </div>
+            </div>
+
+            {(tripDestination || tripStartDate || tripEndDate) && (
+              <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-600">
+                Planning{" "}
+                <strong className="text-stone-900">
+                  {tripDestination || "your trip"}
+                </strong>
+                {tripStartDate && (
+                  <>
+                    {" "}
+                    from <strong className="text-stone-900">{tripStartDate}</strong>
+                  </>
+                )}
+                {tripEndDate && (
+                  <>
+                    {" "}
+                    to <strong className="text-stone-900">{tripEndDate}</strong>
+                  </>
+                )}
+                . Packing lists and occasion filters will attach here once you save outfits.
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -904,11 +1456,25 @@ export default function App() {
               </button>
             </div>
 
-            {/* Full-width Upload Photo button FIRST */}
+            {/* Photo box with full-width Upload button + Remove Background toggle (OFF by default) */}
             <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3">
-              <label className="block text-left text-xs font-medium text-stone-700">
-                Photo
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="block text-left text-xs font-medium text-stone-700">
+                  Photo
+                </label>
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <span className="text-[11px] font-medium text-stone-600">
+                    Remove Background
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={removeBgOnUpload}
+                    onChange={(e) => setRemoveBgOnUpload(e.target.checked)}
+                    className="h-4 w-4 accent-stone-900 rounded"
+                  />
+                </label>
+              </div>
+
               <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
                 <Upload className="w-4 h-4" />
                 {uploading ? "Uploading photo…" : "Upload photo"}
@@ -923,7 +1489,10 @@ export default function App() {
                     try {
                       setUploading(true);
                       const url = await uploadToImageKit(file);
-                      setItemForm((prev) => ({ ...prev, image_url: url }));
+                      setItemForm((prev) => ({
+                        ...prev,
+                        image_url: removeBgOnUpload ? withTransparentBg(url) : url,
+                      }));
                     } catch (err) {
                       alert("Upload failed: " + err.message);
                     } finally {
@@ -954,52 +1523,36 @@ export default function App() {
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={analyzing}
-                      onClick={async () => {
-                        try {
-                          setAnalyzing(true);
-                          const data = await analyzeItemPhoto(itemForm.image_url);
-                          setItemForm((prev) => ({
-                            ...prev,
-                            name: data.name || prev.name,
-                            category: data.category || prev.category,
-                            color_name: data.color_name || prev.color_name,
-                            undertone: data.undertone || prev.undertone,
-                            aesthetics:
-                              Array.isArray(data.aesthetics) && data.aesthetics.length
-                                ? data.aesthetics
-                                : prev.aesthetics,
-                          }));
-                        } catch (err) {
-                          alert("Autofill failed: " + err.message);
-                        } finally {
-                          setAnalyzing(false);
-                        }
-                      }}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-3 py-2 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      {analyzing ? "Analyzing photo…" : "Autofill details"}
-                    </button>
-
-                    {itemForm.image_url.includes("ik.imagekit.io") && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setItemForm((prev) => ({
-                            ...prev,
-                            image_url: withTransparentBg(prev.image_url),
-                          }))
-                        }
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100"
-                      >
-                        Remove background
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    disabled={analyzing}
+                    onClick={async () => {
+                      try {
+                        setAnalyzing(true);
+                        const data = await analyzeItemPhoto(itemForm.image_url);
+                        setItemForm((prev) => ({
+                          ...prev,
+                          name: data.name || prev.name,
+                          category: data.category || prev.category,
+                          color_family: data.color_family || prev.color_family,
+                          color_name: data.color_name || prev.color_name,
+                          undertone: data.undertone || prev.undertone,
+                          aesthetics:
+                            Array.isArray(data.aesthetics) && data.aesthetics.length
+                              ? data.aesthetics
+                              : prev.aesthetics,
+                        }));
+                      } catch (err) {
+                        alert("Autofill failed: " + err.message);
+                      } finally {
+                        setAnalyzing(false);
+                      }
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 px-3 py-2 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {analyzing ? "Analyzing photo…" : "Autofill details"}
+                  </button>
                 </>
               )}
             </div>
@@ -1054,55 +1607,73 @@ export default function App() {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                  Color family
+                </label>
+                <select
+                  value={itemForm.color_family}
+                  onChange={(e) => setItemForm({ ...itemForm, color_family: e.target.value })}
+                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                >
+                  {COLOR_FAMILY_DATA.map(({ name }) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
                   Color name
                 </label>
                 <input
                   type="text"
-                  placeholder="e.g., Pewter, plum, cognac"
+                  placeholder="e.g., Espresso, pewter, plum"
                   value={itemForm.color_name}
                   onChange={(e) => setItemForm({ ...itemForm, color_name: e.target.value })}
                   className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                 />
               </div>
-              <div>
-                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  Undertone
-                </label>
-                <select
-                  value={itemForm.undertone}
-                  onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
-                  className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-                >
-                  <option value="Cool">Cool</option>
-                  <option value="Warm">Warm</option>
-                  <option value="Neutral">Neutral</option>
-                </select>
-              </div>
             </div>
 
-            {/* Interactive pill tag input for Aesthetics */}
+            <div>
+              <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                Undertone
+              </label>
+              <select
+                value={itemForm.undertone}
+                onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
+                className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+              >
+                <option value="Cool">Cool</option>
+                <option value="Warm">Warm</option>
+                <option value="Neutral">Neutral</option>
+              </select>
+            </div>
+
             <div>
               <label className="block text-left text-xs font-medium text-stone-600 mb-1">
                 Aesthetics
               </label>
-              <div className="flex flex-wrap gap-1.5 mb-2">
-                {itemForm.aesthetics.map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
-                  >
-                    {tag}
-                    <button
-                      type="button"
-                      onClick={() => removeAestheticTag(tag)}
-                      className="text-stone-400 hover:text-stone-700"
-                      aria-label={`Remove ${tag}`}
+              {itemForm.aesthetics.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {itemForm.aesthetics.map((tag) => (
+                    <span
+                      key={tag}
+                      className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
                     >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
+                      {tag}
+                      <button
+                        type="button"
+                        onClick={() => removeAestheticTag(tag)}
+                        className="text-stone-400 hover:text-stone-700"
+                        aria-label={`Remove ${tag}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
               <input
                 type="text"
                 placeholder="Type an aesthetic and press enter"
@@ -1116,6 +1687,31 @@ export default function App() {
                 }}
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
               />
+            </div>
+
+            <div>
+              <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
+                Occasion & wearability
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {OCCASION_TAGS.map((tag) => {
+                  const selected = itemForm.occasions.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => toggleItemOccasion(tag)}
+                      className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
+                        selected
+                          ? "border-stone-900 bg-stone-900 text-white"
+                          : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                      }`}
+                    >
+                      {tag}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <button
