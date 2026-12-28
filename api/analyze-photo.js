@@ -30,7 +30,8 @@ export default async function handler(req, res) {
 - "color_family": MUST be one of: ["White", "Beige", "Pink", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Brown", "Gray", "Black", "Metallic"] (map cream, ivory, ecru, oatmeal, sand to "Beige"; map silver, gold, bronze, chrome to "Metallic")
 - "color_name": specific color name in sentence case (e.g., "Espresso", "Pewter", "Plum", "Cream")
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
-- "aesthetics": array of 1 to 3 short aesthetic tags (e.g., ["Y2K", "Western", "Cybergrime", "Preppy", "Mod", "Whimsigoth", "Moto"])`;
+- "aesthetics": array of 1 to 3 short aesthetic tags (e.g., ["Y2K", "Western", "Cybergrime", "Preppy", "Mod", "Whimsigoth", "Moto"])
+- "occasions": array of 0 to 3 matching tags chosen strictly from: ["Casual", "Dressy", "All-day standing", "Small bag", "Closed-toe", "Comfy"] (only include "Closed-toe" for closed-toe shoes; only include "All-day standing" for comfortable shoes/flats/sneakers/boots; only include "Small bag" for compact bags/clutches/crossbodies; use "Casual", "Dressy", and/or "Comfy" for clothing as appropriate)`;
 
     const geminiRes = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
