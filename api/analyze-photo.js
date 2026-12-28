@@ -5,7 +5,7 @@ export default async function handler(req, res) {
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return res.status(500).json({ error: "Missing GEMINI_API_KEY in Vercel" });
+    return res.status(500).json({ error: "Missing GEMINI_API_KEY in Vercel environment variables" });
   }
 
   const { imageUrl } = req.body || {};
@@ -19,15 +19,16 @@ export default async function handler(req, res) {
     if (!imgRes.ok) {
       return res.status(400).json({ error: "Could not read image from URL" });
     }
-    const contentType = imgRes.headers.get("content-type") || "image/jpeg";
+    const contentType = (imgRes.headers.get("content-type") || "image/jpeg").split(";")[0];
     const buffer = await imgRes.arrayBuffer();
     const base64Data = Buffer.from(buffer).toString("base64");
 
-    // 2. Ask Gemini to analyze the clothing item and return strict JSON
-    const prompt = `Analyze this fashion/clothing item image and return ONLY a JSON object with these exact keys:
-- "name": concise, descriptive item name in sentence case (e.g., "Silver metallic pleated mini skirt")
+    // 2. Ask Gemini to analyze the piece and return strict JSON
+    const prompt = `Analyze this fashion/clothing piece image and return ONLY a JSON object with these exact keys:
+- "name": concise, descriptive piece name in sentence case (e.g., "Silver metallic pleated mini skirt")
 - "category": MUST be one of: ["Tops", "Bottoms", "Dresses", "Jumpsuits", "Outerwear", "Shoes", "Bags", "Glasses", "Accessories"]
-- "color_name": specific color name in sentence case (e.g., "Pewter", "Plum", "Cognac")
+- "color_family": MUST be one of: ["White", "Beige", "Pink", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Brown", "Gray", "Black", "Metallic"] (map cream, ivory, ecru, oatmeal, sand to "Beige"; map silver, gold, bronze, chrome to "Metallic")
+- "color_name": specific color name in sentence case (e.g., "Espresso", "Pewter", "Plum", "Cream")
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
 - "aesthetics": array of 1 to 3 short aesthetic tags (e.g., ["Y2K", "Western", "Cybergrime", "Preppy", "Mod", "Whimsigoth", "Moto"])`;
 
@@ -43,7 +44,7 @@ export default async function handler(req, res) {
                 { text: prompt },
                 {
                   inlineData: {
-                    mimeType: contentType.split(";")[0],
+                    mimeType: contentType,
                     data: base64Data,
                   },
                 },
@@ -59,11 +60,15 @@ export default async function handler(req, res) {
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();
-      return res.status(502).json({ error: "Analysis failed", details: errText });
+      return res.status(502).json({
+        error: `Gemini error (${geminiRes.status})`,
+        details: errText,
+      });
     }
 
     const result = await geminiRes.json();
-    const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    let rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+    rawText = rawText.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
     const parsed = JSON.parse(rawText);
 
     return res.status(200).json(parsed);
