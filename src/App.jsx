@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import {
   Sparkles,
   Shirt,
@@ -9,6 +9,13 @@ import {
   MapPin,
   Search,
   Upload,
+  RotateCcw,
+  RotateCw,
+  ArrowUp,
+  ArrowDown,
+  ZoomIn,
+  ZoomOut,
+  Image as ImageIcon,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -64,6 +71,37 @@ async function analyzeItemPhoto(imageUrl) {
   return res.json();
 }
 
+// Smart magazine-cutout auto-layout coordinates (percentages of canvas width/height)
+function getAutoLayout(category, existingCountForCat) {
+  const stagger = existingCountForCat * 4.5;
+  const presets = {
+    Glasses: { x: 46 + stagger, y: 12, width: 22, rotation: -3, z: 40 },
+    Tops: { x: 50 + stagger, y: 31, width: 38, rotation: -2, z: 25 },
+    Outerwear: { x: 52 + stagger, y: 32, width: 42, rotation: 2, z: 30 },
+    Dresses: { x: 48 + stagger, y: 45, width: 38, rotation: -1, z: 22 },
+    Jumpsuits: { x: 48 + stagger, y: 47, width: 38, rotation: 1, z: 22 },
+    Bottoms: { x: 50 + stagger, y: 63, width: 38, rotation: 3, z: 18 },
+    // Shoes rest slightly angled at the bottom like gathered by the heels
+    Shoes: { x: 64 + stagger, y: 80, width: 26, rotation: -8, z: 28 },
+    Bags: { x: 24 + stagger, y: 62, width: 25, rotation: -6, z: 34 },
+    Accessories: {
+      x: existingCountForCat % 2 === 0 ? 74 + stagger : 24 + stagger,
+      y: 26 + (existingCountForCat % 3) * 14,
+      width: 17,
+      rotation: existingCountForCat % 2 === 0 ? 9 : -9,
+      z: 38,
+    },
+  };
+  const base = presets[category] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
+  return {
+    x: Math.min(82, Math.max(18, base.x)),
+    y: Math.min(85, Math.max(12, base.y)),
+    width: base.width,
+    rotation: base.rotation,
+    z: base.z + existingCountForCat,
+  };
+}
+
 // Simple hanger icon for Shop closet
 function HangerIcon({ className = "w-4 h-4" }) {
   return (
@@ -96,15 +134,12 @@ function FabricSwatch({ shades, size = 22 }) {
       className="shrink-0 overflow-visible"
       aria-hidden="true"
     >
-      {/* Back / light shade */}
       <g transform="translate(0, 2) rotate(-7 12 12) scale(0.86)">
         <path d={PINKING_PATH} fill={shades[0]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
       </g>
-      {/* Middle shade */}
       <g transform="translate(6.5, 1) rotate(2 12 12) scale(0.88)">
         <path d={PINKING_PATH} fill={shades[1]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
       </g>
-      {/* Front / deep shade */}
       <g transform="translate(13, 2) rotate(8 12 12) scale(0.86)">
         <path d={PINKING_PATH} fill={shades[2]} stroke="rgba(0,0,0,0.12)" strokeWidth="0.6" />
       </g>
@@ -198,6 +233,10 @@ const EMPTY_ITEM = {
   image_url: "",
 };
 
+// Subtle white sticker contour for magazine-cutout look
+const STICKER_FILTER =
+  "drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 6px 14px rgba(24,24,27,0.18))";
+
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet"); // closet | outfits | collage | trip
   const [items, setItems] = useState([]);
@@ -231,17 +270,25 @@ export default function App() {
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_ITEM);
   const [aestheticDraft, setAestheticDraft] = useState("");
-  const [removeBgOnUpload, setRemoveBgOnUpload] = useState(false); // OFF by default
+  const [removeBgOnUpload, setRemoveBgOnUpload] = useState(false);
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
 
-  // Style a Look state
+  // Freeform Magazine-Cutout Collage state
   const [canvasItems, setCanvasItems] = useState([]);
+  const [layouts, setLayouts] = useState({}); // { [itemId]: { x, y, width, rotation, z } }
+  const [selectedId, setSelectedId] = useState(null);
+  const [stickerOutline, setStickerOutline] = useState(true);
+  const [canvasBgUrl, setCanvasBgUrl] = useState("");
+  const [canvasBgTone, setCanvasBgTone] = useState("paper"); // paper | white | charcoal
   const [outfitName, setOutfitName] = useState("");
   const [targetAesthetic, setTargetAesthetic] = useState("Y2K");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
+
+  const boardRef = useRef(null);
+  const dragRef = useRef(null);
 
   const fetchCloset = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true);
@@ -397,6 +444,12 @@ export default function App() {
       if (error) throw error;
       setItems((prev) => prev.filter((i) => i.id !== item.id));
       setCanvasItems((prev) => prev.filter((i) => i.id !== item.id));
+      setLayouts((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
+      if (selectedId === item.id) setSelectedId(null);
     } catch (err) {
       setDbError(err.message || "Could not delete item.");
     }
@@ -432,6 +485,7 @@ export default function App() {
 
       await fetchCloset(false);
       setOutfitName("");
+      setSelectedId(null);
       setActiveTab("outfits");
     } catch (err) {
       setDbError(err.message || "Could not save outfit.");
@@ -647,15 +701,92 @@ export default function App() {
       .filter(Boolean);
   }, [items, canvasIds, filledCategories, targetAesthetic, dominantUndertone]);
 
+  // Freeform Collage Handlers
   const addToCanvas = (item) => {
-    if (!canvasIds.has(item.id)) {
-      setCanvasItems((prev) => [...prev, item]);
+    if (canvasIds.has(item.id)) {
+      setSelectedId(item.id);
+      return;
     }
+    const existingCountForCat = canvasItems.filter(
+      (i) => i.category === item.category
+    ).length;
+    const initialPos = getAutoLayout(item.category, existingCountForCat);
+    setCanvasItems((prev) => [...prev, item]);
+    setLayouts((prev) => ({ ...prev, [item.id]: initialPos }));
+    setSelectedId(item.id);
   };
 
   const removeFromCanvas = (id) => {
     setCanvasItems((prev) => prev.filter((i) => i.id !== id));
+    setLayouts((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    if (selectedId === id) setSelectedId(null);
   };
+
+  const updatePieceLayout = (id, updater) => {
+    setLayouts((prev) => {
+      const current = prev[id] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
+      const next = typeof updater === "function" ? updater(current) : { ...current, ...updater };
+      return { ...prev, [id]: next };
+    });
+  };
+
+  const handlePiecePointerDown = (e, id) => {
+    e.stopPropagation();
+    setSelectedId(id);
+    if (!boardRef.current) return;
+    const rect = boardRef.current.getBoundingClientRect();
+    const pos = layouts[id] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
+    dragRef.current = {
+      id,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: pos.x,
+      originY: pos.y,
+      boardW: rect.width,
+      boardH: rect.height,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handlePiecePointerMove = (e) => {
+    if (!dragRef.current) return;
+    const { id, startX, startY, originX, originY, boardW, boardH } = dragRef.current;
+    const dxPct = ((e.clientX - startX) / boardW) * 100;
+    const dyPct = ((e.clientY - startY) / boardH) * 100;
+    updatePieceLayout(id, (cur) => ({
+      ...cur,
+      x: Math.min(92, Math.max(8, originX + dxPct)),
+      y: Math.min(92, Math.max(8, originY + dyPct)),
+    }));
+  };
+
+  const handlePiecePointerUp = () => {
+    dragRef.current = null;
+  };
+
+  const autoRearrangeAll = () => {
+    const counts = {};
+    const nextLayouts = {};
+    canvasItems.forEach((item) => {
+      const c = counts[item.category] || 0;
+      nextLayouts[item.id] = getAutoLayout(item.category, c);
+      counts[item.category] = c + 1;
+    });
+    setLayouts(nextLayouts);
+  };
+
+  const selectedItem = selectedId ? canvasItems.find((i) => i.id === selectedId) : null;
+
+  const canvasToneClass =
+    canvasBgTone === "white"
+      ? "bg-white"
+      : canvasBgTone === "charcoal"
+      ? "bg-stone-800"
+      : "bg-[#f6f1ea]";
 
   const navTabs = [
     { id: "closet", label: "Shop closet", icon: HangerIcon },
@@ -1192,20 +1323,31 @@ export default function App() {
           </div>
         )}
 
-        {/* STYLE A LOOK TAB */}
+        {/* STYLE A LOOK TAB — Freeform Magazine-Cutout Board */}
         {activeTab === "collage" && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col">
-              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col">
+              {/* Top Controls Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-stone-500" />
-                  <h2 className="text-base font-medium">Current outfit canvas</h2>
+                  <h2 className="text-base font-medium">Magazine collage board</h2>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs text-stone-500">
-                    {canvasItems.length} piece{canvasItems.length === 1 ? "" : "s"} · Undertone:{" "}
+                    {canvasItems.length} piece{canvasItems.length === 1 ? "" : "s"} ·{" "}
                     <strong>{dominantUndertone}</strong>
                   </span>
+                  {canvasItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={autoRearrangeAll}
+                      className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                      title="Reset pieces to natural silhouette positions"
+                    >
+                      Auto-arrange
+                    </button>
+                  )}
                   <button
                     onClick={() => setDrawerOpen(true)}
                     className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
@@ -1216,52 +1358,233 @@ export default function App() {
                 </div>
               </div>
 
-              {canvasItems.length === 0 ? (
-                <div className="flex-1 min-h-[240px] rounded-xl border border-dashed border-stone-300 flex flex-col items-center justify-center text-sm text-stone-500 p-6">
-                  <p className="mb-3">No pieces on the canvas yet.</p>
-                  <button
-                    onClick={() => setDrawerOpen(true)}
-                    className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
-                  >
-                    + Add items from closet
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 min-h-[240px]">
-                  {canvasItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="relative rounded-xl border border-stone-200 bg-stone-50 p-3 flex flex-col justify-between text-left"
+              {/* Backdrop + Sticker Controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-3 border-b border-stone-100 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-stone-500 mr-1">Backdrop:</span>
+                  {[
+                    { id: "paper", label: "Warm paper" },
+                    { id: "white", label: "Studio white" },
+                    { id: "charcoal", label: "Moody dark" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setCanvasBgTone(opt.id);
+                        setCanvasBgUrl("");
+                      }}
+                      className={`rounded-full px-2.5 py-0.5 font-medium border transition ${
+                        canvasBgTone === opt.id && !canvasBgUrl
+                          ? "border-stone-900 bg-stone-900 text-white"
+                          : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
+                      }`}
                     >
-                      <button
-                        onClick={() => removeFromCanvas(item.id)}
-                        className="absolute top-2 right-2 rounded-full p-1 text-stone-400 hover:bg-stone-200 hover:text-stone-700"
-                        title="Remove from look"
+                      {opt.label}
+                    </button>
+                  ))}
+                  <label className="inline-flex items-center gap-1.5 ml-2 cursor-pointer select-none text-stone-600">
+                    <input
+                      type="checkbox"
+                      checked={stickerOutline}
+                      onChange={(e) => setStickerOutline(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-stone-900 rounded"
+                    />
+                    White sticker edge
+                  </label>
+                </div>
+
+                <div className="relative flex items-center">
+                  <ImageIcon className="w-3.5 h-3.5 text-stone-400 absolute left-2.5" />
+                  <input
+                    type="url"
+                    placeholder="Mood backdrop URL (optional)"
+                    value={canvasBgUrl}
+                    onChange={(e) => setCanvasBgUrl(e.target.value)}
+                    className="rounded-full border border-stone-200 bg-stone-50 pl-7 pr-3 py-1 text-xs w-48 focus:outline-none focus:border-stone-900"
+                  />
+                </div>
+              </div>
+
+              {/* Freeform Interactive Collage Canvas */}
+              <div
+                ref={boardRef}
+                onPointerDown={() => setSelectedId(null)}
+                className={`relative w-full aspect-[4/5] max-h-[640px] mx-auto rounded-2xl overflow-hidden border border-stone-200 select-none touch-none transition ${canvasToneClass}`}
+                style={
+                  canvasBgUrl
+                    ? {
+                        backgroundImage: `url(${canvasBgUrl})`,
+                        backgroundSize: "cover",
+                        backgroundPosition: "center",
+                      }
+                    : undefined
+                }
+              >
+                {canvasItems.length === 0 ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
+                    <p className="mb-3 max-w-xs">
+                      Add pieces to drop them into a magazine-cutout silhouette, then drag, resize, rotate, and layer freely.
+                    </p>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDrawerOpen(true);
+                      }}
+                      className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
+                    >
+                      + Add items from closet
+                    </button>
+                  </div>
+                ) : (
+                  canvasItems.map((item) => {
+                    const pos = layouts[item.id] || getAutoLayout(item.category, 0);
+                    const isSelected = selectedId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        onPointerDown={(e) => handlePiecePointerDown(e, item.id)}
+                        onPointerMove={handlePiecePointerMove}
+                        onPointerUp={handlePiecePointerUp}
+                        onPointerCancel={handlePiecePointerUp}
+                        style={{
+                          left: `${pos.x}%`,
+                          top: `${pos.y}%`,
+                          width: `${pos.width}%`,
+                          zIndex: pos.z,
+                          transform: `translate(-50%, -50%) rotate(${pos.rotation}deg)`,
+                        }}
+                        className={`absolute cursor-grab active:cursor-grabbing transition-shadow ${
+                          isSelected
+                            ? "ring-2 ring-stone-900 ring-offset-2 ring-offset-transparent rounded-xl"
+                            : ""
+                        }`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                      <div>
-                        <p className="text-[10px] uppercase tracking-wider text-stone-500 mb-1">
-                          {item.category}
-                        </p>
-                        {item.image_url && (
+                        {item.image_url ? (
                           <img
                             src={item.image_url}
                             alt={item.name}
-                            className="w-full h-24 object-contain mb-2"
+                            draggable={false}
+                            style={
+                              stickerOutline ? { filter: STICKER_FILTER } : undefined
+                            }
+                            className="w-full h-auto object-contain pointer-events-none"
                           />
+                        ) : (
+                          <div className="rounded-xl border border-stone-300 bg-white/95 px-3 py-2 text-center shadow-sm">
+                            <p className="text-[9px] uppercase tracking-wider text-stone-500">
+                              {item.category}
+                            </p>
+                            <p className="text-xs font-medium leading-tight">{item.name}</p>
+                          </div>
                         )}
-                        <p className="text-sm font-medium leading-snug pr-5">{item.name}</p>
-                        <p className="text-xs text-stone-500 mt-1">
-                          {item.color_name || item.color_family} · {item.undertone}
-                        </p>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Selected Piece Floating Control Bar (disappears when nothing is selected) */}
+              {selectedItem && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
+                  <span className="font-medium text-stone-800 truncate max-w-[180px]">
+                    {selectedItem.name}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePieceLayout(selectedItem.id, (cur) => ({
+                          ...cur,
+                          width: Math.max(10, cur.width - 4),
+                        }))
+                      }
+                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                      title="Shrink"
+                    >
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePieceLayout(selectedItem.id, (cur) => ({
+                          ...cur,
+                          width: Math.min(72, cur.width + 4),
+                        }))
+                      }
+                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                      title="Enlarge"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePieceLayout(selectedItem.id, (cur) => ({
+                          ...cur,
+                          rotation: cur.rotation - 6,
+                        }))
+                      }
+                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                      title="Rotate left"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePieceLayout(selectedItem.id, (cur) => ({
+                          ...cur,
+                          rotation: cur.rotation + 6,
+                        }))
+                      }
+                      className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
+                      title="Rotate right"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePieceLayout(selectedItem.id, (cur) => ({
+                          ...cur,
+                          z: Math.max(1, cur.z - 5),
+                        }))
+                      }
+                      className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
+                      title="Send backward"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updatePieceLayout(selectedItem.id, (cur) => ({
+                          ...cur,
+                          z: cur.z + 5,
+                        }))
+                      }
+                      className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
+                      title="Bring forward"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                      Front
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeFromCanvas(selectedItem.id)}
+                      className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
+                      title="Remove from collage"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
 
-              <div className="mt-5 pt-4 border-t border-stone-200 space-y-2.5 text-left">
+              {/* Save Outfit Bar */}
+              <div className="mt-4 pt-4 border-t border-stone-200 space-y-2.5 text-left">
                 {suggestedOutfitNames.length > 0 && (
                   <div>
                     <p className="text-[11px] font-medium text-stone-500 mb-1.5">
@@ -1456,7 +1779,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* Photo box with full-width Upload button + Remove Background toggle (OFF by default) */}
             <div className="space-y-2.5 rounded-xl border border-stone-200 bg-stone-50 p-3">
               <div className="flex items-center justify-between">
                 <label className="block text-left text-xs font-medium text-stone-700">
