@@ -1162,9 +1162,7 @@ export default function App() {
   }, [items]);
 
   const [selectedItemIds, setSelectedItemIds] = useState([]);
-  const [selectedOutfitIds, setSelectedOutfitIds] = useState([]);
   const selectedItemSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
-  const selectedOutfitSet = useMemo(() => new Set(selectedOutfitIds), [selectedOutfitIds]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilters, setCategoryFilters] = useState([]);
@@ -1179,19 +1177,6 @@ export default function App() {
   const [closetSortBy, setClosetSortBy] = useState("recent");
   const [closetSortDir, setClosetSortDir] = useState("desc");
 
-  const [outfitSearch, setOutfitSearch] = useState("");
-  const [outfitColorFilters, setOutfitColorFilters] = useState([]);
-  const [outfitAestheticFilters, setOutfitAestheticFilters] = useState([]);
-  const [outfitUndertoneFilters, setOutfitUndertoneFilters] = useState([]);
-  const [outfitStatusFilters, setOutfitStatusFilters] = useState([]);
-  const [outfitOccasionFilters, setOutfitOccasionFilters] = useState([]);
-  const [outfitPieceFilterId, setOutfitPieceFilterId] = useState(null);
-  const [outfitFavoritesOnly, setOutfitFavoritesOnly] = useState(false);
-  const [outfitArchivedOnly, setOutfitArchivedOnly] = useState(false);
-  const [outfitDeletedOnly, setOutfitDeletedOnly] = useState(false);
-  const [outfitSortBy, setOutfitSortBy] = useState("recent");
-  const [outfitSortDir, setOutfitSortDir] = useState("desc");
-
   const handleSortSelect = (key, currentBy, currentDir, setBy, setDir) => {
     if (key === currentBy) {
       setDir(currentDir === "asc" ? "desc" : "asc");
@@ -1202,15 +1187,6 @@ export default function App() {
     }
   };
 
-  const [editingOutfit, setEditingOutfit] = useState(null);
-  const [editOutfitForm, setEditOutfitForm] = useState({
-    name: "",
-    status: "Completed",
-    aesthetics: [],
-  });
-  const [editOutfitAestheticDraft, setEditOutfitAestheticDraft] = useState("");
-  const [savingEditedOutfit, setSavingEditedOutfit] = useState(false);
-
   const [trips, setTrips] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_trips");
@@ -1219,15 +1195,12 @@ export default function App() {
       return [];
     }
   });
-  const [tripSearch, setTripSearch] = useState("");
   const [tripsUsingLocal, setTripsUsingLocal] = useState(false);
   const [tripTitle, setTripTitle] = useState("");
   const [tripDestinations, setTripDestinations] = useState([]);
   const [cityQuery, setCityQuery] = useState("");
-  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
   const [tripStartDate, setTripStartDate] = useState("");
   const [tripEndDate, setTripEndDate] = useState("");
-  const [savingTrip, setSavingTrip] = useState(false);
 
   useEffect(() => {
     try {
@@ -1237,25 +1210,7 @@ export default function App() {
 
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
-  const [aestheticDraft, setAestheticDraft] = useState("");
   const [savingItem, setSavingItem] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [autofillError, setAutofillError] = useState("");
-  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
-  const [duplicateWarningDismissed, setDuplicateWarningDismissed] = useState(false);
-
-  const [uploadQueue, setUploadQueue] = useState([]);
-  const [queueIndex, setQueueIndex] = useState(0);
-  const [showReviewSkippedPrompt, setShowReviewSkippedPrompt] = useState(false);
-
-  const activeAnalysisIdsRef = useRef(new Set());
-  const queueRef = useRef([]);
-  queueRef.current = uploadQueue;
-  const queueIndexRef = useRef(0);
-  queueIndexRef.current = queueIndex;
-  const editingItemIdRef = useRef(null);
-  editingItemIdRef.current = editingItemId;
 
   // Outfit Translator + Style a Look canvas state
   const [translatorOpen, setTranslatorOpen] = useState(false);
@@ -1274,7 +1229,6 @@ export default function App() {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerSearch, setDrawerSearch] = useState("");
-  const [drawerCategory, setDrawerCategory] = useState("All");
   const [savingOutfit, setSavingOutfit] = useState(false);
 
   const boardRef = useRef(null);
@@ -1558,6 +1512,14 @@ export default function App() {
     });
   };
 
+  const updatePieceLayout = (id, updater) => {
+    setLayouts((prev) => {
+      const cur = prev[id] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
+      const next = typeof updater === "function" ? updater(cur) : { ...cur, ...updater };
+      return { ...prev, [id]: next };
+    });
+  };
+
   const handlePiecePointerDown = (e, id) => {
     e.stopPropagation();
     if (e.shiftKey || e.metaKey) {
@@ -1590,14 +1552,6 @@ export default function App() {
       x: Math.min(92, Math.max(8, originX + dxPct)),
       y: Math.min(92, Math.max(8, originY + dyPct)),
     }));
-  };
-
-  const updatePieceLayout = (id, updater) => {
-    setLayouts((prev) => {
-      const cur = prev[id] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
-      const next = typeof updater === "function" ? updater(cur) : { ...cur, ...updater };
-      return { ...prev, [id]: next };
-    });
   };
 
   const handlePiecePointerUp = () => {
@@ -1803,8 +1757,9 @@ export default function App() {
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
-    if (!el || activeTab !== "closet" || isAddingPiece || visibleCount >= filteredAndSortedItems.length)
+    if (!el || activeTab !== "closet" || isAddingPiece || visibleCount >= filteredAndSortedItems.length) {
       return;
+    }
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -1819,7 +1774,9 @@ export default function App() {
 
   const itemsById = useMemo(() => {
     const m = {};
-    items.forEach((i) => (m[i.id] = i));
+    items.forEach((i) => {
+      m[i.id] = i;
+    });
     return m;
   }, [items]);
 
@@ -1837,7 +1794,7 @@ export default function App() {
     <div className="min-h-screen w-full bg-stone-50 text-stone-900 font-sans pb-24">
       <header className="sticky top-0 z-30 w-full border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="w-full px-3 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
-          <button onClick={() => switchTab("closet")} className="text-left">
+          <button type="button" onClick={() => switchTab("closet")} className="text-left">
             <h1 className="text-lg sm:text-xl font-semibold tracking-tight">
               Fortune Favors a Theme
             </h1>
@@ -1846,6 +1803,7 @@ export default function App() {
             {navTabs.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
+                type="button"
                 onClick={() => switchTab(id)}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
                   activeTab === id
@@ -1928,6 +1886,7 @@ export default function App() {
                 {CATEGORIES.map(({ name, emoji }) => (
                   <button
                     key={name}
+                    type="button"
                     onClick={() => setCategoryFilters((p) => toggleInArray(p, name))}
                     className={`rounded-full px-2.5 py-1 text-xs ${
                       categoryFilters.includes(name)
@@ -1954,6 +1913,7 @@ export default function App() {
                   />
                 </div>
                 <button
+                  type="button"
                   onClick={openAddPieceView}
                   className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white"
                 >
@@ -1964,10 +1924,18 @@ export default function App() {
               <div className="flex items-center justify-between mb-3">
                 <p className="text-xs text-stone-500">{filteredAndSortedItems.length} pieces</p>
                 <div className="flex items-center gap-2">
-                  <button onClick={() => setGridCols(3)} className="p-1.5 rounded-full border bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setGridCols(3)}
+                    className="p-1.5 rounded-full border bg-white"
+                  >
                     <Columns3 className="w-3.5 h-3.5" />
                   </button>
-                  <button onClick={() => setGridCols(4)} className="p-1.5 rounded-full border bg-white">
+                  <button
+                    type="button"
+                    onClick={() => setGridCols(4)}
+                    className="p-1.5 rounded-full border bg-white"
+                  >
                     <LayoutGrid className="w-3.5 h-3.5" />
                   </button>
                   <SortDropdown
@@ -2077,6 +2045,92 @@ export default function App() {
           </div>
         )}
 
+        {/* ADD / EDIT PIECE */}
+        {activeTab === "closet" && isAddingPiece && (
+          <form
+            onSubmit={handleSaveItem}
+            className="max-w-2xl mx-auto rounded-2xl border border-stone-200 bg-white p-6 shadow-sm space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold">
+                {editingItemId ? "Edit piece" : "Add a piece"}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setIsAddingPiece(false)}
+                className="text-xs text-stone-500 hover:text-stone-900"
+              >
+                Cancel
+              </button>
+            </div>
+            {formError && <p className="text-xs text-rose-600">{formError}</p>}
+            <input
+              required
+              type="text"
+              placeholder="Piece name"
+              value={itemForm.name}
+              onChange={(e) => setItemForm((p) => ({ ...p, name: e.target.value }))}
+              className="w-full rounded-lg border px-3 py-2 text-sm"
+            />
+            <input
+              required
+              type="url"
+              placeholder="Photo URL"
+              value={itemForm.image_url}
+              onChange={(e) => setItemForm((p) => ({ ...p, image_url: e.target.value }))}
+              className="w-full rounded-lg border px-3 py-2 text-sm"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                required
+                value={itemForm.category}
+                onChange={(e) => setItemForm((p) => ({ ...p, category: e.target.value }))}
+                className="rounded-lg border px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Category</option>
+                {CATEGORIES.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                required
+                value={itemForm.status}
+                onChange={(e) => setItemForm((p) => ({ ...p, status: e.target.value }))}
+                className="rounded-lg border px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Status</option>
+                {ITEM_STATUS_OPTIONS.map((s) => (
+                  <option key={s.label} value={s.label}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                required
+                value={itemForm.color_family}
+                onChange={(e) => setItemForm((p) => ({ ...p, color_family: e.target.value }))}
+                className="rounded-lg border px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Color</option>
+                {COLOR_FAMILY_DATA.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="submit"
+              disabled={savingItem}
+              className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white"
+            >
+              {savingItem ? "Saving…" : "Save piece"}
+            </button>
+          </form>
+        )}
+
         {/* OUTFITS + TRANSLATOR + MOODBOARD CANVAS */}
         {activeTab === "outfits" && (
           <div className="space-y-4">
@@ -2103,7 +2157,7 @@ export default function App() {
                   onClick={() => setTranslatorOpen((v) => !v)}
                   className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-900 hover:bg-stone-100"
                 >
-                  <Upload className="w-3.5 h-3.5" /> Upload / translate look
+                  <Upload className="w-3.5 h-3.5" /> Translate look
                 </button>
                 <button
                   type="button"
@@ -2118,7 +2172,7 @@ export default function App() {
             {translatorOpen && (
               <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Translate a Canva or Pinterest look</h3>
+                  <h3 className="text-sm font-semibold">Translate a reference look</h3>
                   <button type="button" onClick={() => setTranslatorOpen(false)}>
                     <X className="w-4 h-4 text-stone-400" />
                   </button>
@@ -2136,14 +2190,14 @@ export default function App() {
                   </label>
                   <input
                     type="url"
-                    placeholder="Or paste Pinterest / backdrop URL"
+                    placeholder="Or paste backdrop URL"
                     value={refUrl}
                     onChange={(e) => setRefUrl(e.target.value)}
                     className="rounded-xl border border-stone-300 px-3 py-2 text-xs"
                   />
                   <textarea
                     rows={2}
-                    placeholder="Paste piece names from Canva (e.g., leopard top, suede bralette, black boots)"
+                    placeholder="Paste piece names (e.g., leopard top, suede bralette, black boots)"
                     value={refPiecesText}
                     onChange={(e) => setRefPiecesText(e.target.value)}
                     className="rounded-xl border border-stone-300 px-3 py-2 text-xs"
@@ -2372,7 +2426,7 @@ export default function App() {
                         </div>
                       );
                     })}
-                  )}
+                  </div>
 
                   {primaryLayout && <div className="sr-only">{primaryLayout.width}</div>}
                 </div>
@@ -2384,6 +2438,7 @@ export default function App() {
                 )}
 
                 <button
+                  type="button"
                   disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
                   onClick={handleSaveOutfit}
                   className="w-full rounded-lg bg-emerald-700 py-2.5 text-sm font-medium text-white disabled:bg-stone-300"
@@ -2461,6 +2516,7 @@ export default function App() {
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold">Trips</h2>
               <button
+                type="button"
                 onClick={() => setIsPlanningTrip((v) => !v)}
                 className="rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white"
               >
@@ -2482,6 +2538,11 @@ export default function App() {
                     },
                     ...p,
                   ]);
+                  setTripTitle("");
+                  setTripDestinations([]);
+                  setCityQuery("");
+                  setTripStartDate("");
+                  setTripEndDate("");
                   setIsPlanningTrip(false);
                 }}
                 className="grid grid-cols-1 sm:grid-cols-4 gap-2"
@@ -2493,15 +2554,18 @@ export default function App() {
                   className="rounded-lg border px-3 py-2 text-xs"
                 />
                 <input
-                  placeholder="City"
+                  placeholder="City (press Enter)"
                   value={cityQuery}
                   onChange={(e) => setCityQuery(e.target.value)}
-                  onKeyDown={(e) =>
-                    e.key === "Enter" &&
-                    (e.preventDefault(),
-                    cityQuery.trim() &&
-                      (setTripDestinations((d) => [...d, cityQuery.trim()]), setCityQuery("")))
-                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      if (cityQuery.trim()) {
+                        setTripDestinations((d) => [...d, cityQuery.trim()]);
+                        setCityQuery("");
+                      }
+                    }
+                  }}
                   className="rounded-lg border px-3 py-2 text-xs"
                 />
                 <input
@@ -2566,6 +2630,7 @@ export default function App() {
                         {formatInsightTimestamp(snap.createdAt)}
                       </span>
                       <button
+                        type="button"
                         onClick={() => handleDeleteInsight(snap.id)}
                         className="text-stone-400 hover:text-rose-600"
                       >
@@ -2579,6 +2644,7 @@ export default function App() {
                       {(snap.topAesthetics || []).map(([tag, n]) => (
                         <button
                           key={tag}
+                          type="button"
                           onClick={() => {
                             setSearchQuery(tag);
                             switchTab("closet");
@@ -2720,7 +2786,7 @@ export default function App() {
           >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold">{detailItem.name}</h3>
-              <button onClick={() => setDetailItem(null)}>
+              <button type="button" onClick={() => setDetailItem(null)}>
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -2738,7 +2804,7 @@ export default function App() {
           <div className="w-full max-w-md bg-white h-full p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-medium">Add pieces from closet</h3>
-              <button onClick={() => setDrawerOpen(false)}>
+              <button type="button" onClick={() => setDrawerOpen(false)}>
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2772,6 +2838,7 @@ export default function App() {
                       <span className="text-xs font-medium truncate">{item.name}</span>
                     </div>
                     <button
+                      type="button"
                       onClick={() => addToCanvas(item)}
                       className="rounded-lg bg-stone-900 text-white text-xs px-3 py-1"
                     >
