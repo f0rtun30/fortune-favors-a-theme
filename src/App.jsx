@@ -266,48 +266,6 @@ async function uploadToImageKit(file) {
   return data.url;
 }
 
-function withTransparentBg(url) {
-  if (!url) return url;
-  if (!url.includes("ik.imagekit.io")) return url;
-  if (url.includes("bgremove") || url.includes("bg-remove")) return url;
-  const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}tr=e-bgremove,f-png`;
-}
-
-function hasBgRemoved(url) {
-  return Boolean(url && (url.includes("bgremove") || url.includes("bg-remove")));
-}
-
-async function analyzeItemPhoto(imageUrl, tasteProfile = null) {
-  const res = await fetch("/api/analyze-photo", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ imageUrl, tasteProfile }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    const detail = err.details ? ` (${err.details})` : "";
-    throw new Error((err.error || "Could not analyze photo") + detail);
-  }
-  return res.json();
-}
-
-function formatUsDate(dateStr) {
-  if (!dateStr) return "";
-  const [y, m, d] = dateStr.split("-").map(Number);
-  if (!y || !m || !d) return dateStr;
-  const dateObj = new Date(y, m - 1, d);
-  const month = dateObj.toLocaleString("en-US", { month: "long" });
-  const mod100 = d % 100;
-  let suffix = "th";
-  if (mod100 < 11 || mod100 > 13) {
-    if (d % 10 === 1) suffix = "st";
-    else if (d % 10 === 2) suffix = "nd";
-    else if (d % 10 === 3) suffix = "rd";
-  }
-  return `${month} ${d}${suffix}, ${y}`;
-}
-
 function formatInsightTimestamp(isoStr) {
   if (!isoStr) return "";
   const d = new Date(isoStr);
@@ -327,41 +285,11 @@ function getLocalTodayIso() {
   return `${y}-${m}-${d}`;
 }
 
-function isTripActive(trip, todayIso) {
-  if (!trip?.startDate || !trip?.endDate) return false;
-  return trip.startDate <= todayIso && todayIso <= trip.endDate;
-}
-
 function isExpiredSoftDelete(deletedAt) {
   if (!deletedAt) return false;
   const ts = new Date(deletedAt).getTime();
   if (Number.isNaN(ts)) return false;
   return Date.now() - ts >= SOFT_DELETE_MS;
-}
-
-function suggestSetName(selectedItems) {
-  if (!selectedItems || selectedItems.length === 0) return "Matching set";
-
-  const countBy = (values) => {
-    const map = {};
-    values.filter(Boolean).forEach((v) => {
-      map[v] = (map[v] || 0) + 1;
-    });
-    return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  };
-
-  const colorCounts = countBy(selectedItems.map((i) => i.color_family));
-  const aestheticCounts = countBy(
-    selectedItems.flatMap((i) => (Array.isArray(i.aesthetics) ? i.aesthetics : []))
-  );
-
-  const sharedColor = colorCounts[0]?.[1] >= 2 ? colorCounts[0][0] : "";
-  const sharedAes = aestheticCounts[0]?.[1] >= 2 ? aestheticCounts[0][0] : "";
-
-  if (sharedColor && sharedAes) return `${sharedColor} ${sharedAes} set`;
-  if (sharedColor) return `${sharedColor} matching set`;
-  if (sharedAes) return `${sharedAes} set`;
-  return `Set · ${selectedItems.length} pieces`;
 }
 
 function normalizeNameForMatch(raw) {
@@ -422,44 +350,6 @@ function translateReferenceTextToCloset(refText, closetItems) {
   return { matched, unmatchedLabels };
 }
 
-function findDuplicateMatch(candidate, existingItems, savedQueueEntries = []) {
-  const normCandidate = normalizeNameForMatch(candidate.name);
-  if (!normCandidate) return null;
-  const tokensA = new Set(normCandidate.split(" ").filter((t) => t.length > 1));
-
-  const checkPool = (pool, sourceLabel) => {
-    for (const entry of pool) {
-      const normOther = normalizeNameForMatch(entry.name);
-      if (!normOther) continue;
-      if (normOther === normCandidate) {
-        return { matchName: entry.name, source: sourceLabel, kind: "exact" };
-      }
-      const tokensB = new Set(normOther.split(" ").filter((t) => t.length > 1));
-      if (tokensA.size >= 2 && tokensB.size >= 2) {
-        let overlap = 0;
-        tokensA.forEach((t) => {
-          if (tokensB.has(t)) overlap += 1;
-        });
-        const ratio = overlap / Math.min(tokensA.size, tokensB.size);
-        const sameContext =
-          (candidate.category && entry.category && candidate.category === entry.category) ||
-          (candidate.color_family &&
-            entry.color_family &&
-            candidate.color_family.toLowerCase() === entry.color_family.toLowerCase());
-        if (ratio >= 0.75 && sameContext) {
-          return { matchName: entry.name, source: sourceLabel, kind: "near" };
-        }
-      }
-    }
-    return null;
-  };
-
-  return (
-    checkPool(savedQueueEntries, "this upload queue") ||
-    checkPool(existingItems, "your closet")
-  );
-}
-
 function toggleInArray(arr, value) {
   return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
 }
@@ -480,129 +370,11 @@ const COLOR_FAMILY_LUMINANCE = {
   Black: 185,
 };
 
-const SHADE_CUE_DELTAS = [
-  { terms: ["ice", "snow", "ivory", "cream", "chalk", "alabaster", "pearl", "milk"], delta: -24 },
-  { terms: ["pastel", "baby", "blush", "soft", "light", "pale", "powder", "butter", "lemon", "mint", "sky", "lilac", "lavender", "champagne", "sand", "oat", "linen"], delta: -14 },
-  { terms: ["dusty", "muted", "rose", "sage", "olive", "periwinkle", "mauve", "taupe", "camel", "tan", "khaki", "honey", "amber", "coral", "peach"], delta: -4 },
-  { terms: ["cobalt", "royal", "emerald", "kelly", "crimson", "scarlet", "ruby", "terracotta", "rust", "sapphire", "iris", "plum"], delta: 6 },
-  { terms: ["deep", "dark", "forest", "hunter", "navy", "midnight", "indigo", "wine", "burgundy", "maroon", "oxblood", "mahogany", "cocoa", "espresso", "mocha", "umber", "charcoal", "graphite", "obsidian", "onyx", "jet"], delta: 18 },
-];
-
 function getItemColorScore(item) {
   const family = item?.color_family || "";
-  const base = COLOR_FAMILY_LUMINANCE[family] ?? 100;
-  const colorName = (item?.color_name || "").toLowerCase();
-  let delta = 0;
-
-  if (colorName) {
-    for (const group of SHADE_CUE_DELTAS) {
-      if (group.terms.some((term) => colorName.includes(term))) {
-        delta += group.delta;
-      }
-    }
-  }
-
   return {
-    score: base + delta,
+    score: COLOR_FAMILY_LUMINANCE[family] ?? 100,
     label: (item?.color_name || family || "").toLowerCase(),
-  };
-}
-
-const MAIN_APPAREL_CATEGORIES = new Set([
-  "Dresses",
-  "Jumpsuits",
-  "Outerwear",
-  "Tops",
-  "Bottoms",
-]);
-
-function getOutfitColorMetric(linkedPieces) {
-  if (!linkedPieces || linkedPieces.length === 0) return null;
-  const apparelPieces = linkedPieces.filter((p) => MAIN_APPAREL_CATEGORIES.has(p.category));
-  const pool = apparelPieces.length > 0 ? apparelPieces : linkedPieces;
-
-  const bucketCounts = new Map();
-  pool.forEach((piece) => {
-    const metric = getItemColorScore(piece);
-    const bucketKey = `${Math.round(metric.score / 12)}:${metric.label}`;
-    const existing = bucketCounts.get(bucketKey);
-    if (existing) existing.count += 1;
-    else bucketCounts.set(bucketKey, { count: 1, ...metric });
-  });
-
-  const ranked = Array.from(bucketCounts.values()).sort((a, b) => {
-    if (b.count !== a.count) return b.count - a.count;
-    if (a.score !== b.score) return a.score - b.score;
-    return a.label.localeCompare(b.label);
-  });
-
-  return ranked[0] || null;
-}
-
-const CITY_SUGGESTIONS = [
-  "Miami, Florida",
-  "Miami Beach, Florida",
-  "Orlando, Florida",
-  "Fort Lauderdale, Florida",
-  "Key West, Florida",
-  "Tampa, Florida",
-  "New York, New York",
-  "Los Angeles, California",
-  "San Francisco, California",
-  "San Diego, California",
-  "Chicago, Illinois",
-  "Austin, Texas",
-  "Dallas, Texas",
-  "Houston, Texas",
-  "Nashville, Tennessee",
-  "New Orleans, Louisiana",
-  "Atlanta, Georgia",
-  "Savannah, Georgia",
-  "Charleston, South Carolina",
-  "Boston, Massachusetts",
-  "Seattle, Washington",
-  "Portland, Oregon",
-  "Denver, Colorado",
-  "Las Vegas, Nevada",
-  "Phoenix, Arizona",
-  "Scottsdale, Arizona",
-  "Honolulu, Hawaii",
-  "Washington, D.C.",
-  "Philadelphia, Pennsylvania",
-  "Minneapolis, Minnesota",
-  "Detroit, Michigan",
-  "London, United Kingdom",
-  "Paris, France",
-  "Tokyo, Japan",
-  "Kyoto, Japan",
-  "Osaka, Japan",
-  "Seoul, South Korea",
-  "Rome, Italy",
-  "Milan, Italy",
-  "Florence, Italy",
-  "Barcelona, Spain",
-  "Madrid, Spain",
-  "Lisbon, Portugal",
-  "Amsterdam, Netherlands",
-  "Berlin, Germany",
-  "Mexico City, Mexico",
-  "Tulum, Mexico",
-  "Cancún, Mexico",
-  "Montreal, Canada",
-  "Toronto, Canada",
-  "Vancouver, Canada",
-];
-
-function getMoodboardLayout(category, idx) {
-  const base = getAutoLayout(category, idx);
-  const jitterX = ((idx * 17) % 15) - 7;
-  const jitterY = ((idx * 23) % 13) - 6;
-  const jitterRot = (idx % 2 === 0 ? 1 : -1) * (5 + (idx % 7));
-  return {
-    ...base,
-    x: Math.min(84, Math.max(16, base.x + jitterX)),
-    y: Math.min(84, Math.max(16, base.y + jitterY)),
-    rotation: base.rotation + jitterRot,
   };
 }
 
@@ -635,6 +407,19 @@ function getAutoLayout(category, existingCountForCat) {
   };
 }
 
+function getMoodboardLayout(category, idx) {
+  const base = getAutoLayout(category, idx);
+  const jitterX = ((idx * 17) % 15) - 7;
+  const jitterY = ((idx * 23) % 13) - 6;
+  const jitterRot = (idx % 2 === 0 ? 1 : -1) * (5 + (idx % 7));
+  return {
+    ...base,
+    x: Math.min(84, Math.max(16, base.x + jitterX)),
+    y: Math.min(84, Math.max(16, base.y + jitterY)),
+    rotation: base.rotation + jitterRot,
+  };
+}
+
 function HangerIcon({ className = "w-4 h-4" }) {
   return (
     <svg
@@ -649,116 +434,6 @@ function HangerIcon({ className = "w-4 h-4" }) {
       <path d="M12 6a2 2 0 1 0-2-2" />
       <path d="M12 6v2.2L3.6 15a1.8 1.8 0 0 0 1.1 3.2h14.6a1.8 1.8 0 0 0 1.1-3.2L12 8.2" />
     </svg>
-  );
-}
-
-function ColorDot({ hex, className = "w-2 h-2" }) {
-  if (!hex) return null;
-  return (
-    <span
-      className={`inline-block rounded-full shrink-0 ${className}`}
-      style={{ backgroundColor: hex }}
-      aria-hidden="true"
-    />
-  );
-}
-
-const PINKING_PATH =
-  "M3,3 L6,1.5 L9,3 L12,1.5 L15,3 L18,1.5 L21,3 L22.5,6 L21,9 L22.5,12 L21,15 L22.5,18 L21,21 L18,22.5 L15,21 L12,22.5 L9,21 L6,22.5 L3,21 L1.5,18 L3,15 L1.5,12 L3,9 L1.5,6 Z";
-
-function FabricSwatch({ shades, isMetallic = false, size = 22 }) {
-  if (!shades) return null;
-  const uid = isMetallic ? "metal" : "solid";
-  return (
-    <svg
-      width={size + 12}
-      height={size + 2}
-      viewBox="0 0 38 26"
-      className="shrink-0 overflow-visible"
-      aria-hidden="true"
-    >
-      {isMetallic && (
-        <defs>
-          <linearGradient id={`grad-silver-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#f4f4f5" />
-            <stop offset="50%" stopColor="#a1a1aa" />
-            <stop offset="100%" stopColor="#52525b" />
-          </linearGradient>
-          <linearGradient id={`grad-gold-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#fef3c7" />
-            <stop offset="50%" stopColor="#eab308" />
-            <stop offset="100%" stopColor="#92400e" />
-          </linearGradient>
-          <linearGradient id={`grad-bronze-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#fed7aa" />
-            <stop offset="50%" stopColor="#b45309" />
-            <stop offset="100%" stopColor="#451a03" />
-          </linearGradient>
-        </defs>
-      )}
-      <g transform="translate(0, 2) rotate(-7 12 12) scale(0.86)">
-        <path
-          d={PINKING_PATH}
-          fill={isMetallic ? `url(#grad-silver-${uid})` : shades[0]}
-          stroke="rgba(0,0,0,0.08)"
-          strokeWidth="0.6"
-        />
-      </g>
-      <g transform="translate(6.5, 1) rotate(2 12 12) scale(0.88)">
-        <path
-          d={PINKING_PATH}
-          fill={isMetallic ? `url(#grad-gold-${uid})` : shades[1]}
-          stroke="rgba(0,0,0,0.08)"
-          strokeWidth="0.6"
-        />
-      </g>
-      <g transform="translate(13, 2) rotate(8 12 12) scale(0.86)">
-        <path
-          d={PINKING_PATH}
-          fill={isMetallic ? `url(#grad-bronze-${uid})` : shades[2]}
-          stroke="rgba(0,0,0,0.12)"
-          strokeWidth="0.6"
-        />
-      </g>
-    </svg>
-  );
-}
-
-function ActionIcon({ label, onClick, className = "", children }) {
-  return (
-    <div className="relative group/tip flex items-center justify-center">
-      <button
-        type="button"
-        onClick={onClick}
-        title={label}
-        aria-label={label}
-        className={`p-1.5 rounded-full transition ${className}`}
-      >
-        {children}
-      </button>
-      <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900 px-2 py-0.5 text-[10px] font-medium text-white shadow-sm z-20">
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function GlassToolbarButton({ label, onClick, disabled = false, className = "", children }) {
-  return (
-    <div className="relative group/glass flex items-center justify-center">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onClick}
-        aria-label={label}
-        className={`p-2 rounded-full border border-white/70 bg-white/70 text-stone-900 shadow-sm hover:bg-white hover:scale-105 disabled:opacity-40 transition ${className}`}
-      >
-        {children}
-      </button>
-      <span className="pointer-events-none opacity-0 group-hover/glass:opacity-100 transition-opacity absolute bottom-full mb-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-md z-50">
-        {label}
-      </span>
-    </div>
   );
 }
 
@@ -860,50 +535,25 @@ const CATEGORIES = [
 ];
 
 const COLOR_FAMILY_DATA = [
-  { name: "White", shades: ["#ffffff", "#f5f5f4", "#e7e5e4"] },
-  { name: "Beige", shades: ["#fffdf5", "#e8d8be", "#c2a87e"] },
-  { name: "Pink", shades: ["#fbcfe8", "#ec4899", "#9d174d"] },
-  { name: "Red", shades: ["#fca5a5", "#dc2626", "#7f1d1d"] },
-  { name: "Orange", shades: ["#fdba74", "#ea580c", "#9a3412"] },
-  { name: "Yellow", shades: ["#fef08a", "#eab308", "#a16207"] },
-  { name: "Green", shades: ["#86efac", "#16a34a", "#14532d"] },
-  { name: "Blue", shades: ["#93c5fd", "#3b82f6", "#1e3a8a"] },
-  { name: "Purple", shades: ["#d8b4fe", "#9333ea", "#4c1d95"] },
-  { name: "Brown", shades: ["#d6a985", "#92400e", "#3b1f14"] },
-  { name: "Gray", shades: ["#e4e4e7", "#a1a1aa", "#52525b"] },
-  { name: "Black", shades: ["#52525b", "#27272a", "#09090b"] },
-  { name: "Metallic", shades: ["#d4d4d8", "#eab308", "#b45309"], isMetallic: true },
-];
-
-const UNDERTONE_OPTIONS = [
-  { label: "Cool", hex: "#38bdf8" },
-  { label: "Warm", hex: BRAND_COLORS.warmAlert },
-  { label: "Neutral", hex: "#a8a29e" },
+  { name: "White" },
+  { name: "Beige" },
+  { name: "Pink" },
+  { name: "Red" },
+  { name: "Orange" },
+  { name: "Yellow" },
+  { name: "Green" },
+  { name: "Blue" },
+  { name: "Purple" },
+  { name: "Brown" },
+  { name: "Gray" },
+  { name: "Black" },
+  { name: "Metallic" },
 ];
 
 const ITEM_STATUS_OPTIONS = [
-  { label: "Owned", emoji: "✅", hex: BRAND_COLORS.owned },
-  { label: "Purchased", emoji: "🛍️", hex: BRAND_COLORS.purchased },
-  { label: "Wishlist", emoji: "💜", hex: BRAND_COLORS.wishlist },
-];
-
-const OUTFIT_STATUS_OPTIONS = [
-  { label: "Completed", hex: BRAND_COLORS.owned },
-  { label: "In progress", hex: BRAND_COLORS.purchased },
-  { label: "On hold", hex: BRAND_COLORS.warmAlert },
-];
-
-const OCCASION_OPTIONS = ["Casual", "Dressy", "Office", "Night out"];
-const PRACTICALITY_OPTIONS = [
-  "Comfy",
-  "All-day walk",
-  "Layer-friendly",
-  "Travel-friendly",
-  "Compact-carry",
-];
-const ALL_OCCASION_AND_PRACTICALITY_TAGS = [
-  ...OCCASION_OPTIONS,
-  ...PRACTICALITY_OPTIONS,
+  { label: "Owned", hex: BRAND_COLORS.owned },
+  { label: "Purchased", hex: BRAND_COLORS.purchased },
+  { label: "Wishlist", hex: BRAND_COLORS.wishlist },
 ];
 
 const CORE_SLOTS = ["Tops", "Bottoms", "Shoes", "Bags", "Glasses", "Accessories"];
@@ -996,7 +646,6 @@ export default function App() {
   const closetScrollRef = useRef(null);
   const shouldRestoreScrollRef = useRef(false);
 
-  // Weekly automated backend trend feed state
   const [weeklyTrends, setWeeklyTrends] = useState(DEFAULT_WEEKLY_TRENDS);
   const [weeklyTrendsUpdatedAt, setWeeklyTrendsUpdatedAt] = useState("");
   const [trendTierFilter, setTrendTierFilter] = useState("all");
@@ -1010,7 +659,6 @@ export default function App() {
       return [];
     }
   });
-  const [expandedInsightId, setExpandedInsightId] = useState(null);
 
   const [favoriteIds, setFavoriteIds] = useState(() => {
     try {
@@ -1117,11 +765,10 @@ export default function App() {
               updatedAt,
               trends: nextTrends,
             });
-            return;
           }
         }
       } catch {
-        // Backend endpoint optional; keep cached/default 10-trend feed.
+        // Keep cached/default 10-trend feed if endpoint is not deployed yet.
       } finally {
         setRefreshingTrends(false);
       }
@@ -1141,25 +788,6 @@ export default function App() {
     });
     return map;
   }, [itemSets]);
-
-  const closetTasteProfile = useMemo(() => {
-    const counts = {};
-    items.forEach((item) => {
-      (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((tag) => {
-        counts[tag] = (counts[tag] || 0) + 1;
-      });
-    });
-    const topAesthetics = Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([tag]) => tag);
-    return {
-      topAesthetics,
-      avoidDefaultBias: ["Y2K", "Indie sleaze"],
-      guidance:
-        "Prioritize grounded aesthetics matching the garment construction and closet history before defaulting to Y2K or Indie sleaze.",
-    };
-  }, [items]);
 
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const selectedItemSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
@@ -1212,7 +840,6 @@ export default function App() {
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
   const [savingItem, setSavingItem] = useState(false);
 
-  // Outfit Translator + Style a Look canvas state
   const [translatorOpen, setTranslatorOpen] = useState(false);
   const [refUrl, setRefUrl] = useState("");
   const [refPreviewUrl, setRefPreviewUrl] = useState("");
@@ -1414,7 +1041,6 @@ export default function App() {
     const snapshot = buildInsightSnapshot(activeItems, activeOutfits);
     const nextHistory = [snapshot, ...insightHistory];
     setInsightHistory(nextHistory);
-    setExpandedInsightId(snapshot.id);
     syncAppState("style_insights_history", nextHistory);
     refreshWeeklyTrendsFromBackend(false);
   };
@@ -1422,7 +1048,6 @@ export default function App() {
   const handleDeleteInsight = (id) => {
     const nextHistory = insightHistory.filter((entry) => entry.id !== id);
     setInsightHistory(nextHistory);
-    if (expandedInsightId === id) setExpandedInsightId(null);
     syncAppState("style_insights_history", nextHistory);
   };
 
@@ -1789,6 +1414,7 @@ export default function App() {
 
   const primarySelectedId = selectedCanvasIds[selectedCanvasIds.length - 1] || null;
   const primaryLayout = primarySelectedId ? layouts[primarySelectedId] : null;
+  const todayIso = getLocalTodayIso();
 
   return (
     <div className="min-h-screen w-full bg-stone-50 text-stone-900 font-sans pb-24">
@@ -2429,85 +2055,85 @@ export default function App() {
                   </div>
 
                   {primaryLayout && <div className="sr-only">{primaryLayout.width}</div>}
+
+                  {unmatchedRefLabels.length > 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                      Unmatched from reference: <strong>{unmatchedRefLabels.join(", ")}</strong>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
+                    onClick={handleSaveOutfit}
+                    className="w-full rounded-lg bg-emerald-700 py-2.5 text-sm font-medium text-white disabled:bg-stone-300"
+                  >
+                    {savingOutfit ? "Saving…" : "Save outfit"}
+                  </button>
                 </div>
 
-                {unmatchedRefLabels.length > 0 && (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                    Unmatched from reference: <strong>{unmatchedRefLabels.join(", ")}</strong>
-                  </div>
-                )}
+                <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
+                  <button
+                    type="button"
+                    disabled={canvasItems.length === 0}
+                    onClick={() => setShowSuggestions((v) => !v)}
+                    className="w-full rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-medium text-white disabled:opacity-40"
+                  >
+                    {showSuggestions
+                      ? "Hide suggestions"
+                      : "Suggest pieces to complete this outfit"}
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
-                  onClick={handleSaveOutfit}
-                  className="w-full rounded-lg bg-emerald-700 py-2.5 text-sm font-medium text-white disabled:bg-stone-300"
-                >
-                  {savingOutfit ? "Saving…" : "Save outfit"}
-                </button>
+                  {suggestedMatches.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {suggestedMatches.map((piece) => (
+                        <button
+                          key={piece.id}
+                          type="button"
+                          onClick={() => addToCanvas(piece)}
+                          className="rounded-xl border border-stone-200 bg-stone-50 p-2 text-left hover:border-stone-900 transition"
+                        >
+                          <img
+                            src={piece.image_url}
+                            alt={piece.name}
+                            className="h-24 w-full object-contain bg-white rounded-lg p-1"
+                          />
+                          <p className="text-[11px] font-medium text-stone-900 truncate mt-1.5">
+                            {piece.name}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </aside>
               </div>
-
-              <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
-                <button
-                  type="button"
-                  disabled={canvasItems.length === 0}
-                  onClick={() => setShowSuggestions((v) => !v)}
-                  className="w-full rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-medium text-white disabled:opacity-40"
-                >
-                  {showSuggestions
-                    ? "Hide suggestions"
-                    : "Suggest pieces to complete this outfit"}
-                </button>
-
-                {suggestedMatches.length > 0 && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {suggestedMatches.map((piece) => (
-                      <button
-                        key={piece.id}
-                        type="button"
-                        onClick={() => addToCanvas(piece)}
-                        className="rounded-xl border border-stone-200 bg-stone-50 p-2 text-left hover:border-stone-900 transition"
-                      >
-                        <img
-                          src={piece.image_url}
-                          alt={piece.name}
-                          className="h-24 w-full object-contain bg-white rounded-lg p-1"
-                        />
-                        <p className="text-[11px] font-medium text-stone-900 truncate mt-1.5">
-                          {piece.name}
-                        </p>
-                      </button>
-                    ))}
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
+                {outfits.map((outfit) => (
+                  <div
+                    key={outfit.id}
+                    className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3"
+                  >
+                    <h3 className="text-base font-medium">{outfit.name}</h3>
+                    <div className="flex items-center gap-2 overflow-x-auto">
+                      {(outfit.outfit_items || []).map((link) => {
+                        const p = itemsById[link.item_id];
+                        if (!p) return null;
+                        return (
+                          <img
+                            key={p.id}
+                            src={p.image_url}
+                            alt={p.name}
+                            className="h-12 w-12 rounded-lg object-contain bg-stone-50 border"
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
-              </aside>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
-              {outfits.map((outfit) => (
-                <div
-                  key={outfit.id}
-                  className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3"
-                >
-                  <h3 className="text-base font-medium">{outfit.name}</h3>
-                  <div className="flex items-center gap-2 overflow-x-auto">
-                    {(outfit.outfit_items || []).map((link) => {
-                      const p = itemsById[link.item_id];
-                      if (!p) return null;
-                      return (
-                        <img
-                          key={p.id}
-                          src={p.image_url}
-                          alt={p.name}
-                          className="h-12 w-12 rounded-lg object-contain bg-stone-50 border"
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {/* TRIPS */}
@@ -2583,14 +2209,23 @@ export default function App() {
               </form>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {trips.map((t) => (
-                <div key={t.id} className="rounded-xl border p-4 bg-stone-50">
-                  <p className="text-sm font-semibold">{t.title}</p>
-                  <p className="text-xs text-stone-500">
-                    {(t.destinations || []).join(" · ")}
-                  </p>
-                </div>
-              ))}
+              {trips.map((t) => {
+                const isActive =
+                  t.startDate && t.endDate && t.startDate <= todayIso && todayIso <= t.endDate;
+                return (
+                  <div key={t.id} className="rounded-xl border p-4 bg-stone-50">
+                    {isActive && (
+                      <p className="text-[11px] font-medium text-emerald-700 mb-1">
+                        Happening now
+                      </p>
+                    )}
+                    <p className="text-sm font-semibold">{t.title}</p>
+                    <p className="text-xs text-stone-500">
+                      {(t.destinations || []).join(" · ")}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
