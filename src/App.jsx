@@ -31,6 +31,8 @@ import {
   Layers,
   LayoutGrid,
   Columns3,
+  BarChart3,
+  ExternalLink,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -42,7 +44,6 @@ const supabase = createClient(
 const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
 const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
 const BULK_MAX_FILES = 30;
-// Rolling lookahead window: keep at most 3 queued photos analyzed/in-flight at once.
 const ROLLING_ANALYSIS_WINDOW = 3;
 const INFINITE_SCROLL_STEP = 12;
 
@@ -65,6 +66,42 @@ const OUTFIT_STATUS_HEX = {
   "In progress": BRAND_COLORS.purchased,
   "On hold": BRAND_COLORS.warmAlert,
 };
+
+const TREND_SOURCES = [
+  { label: "Pinterest Trends", url: "http://trends.pinterest.com/" },
+  { label: "Google Trends", url: "https://trends.google.com/home?hl=en-US" },
+  { label: "Vogue", url: "https://www.vogue.com/fashion/trends" },
+  { label: "WWD", url: "https://wwd.com/fashion-news/fashion-trends/" },
+  { label: "InStyle", url: "https://www.instyle.com/fashion-5341673" },
+  { label: "Who What Wear", url: "https://www.whowhatwear.com/fashion/trends" },
+];
+
+const STARTER_TREND_CARDS = [
+  {
+    id: "trend-utility",
+    keyword: "Utility & Workwear",
+    sourceLabel: "WWD",
+    sourceUrl: "https://wwd.com/fashion-news/fashion-trends/",
+    imageUrl:
+      "https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=800&q=80",
+  },
+  {
+    id: "trend-textures",
+    keyword: "Satin & Tactile Mix",
+    sourceLabel: "Vogue",
+    sourceUrl: "https://www.vogue.com/fashion/trends",
+    imageUrl:
+      "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=800&q=80",
+  },
+  {
+    id: "trend-street",
+    keyword: "Relaxed Street Edit",
+    sourceLabel: "Pinterest Trends",
+    sourceUrl: "http://trends.pinterest.com/",
+    imageUrl:
+      "https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=800&q=80",
+  },
+];
 
 async function uploadToImageKit(file) {
   const authRes = await fetch("/api/imagekit-auth");
@@ -132,6 +169,17 @@ function formatUsDate(dateStr) {
   return `${month} ${d}${suffix}, ${y}`;
 }
 
+function formatInsightTimestamp(isoStr) {
+  if (!isoStr) return "";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  return d.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
 function getLocalTodayIso() {
   const now = new Date();
   const y = now.getFullYear();
@@ -152,7 +200,6 @@ function isExpiredSoftDelete(deletedAt) {
   return Date.now() - ts >= SOFT_DELETE_MS;
 }
 
-// Suggest a natural default name for grouped set pieces based on shared color/aesthetic.
 function suggestSetName(selectedItems) {
   if (!selectedItems || selectedItems.length === 0) return "Matching set";
 
@@ -178,7 +225,6 @@ function suggestSetName(selectedItems) {
   return `Set · ${selectedItems.length} pieces`;
 }
 
-// In-memory normalization only; never mutates the saved item display name.
 function normalizeNameForMatch(raw) {
   return (raw || "")
     .toLowerCase()
@@ -545,24 +591,9 @@ function CardCheckbox({ checked, onChange, label }) {
 }
 
 const SORT_OPTIONS = [
-  {
-    key: "recent",
-    ascLabel: "Oldest → Newest",
-    descLabel: "Newest → Oldest",
-    defaultDir: "desc",
-  },
-  {
-    key: "alpha",
-    ascLabel: "A → Z",
-    descLabel: "Z → A",
-    defaultDir: "asc",
-  },
-  {
-    key: "color",
-    ascLabel: "Lightest → Darkest",
-    descLabel: "Darkest → Lightest",
-    defaultDir: "asc",
-  },
+  { key: "recent", ascLabel: "Oldest → Newest", descLabel: "Newest → Oldest", defaultDir: "desc" },
+  { key: "alpha", ascLabel: "A → Z", descLabel: "Z → A", defaultDir: "asc" },
+  { key: "color", ascLabel: "Lightest → Darkest", descLabel: "Darkest → Lightest", defaultDir: "asc" },
 ];
 
 function getSortLabel(sortBy, sortDir) {
@@ -708,6 +739,73 @@ const EMPTY_PIECE = {
 const STICKER_FILTER =
   "drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 6px 14px rgba(24,24,27,0.18))";
 
+function buildInsightSnapshot(activeItems, allOutfits) {
+  const categoryCounts = {};
+  const statusCounts = {};
+  const colorCounts = {};
+  const undertoneCounts = {};
+  const occasionCounts = {};
+  const aestheticCounts = {};
+
+  activeItems.forEach((item) => {
+    if (item.category) categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1;
+    if (item.status) statusCounts[item.status] = (statusCounts[item.status] || 0) + 1;
+    if (item.color_family)
+      colorCounts[item.color_family] = (colorCounts[item.color_family] || 0) + 1;
+    if (item.undertone) undertoneCounts[item.undertone] = (undertoneCounts[item.undertone] || 0) + 1;
+    (Array.isArray(item.occasions) ? item.occasions : []).forEach((t) => {
+      occasionCounts[t] = (occasionCounts[t] || 0) + 1;
+    });
+    (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((a) => {
+      aestheticCounts[a] = (aestheticCounts[a] || 0) + 1;
+    });
+  });
+
+  const gaps = [];
+  if ((occasionCounts["Office"] || 0) < 2) {
+    gaps.push({
+      label: "Office staples",
+      detail: `${occasionCounts["Office"] || 0} tagged pieces — consider tailored layers or trousers.`,
+      filterOccasion: "Office",
+    });
+  }
+  if ((occasionCounts["Dressy"] || 0) < 3) {
+    gaps.push({
+      label: "Dressy anchors",
+      detail: `${occasionCounts["Dressy"] || 0} tagged pieces — room for evening-ready silhouettes.`,
+      filterOccasion: "Dressy",
+    });
+  }
+  if ((categoryCounts["Shoes"] || 0) === 0) {
+    gaps.push({
+      label: "Shoes missing",
+      detail: "No footwear logged yet to pair with outfits.",
+      filterCategory: "Shoes",
+    });
+  }
+  if ((occasionCounts["Travel-friendly"] || 0) < 2) {
+    gaps.push({
+      label: "Travel-friendly rotation",
+      detail: `${occasionCounts["Travel-friendly"] || 0} pieces marked travel-friendly.`,
+      filterOccasion: "Travel-friendly",
+    });
+  }
+
+  return {
+    id: `ins-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+    pieceCount: activeItems.length,
+    outfitCount: allOutfits.length,
+    topCategories: Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]).slice(0, 5),
+    topColors: Object.entries(colorCounts).sort((a, b) => b[1] - a[1]).slice(0, 5),
+    topAesthetics: Object.entries(aestheticCounts).sort((a, b) => b[1] - a[1]).slice(0, 6),
+    statusCounts,
+    undertoneCounts,
+    occasionCounts,
+    gaps,
+  };
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
@@ -728,6 +826,28 @@ export default function App() {
 
   const closetScrollRef = useRef(null);
   const shouldRestoreScrollRef = useRef(false);
+
+  // Insights history (synced via app_state + localStorage fallback)
+  const [insightHistory, setInsightHistory] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ffat_insights_history");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [expandedInsightId, setExpandedInsightId] = useState(null);
+  const [customTrendCards, setCustomTrendCards] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ffat_trend_cards");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [trendKeywordDraft, setTrendKeywordDraft] = useState("");
+  const [trendImageDraft, setTrendImageDraft] = useState("");
+  const [trendSourceDraft, setTrendSourceDraft] = useState(TREND_SOURCES[0].url);
 
   const [favoriteIds, setFavoriteIds] = useState(() => {
     try {
@@ -772,6 +892,22 @@ export default function App() {
 
   useEffect(() => {
     try {
+      localStorage.setItem("ffat_insights_history", JSON.stringify(insightHistory));
+    } catch {
+      // ignore
+    }
+  }, [insightHistory]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ffat_trend_cards", JSON.stringify(customTrendCards));
+    } catch {
+      // ignore
+    }
+  }, [customTrendCards]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem("ffat_favorites", JSON.stringify(favoriteIds));
     } catch {
       // ignore
@@ -810,11 +946,11 @@ export default function App() {
     }
   }, [itemSets]);
 
-  const syncItemSetsOnline = useCallback(async (nextSets) => {
+  const syncAppState = useCallback(async (key, value) => {
     try {
       await supabase
         .from("app_state")
-        .upsert({ key: "item_sets", value: nextSets, updated_at: new Date().toISOString() });
+        .upsert({ key, value, updated_at: new Date().toISOString() });
     } catch {
       // localStorage fallback remains active
     }
@@ -833,7 +969,6 @@ export default function App() {
     return map;
   }, [itemSets]);
 
-  // Build compact taste profile for /api/analyze-photo to reduce Y2K/indie sleaze bias.
   const closetTasteProfile = useMemo(() => {
     const counts = {};
     items.forEach((item) => {
@@ -1046,16 +1181,24 @@ export default function App() {
         setOutfits(loadedOutfits);
 
         try {
-          const { data: stateRow } = await supabase
+          const { data: stateRows } = await supabase
             .from("app_state")
-            .select("value")
-            .eq("key", "item_sets")
-            .maybeSingle();
-          if (stateRow?.value && typeof stateRow.value === "object") {
-            setItemSets(stateRow.value);
-          }
+            .select("key, value")
+            .in("key", ["item_sets", "style_insights_history", "trend_cards"]);
+
+          (stateRows || []).forEach((row) => {
+            if (row.key === "item_sets" && row.value && typeof row.value === "object") {
+              setItemSets(row.value);
+            }
+            if (row.key === "style_insights_history" && Array.isArray(row.value)) {
+              setInsightHistory(row.value);
+            }
+            if (row.key === "trend_cards" && Array.isArray(row.value)) {
+              setCustomTrendCards(row.value);
+            }
+          });
         } catch {
-          // keep local sets if table isn't created yet
+          // keep local fallback if app_state isn't available
         }
 
         const { data: tripsData, error: tripsErr } = await supabase
@@ -1118,6 +1261,46 @@ export default function App() {
     (outfit) => Boolean(outfit?.deleted_at || deletedOutfitMeta[outfit?.id]),
     [deletedOutfitMeta]
   );
+
+  const handleGenerateInsights = () => {
+    const activeItems = items.filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i));
+    const activeOutfits = outfits.filter((o) => !isOutfitDeleted(o));
+    const snapshot = buildInsightSnapshot(activeItems, activeOutfits);
+    const nextHistory = [snapshot, ...insightHistory];
+    setInsightHistory(nextHistory);
+    setExpandedInsightId(snapshot.id);
+    syncAppState("style_insights_history", nextHistory);
+  };
+
+  const handleDeleteInsight = (id) => {
+    const nextHistory = insightHistory.filter((entry) => entry.id !== id);
+    setInsightHistory(nextHistory);
+    if (expandedInsightId === id) setExpandedInsightId(null);
+    syncAppState("style_insights_history", nextHistory);
+  };
+
+  const handleAddTrendCard = (e) => {
+    e.preventDefault();
+    const keyword = trendKeywordDraft.trim();
+    const imageUrl = trendImageDraft.trim();
+    if (!keyword || !imageUrl) return;
+    const sourceObj =
+      TREND_SOURCES.find((s) => s.url === trendSourceDraft) || TREND_SOURCES[0];
+    const nextCards = [
+      {
+        id: `trend-${Date.now()}`,
+        keyword,
+        imageUrl,
+        sourceLabel: sourceObj.label,
+        sourceUrl: sourceObj.url,
+      },
+      ...customTrendCards,
+    ];
+    setCustomTrendCards(nextCards);
+    setTrendKeywordDraft("");
+    setTrendImageDraft("");
+    syncAppState("trend_cards", nextCards);
+  };
 
   const toggleFavorite = async (itemId) => {
     const nextVal = !favoriteSet.has(itemId);
@@ -1186,7 +1369,7 @@ export default function App() {
     try {
       await supabase.from("items").update({ deleted_at: nowIso }).in("id", ids);
     } catch {
-      // keep local 7-day soft-delete state if column not yet migrated
+      // ignore
     }
   };
 
@@ -1231,7 +1414,7 @@ export default function App() {
     try {
       await supabase.from("outfits").update({ deleted_at: nowIso }).in("id", ids);
     } catch {
-      // keep local 7-day soft-delete state if column not yet migrated
+      // ignore
     }
   };
 
@@ -1271,12 +1454,12 @@ export default function App() {
     };
     setItemSets(nextSets);
     setSelectedItemIds([]);
-    syncItemSetsOnline(nextSets);
+    syncAppState("item_sets", nextSets);
 
     try {
       await supabase.from("items").update({ set_id: setId }).in("id", ids);
     } catch {
-      // ignore until set_id column is added
+      // ignore
     }
   };
 
@@ -1596,11 +1779,7 @@ export default function App() {
         setUploadQueue((prev) =>
           prev.map((q) =>
             q.id === entry.id
-              ? {
-                  ...q,
-                  analysisState: "error",
-                  error: "Upload failed: " + err.message,
-                }
+              ? { ...q, analysisState: "error", error: "Upload failed: " + err.message }
               : q
           )
         );
@@ -1850,13 +2029,10 @@ export default function App() {
               setQueueIndex(remainingPending);
               setItemForm(updated[remainingPending].form);
               refillAnalysisWindow(remainingPending);
+            } else if (updated.some((q) => q.status === "skipped")) {
+              setShowReviewSkippedPrompt(true);
             } else {
-              const hasSkipped = updated.some((q) => q.status === "skipped");
-              if (hasSkipped) {
-                setShowReviewSkippedPrompt(true);
-              } else {
-                exitQueueToCloset();
-              }
+              exitQueueToCloset();
             }
           }
         } else {
@@ -2015,8 +2191,7 @@ export default function App() {
     const q = cityQuery.trim().toLowerCase();
     if (!q) return [];
     return CITY_SUGGESTIONS.filter(
-      (city) =>
-        city.toLowerCase().includes(q) && !tripDestinations.includes(city)
+      (city) => city.toLowerCase().includes(q) && !tripDestinations.includes(city)
     ).slice(0, 6);
   }, [cityQuery, tripDestinations]);
 
@@ -2642,6 +2817,7 @@ export default function App() {
   const navTabs = [
     { id: "closet", label: "Closet", icon: HangerIcon },
     { id: "outfits", label: "Outfits", icon: Shirt },
+    { id: "insights", label: "Insights", icon: BarChart3 },
     { id: "trips", label: "Trips", icon: MapPin },
   ];
 
@@ -2658,6 +2834,11 @@ export default function App() {
       ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
       : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3";
 
+  const trendCards = useMemo(
+    () => [...customTrendCards, ...STARTER_TREND_CARDS],
+    [customTrendCards]
+  );
+
   return (
     <div className="min-h-screen w-full bg-stone-50 text-stone-900 font-sans pb-24">
       <header className="sticky top-0 z-30 w-full border-b border-stone-200 bg-white/95 backdrop-blur">
@@ -2668,7 +2849,7 @@ export default function App() {
             </h1>
           </button>
 
-          <nav className="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto">
+          <nav className="grid grid-cols-2 sm:flex items-center gap-1.5 w-full sm:w-auto">
             {navTabs.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;
               return (
@@ -2694,6 +2875,254 @@ export default function App() {
         {dbError && (
           <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 text-left">
             <strong>Notice:</strong> {dbError}
+          </div>
+        )}
+
+        {/* INSIGHTS TAB */}
+        {activeTab === "insights" && (
+          <div className="space-y-6 text-left w-full">
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold">Style insights</h2>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  On-demand closet snapshots, gap checks, and visual trend links
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleGenerateInsights}
+                className="shrink-0 inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-700 transition"
+              >
+                <Sparkles className="w-4 h-4" />
+                Get insights
+              </button>
+            </div>
+
+            {/* Single card grid of generated snapshots, identified by creation date */}
+            {insightHistory.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
+                <BarChart3 className="w-8 h-8 text-stone-300 mx-auto mb-3" />
+                <p className="text-base font-medium mb-1">No insight snapshots yet</p>
+                <p className="text-sm text-stone-500">
+                  Tap <strong>Get insights</strong> to save a date-stamped breakdown of your closet
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {insightHistory.map((snap) => {
+                  const isExpanded = expandedInsightId === snap.id;
+                  return (
+                    <div
+                      key={snap.id}
+                      className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col gap-3.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-stone-900">
+                          {formatInsightTimestamp(snap.createdAt)}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedInsightId(isExpanded ? null : snap.id)
+                            }
+                            className="rounded-full border border-stone-200 px-2.5 py-0.5 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
+                          >
+                            {isExpanded ? "Compact" : "Details"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteInsight(snap.id)}
+                            className="rounded-full p-1 text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+                            aria-label="Delete insight snapshot"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs text-stone-600">
+                        <span>
+                          <strong className="text-stone-900">{snap.pieceCount}</strong> pieces
+                        </span>
+                        <span>·</span>
+                        <span>
+                          <strong className="text-stone-900">{snap.outfitCount}</strong> outfits
+                        </span>
+                      </div>
+
+                      {snap.topAesthetics?.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {snap.topAesthetics.map(([tag, count]) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => {
+                                setSearchQuery(tag);
+                                switchTab("closet");
+                              }}
+                              className="text-[11px] px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-800 hover:bg-stone-900 hover:text-white transition"
+                            >
+                              {tag} · {count}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {snap.gaps?.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-stone-100">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+                            Gaps
+                          </p>
+                          {snap.gaps.map((gap) => (
+                            <div
+                              key={gap.label}
+                              className="rounded-xl bg-stone-50 border border-stone-200/80 px-3 py-2 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-stone-900">
+                                  {gap.label}
+                                </p>
+                                <p className="text-[11px] text-stone-500">{gap.detail}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  clearClosetFilters();
+                                  if (gap.filterCategory) {
+                                    setCategoryFilters([gap.filterCategory]);
+                                  }
+                                  if (gap.filterOccasion) {
+                                    setOccasionFilters([gap.filterOccasion]);
+                                  }
+                                  switchTab("closet");
+                                }}
+                                className="shrink-0 rounded-full border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-800 hover:bg-stone-100"
+                              >
+                                View
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {isExpanded && (
+                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-stone-100 text-[11px]">
+                          <div>
+                            <p className="font-semibold text-stone-500 mb-1">Categories</p>
+                            {(snap.topCategories || []).map(([cat, n]) => (
+                              <p key={cat} className="text-stone-700">
+                                {cat}: {n}
+                              </p>
+                            ))}
+                          </div>
+                          <div>
+                            <p className="font-semibold text-stone-500 mb-1">Colors</p>
+                            {(snap.topColors || []).map(([col, n]) => (
+                              <p key={col} className="text-stone-700">
+                                {col}: {n}
+                              </p>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Visual Trend Bridge */}
+            <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold">Trend bridge</h3>
+                  <p className="text-xs text-stone-500">
+                    Tap any trend keyword or source link to explore further
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {TREND_SOURCES.map((src) => (
+                    <a
+                      key={src.label}
+                      href={src.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-900 hover:text-white transition"
+                    >
+                      <span>{src.label}</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {trendCards.map((card) => (
+                  <a
+                    key={card.id}
+                    href={card.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="group rounded-2xl border border-stone-200 bg-stone-50 overflow-hidden hover:border-stone-400 transition flex flex-col"
+                  >
+                    <div className="aspect-[16/10] w-full bg-stone-100 overflow-hidden">
+                      <img
+                        src={card.imageUrl}
+                        alt={card.keyword}
+                        className="h-full w-full object-cover group-hover:scale-[1.02] transition"
+                      />
+                    </div>
+                    <div className="p-3.5 flex items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-stone-900 underline-offset-4 group-hover:underline">
+                        {card.keyword}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-stone-500 shrink-0">
+                        {card.sourceLabel}
+                        <ExternalLink className="w-3 h-3" />
+                      </span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+
+              <form
+                onSubmit={handleAddTrendCard}
+                className="pt-3 border-t border-stone-100 grid grid-cols-1 sm:grid-cols-4 gap-2"
+              >
+                <input
+                  type="text"
+                  placeholder="Trend keyword (e.g., Balletcore)"
+                  value={trendKeywordDraft}
+                  onChange={(e) => setTrendKeywordDraft(e.target.value)}
+                  className="rounded-lg border border-stone-300 px-3 py-2 text-xs"
+                />
+                <input
+                  type="url"
+                  placeholder="Image URL"
+                  value={trendImageDraft}
+                  onChange={(e) => setTrendImageDraft(e.target.value)}
+                  className="rounded-lg border border-stone-300 px-3 py-2 text-xs"
+                />
+                <select
+                  value={trendSourceDraft}
+                  onChange={(e) => setTrendSourceDraft(e.target.value)}
+                  className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                >
+                  {TREND_SOURCES.map((s) => (
+                    <option key={s.label} value={s.url}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-700"
+                >
+                  + Add trend card
+                </button>
+              </form>
+            </section>
           </div>
         )}
 
