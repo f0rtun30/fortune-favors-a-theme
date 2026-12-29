@@ -519,12 +519,22 @@ function CardCheckbox({ checked, onChange, label }) {
 }
 
 const SORT_OPTIONS = [
-  { key: "recent", ascLabel: "First added", descLabel: "Most recent", defaultDir: "desc" },
-  { key: "alpha", ascLabel: "A–Z", descLabel: "Z–A", defaultDir: "asc" },
+  {
+    key: "recent",
+    ascLabel: "Oldest → Newest",
+    descLabel: "Newest → Oldest",
+    defaultDir: "desc",
+  },
+  {
+    key: "alpha",
+    ascLabel: "A → Z",
+    descLabel: "Z → A",
+    defaultDir: "asc",
+  },
   {
     key: "color",
-    ascLabel: "Lightest to darkest",
-    descLabel: "Darkest to lightest",
+    ascLabel: "Lightest → Darkest",
+    descLabel: "Darkest → Lightest",
     defaultDir: "asc",
   },
 ];
@@ -556,13 +566,7 @@ function SortDropdown({ sortBy, sortDir, onSelectSort }) {
           <div className="absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left">
             {SORT_OPTIONS.map((opt) => {
               const active = sortBy === opt.key;
-              const label = active
-                ? sortDir === "asc"
-                  ? opt.ascLabel
-                  : opt.descLabel
-                : opt.defaultDir === "asc"
-                ? opt.ascLabel
-                : opt.descLabel;
+              const menuLabel = opt.defaultDir === "asc" ? opt.ascLabel : opt.descLabel;
               return (
                 <button
                   key={opt.key}
@@ -575,7 +579,13 @@ function SortDropdown({ sortBy, sortDir, onSelectSort }) {
                     active ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
                   }`}
                 >
-                  <span>{label}</span>
+                  <span>{menuLabel}</span>
+                  {active &&
+                    (sortDir === "asc" ? (
+                      <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ArrowDown className="w-3.5 h-3.5 shrink-0" />
+                    ))}
                 </button>
               );
             })}
@@ -2540,7 +2550,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900 font-sans pb-24">
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
+        <div className="w-full px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
             <h1 className="text-lg sm:text-xl font-semibold tracking-tight group-hover:text-stone-600 transition">
               Fortune Favors a Theme
@@ -2569,7 +2579,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto p-4 sm:p-6">
+      <main className="w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
         {dbError && (
           <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 text-left">
             <strong>Notice:</strong> {dbError}
@@ -2905,7 +2915,7 @@ export default function App() {
                   </div>
                 ) : (
                   <>
-                    <div className={`grid ${closetGridClass} gap-4 items-start`}>
+                    <div className={`grid ${closetGridClass} gap-4`}>
                       {visibleClosetItems.map((item) => {
                         const onCanvas = canvasIds.has(item.id);
                         const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
@@ -2921,7 +2931,7 @@ export default function App() {
                         return (
                           <div
                             key={item.id}
-                            className={`relative rounded-2xl border bg-white p-3 shadow-sm text-left transition ${
+                            className={`relative h-full flex flex-col rounded-2xl border bg-white p-3 shadow-sm text-left transition ${
                               isChecked
                                 ? "border-stone-900 ring-1 ring-stone-900"
                                 : "border-stone-200"
@@ -2972,7 +2982,7 @@ export default function App() {
                                     type="button"
                                     onClick={() => setSearchQuery(a)}
                                     title={`Filter by ${a}`}
-                                    className="text-[11px] px-2.5 py-0.5 rounded-full bg-stone-100 text-stone-700 hover:bg-stone-900 hover:text-white transition"
+                                    className="text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 hover:bg-stone-900 hover:text-white transition"
                                   >
                                     {a}
                                   </button>
@@ -3003,7 +3013,7 @@ export default function App() {
                               </span>
                             </div>
 
-                            <div className="mt-3 space-y-2">
+                            <div className="mt-auto pt-3 space-y-2">
                               {isDeleted ? (
                                 <button
                                   type="button"
@@ -3907,7 +3917,7 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                     {filteredAndSortedOutfits.map((outfit) => {
                       const linkedPieces = (outfit.outfit_items || [])
                         .map((link) => itemsById[link.item_id])
@@ -3922,7 +3932,7 @@ export default function App() {
                       return (
                         <div
                           key={outfit.id}
-                          className={`rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col gap-3 transition ${
+                          className={`h-full rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col gap-3 transition ${
                             isChecked
                               ? "border-stone-900 ring-1 ring-stone-900"
                               : "border-stone-200"
@@ -3993,7 +4003,7 @@ export default function App() {
                               {(outfit.aesthetics || []).map((a) => (
                                 <span
                                   key={a}
-                                  className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
+                                  className="text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700"
                                 >
                                   {a}
                                 </span>
@@ -4002,7 +4012,7 @@ export default function App() {
                           </div>
 
                           {linkedPieces.length > 0 && (
-                            <div className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-stone-100">
+                            <div className="mt-auto flex items-center gap-2 overflow-x-auto pt-2 border-t border-stone-100">
                               {linkedPieces.map((piece) => (
                                 <div
                                   key={piece.id}
@@ -4489,7 +4499,7 @@ export default function App() {
                         : "No upcoming trips scheduled"}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                       {upcomingTrips.map((trip) => {
                         const happeningNow = isTripActive(trip, todayIso);
                         return (
@@ -4554,7 +4564,7 @@ export default function App() {
                         : "Completed trips will appear here once their end date passes"}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                       {pastTrips.map((trip) => (
                         <div
                           key={trip.id}
