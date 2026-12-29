@@ -28,6 +28,9 @@ import {
   ChevronDown,
   AlertTriangle,
   Check,
+  Layers,
+  LayoutGrid,
+  Columns3,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -38,9 +41,30 @@ const supabase = createClient(
 
 const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
 const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
-const BULK_WARN_THRESHOLD = 15;
 const BULK_MAX_FILES = 30;
+// Rolling lookahead window: keep at most 3 queued photos analyzed/in-flight at once.
 const ROLLING_ANALYSIS_WINDOW = 3;
+const INFINITE_SCROLL_STEP = 12;
+
+const BRAND_COLORS = {
+  owned: "#00bf3b",
+  purchased: "#ffd632",
+  wishlist: "#8c52ff",
+  warmAlert: "#e31919",
+};
+
+const ITEM_STATUS_HEX = {
+  Owned: BRAND_COLORS.owned,
+  Purchased: BRAND_COLORS.purchased,
+  Wishlist: BRAND_COLORS.wishlist,
+};
+
+const OUTFIT_STATUS_HEX = {
+  Completed: BRAND_COLORS.owned,
+  Complete: BRAND_COLORS.owned,
+  "In progress": BRAND_COLORS.purchased,
+  "On hold": BRAND_COLORS.warmAlert,
+};
 
 async function uploadToImageKit(file) {
   const authRes = await fetch("/api/imagekit-auth");
@@ -124,6 +148,7 @@ function isExpiredSoftDelete(deletedAt) {
   return Date.now() - ts >= SOFT_DELETE_MS;
 }
 
+// In-memory normalization only; never mutates the saved item display name.
 function normalizeNameForMatch(raw) {
   return (raw || "")
     .toLowerCase()
@@ -134,7 +159,7 @@ function normalizeNameForMatch(raw) {
     .trim();
 }
 
-function findDuplicateMatch(candidate, existingItems, peerQueueEntries = []) {
+function findDuplicateMatch(candidate, existingItems, savedQueueEntries = []) {
   const normCandidate = normalizeNameForMatch(candidate.name);
   if (!normCandidate) return null;
   const tokensA = new Set(normCandidate.split(" ").filter((t) => t.length > 1));
@@ -167,7 +192,7 @@ function findDuplicateMatch(candidate, existingItems, peerQueueEntries = []) {
   };
 
   return (
-    checkPool(peerQueueEntries, "this upload queue") ||
+    checkPool(savedQueueEntries, "this upload queue") ||
     checkPool(existingItems, "your closet")
   );
 }
@@ -357,6 +382,17 @@ function HangerIcon({ className = "w-4 h-4" }) {
   );
 }
 
+function ColorDot({ hex, className = "w-2 h-2" }) {
+  if (!hex) return null;
+  return (
+    <span
+      className={`inline-block rounded-full shrink-0 ${className}`}
+      style={{ backgroundColor: hex }}
+      aria-hidden="true"
+    />
+  );
+}
+
 const PINKING_PATH =
   "M3,3 L6,1.5 L9,3 L12,1.5 L15,3 L18,1.5 L21,3 L22.5,6 L21,9 L22.5,12 L21,15 L22.5,18 L21,21 L18,22.5 L15,21 L12,22.5 L9,21 L6,22.5 L3,21 L1.5,18 L3,15 L1.5,12 L3,9 L1.5,6 Z";
 
@@ -479,18 +515,8 @@ function CardCheckbox({ checked, onChange, label }) {
 }
 
 const SORT_OPTIONS = [
-  {
-    key: "recent",
-    ascLabel: "First added",
-    descLabel: "Most recent",
-    defaultDir: "desc",
-  },
-  {
-    key: "alpha",
-    ascLabel: "A–Z",
-    descLabel: "Z–A",
-    defaultDir: "asc",
-  },
+  { key: "recent", ascLabel: "First added", descLabel: "Most recent", defaultDir: "desc" },
+  { key: "alpha", ascLabel: "A–Z", descLabel: "Z–A", defaultDir: "asc" },
   {
     key: "color",
     ascLabel: "Lightest to darkest",
@@ -542,9 +568,7 @@ function SortDropdown({ sortBy, sortDir, onSelectSort }) {
                     setOpen(false);
                   }}
                   className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                    active
-                      ? "bg-stone-900 text-white"
-                      : "text-stone-700 hover:bg-stone-100"
+                    active ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
                   }`}
                 >
                   <span>{label}</span>
@@ -587,35 +611,22 @@ const COLOR_FAMILY_DATA = [
 ];
 
 const UNDERTONE_OPTIONS = [
-  { label: "Cool", dot: "bg-sky-400" },
-  { label: "Warm", dot: "bg-red-500" },
-  { label: "Neutral", dot: "bg-stone-400" },
+  { label: "Cool", hex: "#38bdf8" },
+  { label: "Warm", hex: BRAND_COLORS.warmAlert },
+  { label: "Neutral", hex: "#a8a29e" },
 ];
 
 const ITEM_STATUS_OPTIONS = [
-  { label: "Owned", dot: "bg-emerald-500" },
-  { label: "Purchased", dot: "bg-amber-400" },
-  { label: "Wishlist", dot: "bg-purple-500" },
+  { label: "Owned", emoji: "✅", hex: BRAND_COLORS.owned },
+  { label: "Purchased", emoji: "🛍️", hex: BRAND_COLORS.purchased },
+  { label: "Wishlist", emoji: "💜", hex: BRAND_COLORS.wishlist },
 ];
-
-const ITEM_STATUS_DOTS = {
-  Owned: "bg-emerald-500",
-  Purchased: "bg-amber-400",
-  Wishlist: "bg-purple-500",
-};
 
 const OUTFIT_STATUS_OPTIONS = [
-  { label: "Completed", dot: "bg-emerald-500" },
-  { label: "In progress", dot: "bg-amber-400" },
-  { label: "On hold", dot: "bg-orange-500" },
+  { label: "Completed", hex: BRAND_COLORS.owned },
+  { label: "In progress", hex: BRAND_COLORS.purchased },
+  { label: "On hold", hex: BRAND_COLORS.warmAlert },
 ];
-
-const OUTFIT_STATUS_DOTS = {
-  Completed: "bg-emerald-500",
-  Complete: "bg-emerald-500",
-  "In progress": "bg-amber-400",
-  "On hold": "bg-orange-500",
-};
 
 const OCCASION_TAGS = [
   "Casual",
@@ -667,6 +678,11 @@ export default function App() {
 
   const [detailItem, setDetailItem] = useState(null);
 
+  // Grid density toggle (4 columns default on desktop, toggleable to 3) + infinite scroll
+  const [gridCols, setGridCols] = useState(4);
+  const [visibleCount, setVisibleCount] = useState(INFINITE_SCROLL_STEP);
+  const loadMoreSentinelRef = useRef(null);
+
   const [favoriteIds, setFavoriteIds] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_favorites");
@@ -694,6 +710,15 @@ export default function App() {
   const [deletedOutfitMeta, setDeletedOutfitMeta] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_deleted_outfits");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  // Manual sets: { [setId]: { id, name, itemIds } }
+  const [itemSets, setItemSets] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ffat_item_sets");
       return saved ? JSON.parse(saved) : {};
     } catch {
       return {};
@@ -732,17 +757,35 @@ export default function App() {
     }
   }, [deletedOutfitMeta]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("ffat_item_sets", JSON.stringify(itemSets));
+    } catch {
+      // ignore
+    }
+  }, [itemSets]);
+
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const archivedSet = useMemo(() => new Set(archivedIds), [archivedIds]);
 
-  // Bulk selection state (always-on top-left checkboxes)
+  const setByItemId = useMemo(() => {
+    const map = {};
+    Object.values(itemSets).forEach((group) => {
+      (group.itemIds || []).forEach((id) => {
+        map[id] = group;
+      });
+    });
+    return map;
+  }, [itemSets]);
+
+  // Always-on top-left checkboxes
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const [selectedOutfitIds, setSelectedOutfitIds] = useState([]);
 
   const selectedItemSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
   const selectedOutfitSet = useMemo(() => new Set(selectedOutfitIds), [selectedOutfitIds]);
 
-  // Closet multi-select filters & sort
+  // Closet filters & sort
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilters, setCategoryFilters] = useState([]);
   const [colorFamilyFilters, setColorFamilyFilters] = useState([]);
@@ -755,7 +798,7 @@ export default function App() {
   const [closetSortBy, setClosetSortBy] = useState("recent");
   const [closetSortDir, setClosetSortDir] = useState("desc");
 
-  // Outfits multi-select filters & sort
+  // Outfits filters & sort
   const [outfitSearch, setOutfitSearch] = useState("");
   const [outfitColorFilters, setOutfitColorFilters] = useState([]);
   const [outfitAestheticFilters, setOutfitAestheticFilters] = useState([]);
@@ -831,8 +874,7 @@ export default function App() {
   // Queue entries: { id, file, fileName, status: 'pending'|'saved'|'skipped', analysisState: 'idle'|'running'|'done'|'error', form, error }
   const [uploadQueue, setUploadQueue] = useState([]);
   const [queueIndex, setQueueIndex] = useState(0);
-  const [bulkBatchNotice, setBulkBatchNotice] = useState("");
-  const [reviewingSkippedOnly, setReviewingSkippedOnly] = useState(false);
+  const [showReviewSkippedPrompt, setShowReviewSkippedPrompt] = useState(false);
 
   const activeAnalysisIdsRef = useRef(new Set());
   const queueRef = useRef([]);
@@ -1121,6 +1163,28 @@ export default function App() {
     }
   };
 
+  // Manual set grouping (2+ selected items)
+  const handleBulkGroupSet = async () => {
+    if (selectedItemIds.length < 2) return;
+    const defaultName = `Set · ${selectedItemIds.length} pieces`;
+    const name = window.prompt("Name this set", defaultName)?.trim();
+    if (!name) return;
+
+    const setId = `set-${Date.now()}`;
+    const ids = [...selectedItemIds];
+    setItemSets((prev) => ({
+      ...prev,
+      [setId]: { id: setId, name, itemIds: ids },
+    }));
+    setSelectedItemIds([]);
+
+    try {
+      await supabase.from("items").update({ set_id: setId }).in("id", ids);
+    } catch {
+      // ignore until set_id column is added
+    }
+  };
+
   // Bulk Closet actions
   const handleBulkFavoriteItems = async () => {
     const targets = items.filter((i) => selectedItemSet.has(i.id));
@@ -1227,8 +1291,7 @@ export default function App() {
     setItemForm(EMPTY_PIECE);
     setUploadQueue([]);
     setQueueIndex(0);
-    setBulkBatchNotice("");
-    setReviewingSkippedOnly(false);
+    setShowReviewSkippedPrompt(false);
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
     setAestheticDraft("");
@@ -1242,7 +1305,7 @@ export default function App() {
     setDetailItem(null);
     setUploadQueue([]);
     setQueueIndex(0);
-    setReviewingSkippedOnly(false);
+    setShowReviewSkippedPrompt(false);
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
     setEditingItemId(item.id);
@@ -1268,7 +1331,7 @@ export default function App() {
     setDetailItem(null);
     setUploadQueue([]);
     setQueueIndex(0);
-    setReviewingSkippedOnly(false);
+    setShowReviewSkippedPrompt(false);
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
     setEditingItemId(null);
@@ -1346,7 +1409,7 @@ export default function App() {
     }
   };
 
-  // Rolling lookahead: keep up to ROLLING_ANALYSIS_WINDOW entries analyzed or in-flight
+  // Rolling 3-photo lookahead window (kept in comments, not shown in UI)
   const refillAnalysisWindow = useCallback(
     async (anchorIndex = queueIndexRef.current) => {
       const snapshot = queueRef.current;
@@ -1424,24 +1487,11 @@ export default function App() {
 
     let files = allImages;
     if (files.length > BULK_MAX_FILES) {
-      files = files.slice(0, BULK_MAX_FILES);
-      setBulkBatchNotice(
-        `Capped at ${BULK_MAX_FILES} photos per batch; analyzing 3 at a time`
-      );
-    } else if (files.length > BULK_WARN_THRESHOLD) {
       const proceed = window.confirm(
-        `You selected ${files.length} photos. Continue with rolling analysis in groups of ${ROLLING_ANALYSIS_WINDOW}?`
+        `You selected ${allImages.length} photos. Only the first ${BULK_MAX_FILES} can be queued at once—continue?`
       );
       if (!proceed) return;
-      setBulkBatchNotice(
-        `Queued ${files.length} photos; keeping ${ROLLING_ANALYSIS_WINDOW} analyzed at a time`
-      );
-    } else if (files.length > 1) {
-      setBulkBatchNotice(
-        `Queued ${files.length} photos; keeping ${ROLLING_ANALYSIS_WINDOW} analyzed at a time`
-      );
-    } else {
-      setBulkBatchNotice("");
+      files = allImages.slice(0, BULK_MAX_FILES);
     }
 
     setFormError("");
@@ -1481,7 +1531,7 @@ export default function App() {
     queueIndexRef.current = startIdx;
     setUploadQueue(merged);
     setQueueIndex(startIdx);
-    setReviewingSkippedOnly(false);
+    setShowReviewSkippedPrompt(false);
     setItemForm(newEntries[0].form);
 
     await refillAnalysisWindow(startIdx);
@@ -1532,7 +1582,7 @@ export default function App() {
       return;
     }
 
-    setReviewingSkippedOnly(true);
+    setShowReviewSkippedPrompt(true);
   };
 
   const handleRemovePhoto = () => {
@@ -1571,22 +1621,31 @@ export default function App() {
     });
   };
 
-  const peerQueueForms = useMemo(() => {
+  // Only warn on items already in closet or already saved from this upload queue.
+  const savedQueueForms = useMemo(() => {
     return uploadQueue
-      .filter((_, idx) => idx !== queueIndex)
+      .filter((q, idx) => idx !== queueIndex && q.status === "saved")
       .map((q) => q.form)
       .filter((f) => f?.name);
   }, [uploadQueue, queueIndex]);
 
   const duplicateMatch = useMemo(() => {
     if (editingItemId) return null;
-    return findDuplicateMatch(itemForm, items, peerQueueForms);
-  }, [editingItemId, itemForm, items, peerQueueForms]);
+    return findDuplicateMatch(itemForm, items, savedQueueForms);
+  }, [editingItemId, itemForm, items, savedQueueForms]);
 
   const skippedEntries = useMemo(
     () => uploadQueue.filter((q) => q.status === "skipped"),
     [uploadQueue]
   );
+
+  const exitQueueToCloset = () => {
+    setShowReviewSkippedPrompt(false);
+    setUploadQueue([]);
+    setQueueIndex(0);
+    setIsAddingPiece(false);
+    setItemForm(EMPTY_PIECE);
+  };
 
   const handleSaveItem = async (e) => {
     e.preventDefault();
@@ -1672,14 +1731,11 @@ export default function App() {
               setItemForm(updated[remainingPending].form);
               refillAnalysisWindow(remainingPending);
             } else {
-              const remainingSkipped = updated.findIndex((q) => q.status === "skipped");
-              if (remainingSkipped !== -1) {
-                setReviewingSkippedOnly(true);
+              const hasSkipped = updated.some((q) => q.status === "skipped");
+              if (hasSkipped) {
+                setShowReviewSkippedPrompt(true);
               } else {
-                setUploadQueue([]);
-                setQueueIndex(0);
-                setIsAddingPiece(false);
-                setItemForm(EMPTY_PIECE);
+                exitQueueToCloset();
               }
             }
           }
@@ -2085,6 +2141,48 @@ export default function App() {
     closetSortDir,
   ]);
 
+  // Reset infinite scroll window when filters/sort/search change
+  useEffect(() => {
+    setVisibleCount(INFINITE_SCROLL_STEP);
+  }, [
+    searchQuery,
+    categoryFilters,
+    colorFamilyFilters,
+    undertoneFilters,
+    statusFilters,
+    occasionFilters,
+    favoritesOnly,
+    archivedOnly,
+    deletedItemsOnly,
+    closetSortBy,
+    closetSortDir,
+    activeTab,
+  ]);
+
+  const visibleClosetItems = useMemo(
+    () => filteredAndSortedItems.slice(0, visibleCount),
+    [filteredAndSortedItems, visibleCount]
+  );
+
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || activeTab !== "closet" || isAddingPiece) return;
+    if (visibleCount >= filteredAndSortedItems.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) =>
+            Math.min(filteredAndSortedItems.length, prev + INFINITE_SCROLL_STEP)
+          );
+        }
+      },
+      { rootMargin: "240px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [activeTab, isAddingPiece, visibleCount, filteredAndSortedItems.length]);
+
   const filteredDrawerItems = useMemo(() => {
     const q = drawerSearch.trim().toLowerCase();
     return items.filter((item) => {
@@ -2427,10 +2525,15 @@ export default function App() {
     (o) => selectedOutfitSet.has(o.id) && isOutfitDeleted(o)
   ).length;
 
+  const closetGridClass =
+    gridCols === 4
+      ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
+      : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3";
+
   return (
     <div className="min-h-screen bg-stone-50 text-stone-900 font-sans pb-24">
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
             <h1 className="text-lg sm:text-xl font-semibold tracking-tight group-hover:text-stone-600 transition">
               Fortune Favors a Theme
@@ -2459,7 +2562,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto p-4 sm:p-6">
+      <main className="max-w-7xl mx-auto p-4 sm:p-6">
         {dbError && (
           <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 text-left">
             <strong>Notice:</strong> {dbError}
@@ -2592,7 +2695,7 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Status</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {ITEM_STATUS_OPTIONS.map(({ label, dot }) => {
+                    {ITEM_STATUS_OPTIONS.map(({ label, hex }) => {
                       const active = statusFilters.includes(label);
                       return (
                         <button
@@ -2606,7 +2709,7 @@ export default function App() {
                               : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                           }`}
                         >
-                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <ColorDot hex={hex} />
                           <span>{label}</span>
                         </button>
                       );
@@ -2643,7 +2746,7 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Undertone</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {UNDERTONE_OPTIONS.map(({ label, dot }) => {
+                    {UNDERTONE_OPTIONS.map(({ label, hex }) => {
                       const active = undertoneFilters.includes(label);
                       return (
                         <button
@@ -2657,7 +2760,7 @@ export default function App() {
                               : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                           }`}
                         >
-                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <ColorDot hex={hex} />
                           <span>{label}</span>
                         </button>
                       );
@@ -2691,11 +2794,13 @@ export default function App() {
               </aside>
 
               <div className="flex-1 w-full min-w-0">
-                <div className="flex items-center justify-between gap-3 mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <p className="text-xs text-stone-500 tabular-nums text-left">
                     {hasClosetSearchOrFilter
                       ? `${filteredAndSortedItems.length} of ${activeClosetPool.length} pieces`
-                      : `${activeClosetPool.length} ${activeClosetPool.length === 1 ? "piece" : "pieces"}`}
+                      : `${activeClosetPool.length} ${
+                          activeClosetPool.length === 1 ? "piece" : "pieces"
+                        }`}
                     {archivedOnly && (
                       <span className="text-stone-400"> · including archived</span>
                     )}
@@ -2703,19 +2808,49 @@ export default function App() {
                       <span className="text-stone-400"> · auto-deleted after 7 days</span>
                     )}
                   </p>
-                  <SortDropdown
-                    sortBy={closetSortBy}
-                    sortDir={closetSortDir}
-                    onSelectSort={(key) =>
-                      handleSortSelect(
-                        key,
-                        closetSortBy,
-                        closetSortDir,
-                        setClosetSortBy,
-                        setClosetSortDir
-                      )
-                    }
-                  />
+                  <div className="flex items-center gap-2">
+                    <div className="inline-flex items-center rounded-full border border-stone-200 bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setGridCols(3)}
+                        title="3 per row"
+                        aria-label="3 per row"
+                        className={`p-1.5 rounded-full transition ${
+                          gridCols === 3
+                            ? "bg-stone-900 text-white"
+                            : "text-stone-500 hover:text-stone-900"
+                        }`}
+                      >
+                        <Columns3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGridCols(4)}
+                        title="4 per row"
+                        aria-label="4 per row"
+                        className={`p-1.5 rounded-full transition ${
+                          gridCols === 4
+                            ? "bg-stone-900 text-white"
+                            : "text-stone-500 hover:text-stone-900"
+                        }`}
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <SortDropdown
+                      sortBy={closetSortBy}
+                      sortDir={closetSortDir}
+                      onSelectSort={(key) =>
+                        handleSortSelect(
+                          key,
+                          closetSortBy,
+                          closetSortDir,
+                          setClosetSortBy,
+                          setClosetSortDir
+                        )
+                      }
+                    />
+                  </div>
                 </div>
 
                 {loading ? (
@@ -2763,34 +2898,52 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {filteredAndSortedItems.map((item) => {
-                      const onCanvas = canvasIds.has(item.id);
-                      const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
-                      const outfitCount = outfitCountByItemId[item.id] || 0;
-                      const isFav = favoriteSet.has(item.id);
-                      const isArchived = archivedSet.has(item.id);
-                      const isDeleted = isItemDeleted(item);
-                      const isChecked = selectedItemSet.has(item.id);
+                  <>
+                    <div className={`grid ${closetGridClass} gap-4 items-start`}>
+                      {visibleClosetItems.map((item) => {
+                        const onCanvas = canvasIds.has(item.id);
+                        const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
+                        const outfitCount = outfitCountByItemId[item.id] || 0;
+                        const isFav = favoriteSet.has(item.id);
+                        const isArchived = archivedSet.has(item.id);
+                        const isDeleted = isItemDeleted(item);
+                        const isChecked = selectedItemSet.has(item.id);
+                        const groupSet = setByItemId[item.id];
+                        const statusHex =
+                          ITEM_STATUS_HEX[item.status] || BRAND_COLORS.owned;
 
-                      return (
-                        <div
-                          key={item.id}
-                          className={`relative rounded-2xl border bg-white p-3 shadow-sm flex flex-col justify-between text-left transition ${
-                            isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200"
-                          } ${isArchived || isDeleted ? "opacity-80" : ""}`}
-                        >
-                          <div>
+                        return (
+                          <div
+                            key={item.id}
+                            className={`relative rounded-2xl border bg-white p-3 shadow-sm text-left transition ${
+                              isChecked
+                                ? "border-stone-900 ring-1 ring-stone-900"
+                                : "border-stone-200"
+                            } ${isArchived || isDeleted ? "opacity-80" : ""}`}
+                          >
                             <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
                               <div className="absolute top-2.5 left-2.5 z-10">
                                 <CardCheckbox
                                   checked={isChecked}
                                   label={`Select ${item.name}`}
                                   onChange={() =>
-                                    setSelectedItemIds((prev) => toggleInArray(prev, item.id))
+                                    setSelectedItemIds((prev) =>
+                                      toggleInArray(prev, item.id)
+                                    )
                                   }
                                 />
                               </div>
+
+                              {/* Option B: frosted top-right Set badge */}
+                              {groupSet && (
+                                <span
+                                  title={`Set: ${groupSet.name}`}
+                                  className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/85 backdrop-blur-md px-2 py-0.5 text-[10px] font-medium text-stone-800 shadow-sm"
+                                >
+                                  <Layers className="w-3 h-3" />
+                                  <span>Set</span>
+                                </span>
+                              )}
 
                               <button
                                 type="button"
@@ -2839,100 +2992,129 @@ export default function App() {
                                   <span aria-hidden="true">·</span>
                                 </>
                               )}
-                              <span>{item.status || "Owned"}</span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <ColorDot hex={statusHex} />
+                                <span>{item.status || "Owned"}</span>
+                              </span>
+                            </div>
+
+                            <div className="mt-3 space-y-2">
+                              {isDeleted ? (
+                                <button
+                                  type="button"
+                                  onClick={() => restoreItems([item])}
+                                  className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 transition"
+                                >
+                                  Restore piece
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => {
+                                    addToCanvas(item);
+                                    setActiveTab("outfits");
+                                    setIsStylingLook(true);
+                                  }}
+                                  className={`w-full rounded-lg py-1.5 text-xs font-medium transition ${
+                                    onCanvas
+                                      ? "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                                      : "bg-stone-900 text-white hover:bg-stone-700"
+                                  }`}
+                                >
+                                  {onCanvas ? "View in draft" : "+ Add to look"}
+                                </button>
+                              )}
+
+                              <div className="flex items-center justify-between pt-0.5 px-0.5">
+                                <ActionIcon
+                                  label={isDeleted ? "Restore" : "Delete"}
+                                  onClick={() =>
+                                    isDeleted ? restoreItems([item]) : handleDeleteItem(item)
+                                  }
+                                  className={
+                                    isDeleted
+                                      ? "text-emerald-700 hover:bg-emerald-50"
+                                      : "text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+                                  }
+                                >
+                                  {isDeleted ? (
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  )}
+                                </ActionIcon>
+
+                                <ActionIcon
+                                  label={isArchived ? "Unarchive" : "Archive"}
+                                  onClick={() => toggleArchive(item)}
+                                  className={
+                                    isArchived
+                                      ? "text-amber-700 bg-amber-50"
+                                      : "text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                                  }
+                                >
+                                  <Archive className="w-3.5 h-3.5" />
+                                </ActionIcon>
+
+                                <ActionIcon
+                                  label={isFav ? "Unfavorite" : "Favorite"}
+                                  onClick={() => toggleFavorite(item.id)}
+                                  className={
+                                    isFav
+                                      ? "text-rose-500 bg-rose-50"
+                                      : "text-stone-400 hover:text-rose-500 hover:bg-rose-50"
+                                  }
+                                >
+                                  <Heart
+                                    className={`w-3.5 h-3.5 ${
+                                      isFav ? "fill-rose-500" : ""
+                                    }`}
+                                  />
+                                </ActionIcon>
+
+                                <ActionIcon
+                                  label="Details"
+                                  onClick={() => setDetailItem(item)}
+                                  className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </ActionIcon>
+
+                                <ActionIcon
+                                  label="Edit"
+                                  onClick={() => openEditPieceView(item)}
+                                  className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </ActionIcon>
+                              </div>
                             </div>
                           </div>
+                        );
+                      })}
+                    </div>
 
-                          <div className="mt-3 space-y-2">
-                            {isDeleted ? (
-                              <button
-                                type="button"
-                                onClick={() => restoreItems([item])}
-                                className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 transition"
-                              >
-                                Restore piece
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => {
-                                  addToCanvas(item);
-                                  setActiveTab("outfits");
-                                  setIsStylingLook(true);
-                                }}
-                                className={`w-full rounded-lg py-1.5 text-xs font-medium transition ${
-                                  onCanvas
-                                    ? "bg-stone-100 text-stone-700 hover:bg-stone-200"
-                                    : "bg-stone-900 text-white hover:bg-stone-700"
-                                }`}
-                              >
-                                {onCanvas ? "View in draft" : "+ Add to look"}
-                              </button>
-                            )}
-
-                            <div className="flex items-center justify-between pt-0.5 px-0.5">
-                              <ActionIcon
-                                label={isDeleted ? "Restore" : "Delete"}
-                                onClick={() =>
-                                  isDeleted ? restoreItems([item]) : handleDeleteItem(item)
-                                }
-                                className={
-                                  isDeleted
-                                    ? "text-emerald-700 hover:bg-emerald-50"
-                                    : "text-stone-400 hover:text-rose-600 hover:bg-rose-50"
-                                }
-                              >
-                                {isDeleted ? (
-                                  <RotateCcw className="w-3.5 h-3.5" />
-                                ) : (
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                )}
-                              </ActionIcon>
-
-                              <ActionIcon
-                                label={isArchived ? "Unarchive" : "Archive"}
-                                onClick={() => toggleArchive(item)}
-                                className={
-                                  isArchived
-                                    ? "text-amber-700 bg-amber-50"
-                                    : "text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-                                }
-                              >
-                                <Archive className="w-3.5 h-3.5" />
-                              </ActionIcon>
-
-                              <ActionIcon
-                                label={isFav ? "Unfavorite" : "Favorite"}
-                                onClick={() => toggleFavorite(item.id)}
-                                className={
-                                  isFav
-                                    ? "text-rose-500 bg-rose-50"
-                                    : "text-stone-400 hover:text-rose-500 hover:bg-rose-50"
-                                }
-                              >
-                                <Heart className={`w-3.5 h-3.5 ${isFav ? "fill-rose-500" : ""}`} />
-                              </ActionIcon>
-
-                              <ActionIcon
-                                label="Details"
-                                onClick={() => setDetailItem(item)}
-                                className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </ActionIcon>
-
-                              <ActionIcon
-                                label="Edit"
-                                onClick={() => openEditPieceView(item)}
-                                className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </ActionIcon>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                    {visibleCount < filteredAndSortedItems.length && (
+                      <div
+                        ref={loadMoreSentinelRef}
+                        className="mt-6 flex items-center justify-center"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setVisibleCount((prev) =>
+                              Math.min(
+                                filteredAndSortedItems.length,
+                                prev + INFINITE_SCROLL_STEP
+                              )
+                            )
+                          }
+                          className="rounded-full border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                        >
+                          Show more ({filteredAndSortedItems.length - visibleCount} remaining)
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
@@ -2945,44 +3127,64 @@ export default function App() {
             <div className="flex items-center justify-between mb-4">
               <button
                 type="button"
-                onClick={() => {
-                  setIsAddingPiece(false);
-                  setFormError("");
-                }}
+                onClick={exitQueueToCloset}
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
               >
                 <ArrowLeft className="w-4 h-4" />
                 Back to closet
               </button>
-              {bulkBatchNotice && (
-                <span className="text-xs text-stone-500 bg-white border border-stone-200 rounded-full px-3 py-1">
-                  {bulkBatchNotice}
-                </span>
-              )}
             </div>
 
             {uploadQueue.length > 0 && (
               <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
-                <div className="flex items-center justify-between mb-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
                   <span className="font-medium text-stone-700 tabular-nums">
                     Upload queue · {queueIndex + 1} of {uploadQueue.length}
                   </span>
-                  {reviewingSkippedOnly && skippedEntries.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const firstSkipped = uploadQueue.findIndex((q) => q.status === "skipped");
-                        if (firstSkipped !== -1) {
-                          setReviewingSkippedOnly(false);
-                          selectQueueIndex(firstSkipped);
-                        }
-                      }}
-                      className="rounded-full bg-amber-600 text-white px-3 py-1 text-xs font-medium hover:bg-amber-700"
-                    >
-                      Review skipped ({skippedEntries.length})
-                    </button>
-                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {uploadQueue.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={queueIndex === 0}
+                          onClick={() => selectQueueIndex(queueIndex - 1)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSkipQueueItem}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-100"
+                        >
+                          <SkipForward className="w-3.5 h-3.5" />
+                          Skip
+                        </button>
+                        <button
+                          type="button"
+                          disabled={queueIndex >= uploadQueue.length - 1}
+                          onClick={() => selectQueueIndex(queueIndex + 1)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                        >
+                          Next
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                    {skippedEntries.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowReviewSkippedPrompt(true)}
+                        className="rounded-full bg-amber-600 text-white px-3 py-1 font-medium hover:bg-amber-700"
+                      >
+                        Review skipped ({skippedEntries.length})
+                      </button>
+                    )}
+                  </div>
                 </div>
+
                 <div className="flex items-center gap-2 overflow-x-auto pb-1">
                   {uploadQueue.map((entry, idx) => {
                     const active = idx === queueIndex;
@@ -2990,14 +3192,13 @@ export default function App() {
                       <button
                         key={entry.id}
                         type="button"
-                        onClick={() => {
-                          setReviewingSkippedOnly(false);
-                          selectQueueIndex(idx);
-                        }}
+                        onClick={() => selectQueueIndex(idx)}
                         className={`relative shrink-0 h-14 w-14 rounded-xl border overflow-hidden bg-stone-50 flex items-center justify-center transition ${
-                          active ? "border-stone-900 ring-2 ring-stone-900" : "border-stone-200"
+                          active
+                            ? "border-stone-900 ring-2 ring-stone-900"
+                            : "border-stone-200"
                         }`}
-                        title={`${entry.fileName} (${entry.status} · ${entry.analysisState})`}
+                        title={`${entry.fileName} (${entry.status})`}
                       >
                         {entry.form.image_url ? (
                           <img
@@ -3011,15 +3212,17 @@ export default function App() {
                           </span>
                         )}
                         <span
-                          className={`absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full border border-white ${
-                            entry.status === "saved"
-                              ? "bg-emerald-500"
-                              : entry.status === "skipped"
-                              ? "bg-amber-500"
-                              : entry.analysisState === "done"
-                              ? "bg-sky-500"
-                              : "bg-stone-400"
-                          }`}
+                          className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full border border-white"
+                          style={{
+                            backgroundColor:
+                              entry.status === "saved"
+                                ? BRAND_COLORS.owned
+                                : entry.status === "skipped"
+                                ? BRAND_COLORS.purchased
+                                : entry.analysisState === "done"
+                                ? "#38bdf8"
+                                : "#a8a29e",
+                          }}
                         />
                       </button>
                     );
@@ -3034,7 +3237,7 @@ export default function App() {
             >
               <div className="flex items-center justify-between mb-5">
                 <h2 className="text-lg font-semibold">
-                  {editingItemId ? "Edit piece" : "Add piece to closet"}
+                  {editingItemId ? "Edit piece" : "Add a piece"}
                 </h2>
               </div>
 
@@ -3178,41 +3381,51 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                        Category *
-                      </label>
-                      <select
-                        required
-                        value={itemForm.category}
-                        onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
-                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                      >
-                        <option value="">Select category</option>
-                        {CATEGORIES.map((c) => (
-                          <option key={c.name} value={c.name}>
-                            {c.emoji} {c.name}
-                          </option>
-                        ))}
-                      </select>
+                  {/* One-tap Status selector pills */}
+                  <div>
+                    <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
+                      Status *
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {ITEM_STATUS_OPTIONS.map(({ label, emoji, hex }) => {
+                        const active = itemForm.status === label;
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            onClick={() => setItemForm({ ...itemForm, status: label })}
+                            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                              active
+                                ? "border-stone-900 bg-stone-900 text-white shadow-sm"
+                                : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                            }`}
+                          >
+                            <span>{emoji}</span>
+                            <span>{label}</span>
+                            <ColorDot hex={hex} />
+                          </button>
+                        );
+                      })}
                     </div>
-                    <div>
-                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                        Status *
-                      </label>
-                      <select
-                        required
-                        value={itemForm.status}
-                        onChange={(e) => setItemForm({ ...itemForm, status: e.target.value })}
-                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                      >
-                        <option value="">Select status</option>
-                        <option value="Owned">Owned</option>
-                        <option value="Purchased">Purchased</option>
-                        <option value="Wishlist">Wishlist</option>
-                      </select>
-                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                      Category *
+                    </label>
+                    <select
+                      required
+                      value={itemForm.category}
+                      onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="">Select category</option>
+                      {CATEGORIES.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.emoji} {c.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -3223,7 +3436,9 @@ export default function App() {
                       <select
                         required
                         value={itemForm.color_family}
-                        onChange={(e) => setItemForm({ ...itemForm, color_family: e.target.value })}
+                        onChange={(e) =>
+                          setItemForm({ ...itemForm, color_family: e.target.value })
+                        }
                         className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
                         <option value="">Select color</option>
@@ -3242,7 +3457,9 @@ export default function App() {
                         type="text"
                         placeholder="e.g., Blush pink, espresso"
                         value={itemForm.color_name}
-                        onChange={(e) => setItemForm({ ...itemForm, color_name: e.target.value })}
+                        onChange={(e) =>
+                          setItemForm({ ...itemForm, color_name: e.target.value })
+                        }
                         className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
                       />
                     </div>
@@ -3252,7 +3469,9 @@ export default function App() {
                       </label>
                       <select
                         value={itemForm.undertone}
-                        onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
+                        onChange={(e) =>
+                          setItemForm({ ...itemForm, undertone: e.target.value })
+                        }
                         className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
                         <option value="">Select undertone</option>
@@ -3330,7 +3549,10 @@ export default function App() {
                   {duplicateMatch && !duplicateWarningDismissed && (
                     <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-3">
                       <div className="flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <AlertTriangle
+                          className="w-4 h-4 shrink-0 mt-0.5"
+                          style={{ color: BRAND_COLORS.warmAlert }}
+                        />
                         <span>
                           Possible {duplicateMatch.kind} duplicate:{" "}
                           <strong>"{duplicateMatch.matchName}"</strong> already in{" "}
@@ -3370,37 +3592,6 @@ export default function App() {
                         : "Add to closet"}
                     </button>
                   </div>
-
-                  {uploadQueue.length > 1 && (
-                    <div className="flex items-center justify-between pt-3 border-t border-stone-100">
-                      <button
-                        type="button"
-                        disabled={queueIndex === 0}
-                        onClick={() => selectQueueIndex(queueIndex - 1)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" />
-                        Previous
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSkipQueueItem}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100"
-                      >
-                        <SkipForward className="w-3.5 h-3.5" />
-                        Skip
-                      </button>
-                      <button
-                        type="button"
-                        disabled={queueIndex >= uploadQueue.length - 1}
-                        onClick={() => selectQueueIndex(queueIndex + 1)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
-                      >
-                        Next
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
                 </div>
               </div>
             </form>
@@ -3534,7 +3725,7 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Status</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {OUTFIT_STATUS_OPTIONS.map(({ label, dot }) => {
+                    {OUTFIT_STATUS_OPTIONS.map(({ label, hex }) => {
                       const active = outfitStatusFilters.includes(label);
                       return (
                         <button
@@ -3548,7 +3739,7 @@ export default function App() {
                               : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                           }`}
                         >
-                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <ColorDot hex={hex} />
                           <span>{label}</span>
                         </button>
                       );
@@ -3584,7 +3775,7 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Undertone</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {UNDERTONE_OPTIONS.map(({ label, dot }) => {
+                    {UNDERTONE_OPTIONS.map(({ label, hex }) => {
                       const active = outfitUndertoneFilters.includes(label);
                       return (
                         <button
@@ -3598,7 +3789,7 @@ export default function App() {
                               : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
                           }`}
                         >
-                          {dot && <span className={`w-2 h-2 rounded-full ${dot}`} />}
+                          <ColorDot hex={hex} />
                           <span>{label}</span>
                         </button>
                       );
@@ -3714,7 +3905,7 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                     {filteredAndSortedOutfits.map((outfit) => {
                       const linkedPieces = (outfit.outfit_items || [])
                         .map((link) => itemsById[link.item_id])
@@ -3722,15 +3913,17 @@ export default function App() {
                       const itemCount = linkedPieces.length;
                       const displayStatus =
                         outfit.status === "Complete" ? "Completed" : outfit.status;
-                      const statusDot = OUTFIT_STATUS_DOTS[displayStatus] || "bg-stone-400";
+                      const statusHex = OUTFIT_STATUS_HEX[displayStatus] || "#a8a29e";
                       const isDeleted = isOutfitDeleted(outfit);
                       const isChecked = selectedOutfitSet.has(outfit.id);
 
                       return (
                         <div
                           key={outfit.id}
-                          className={`rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col justify-between gap-3 transition ${
-                            isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200"
+                          className={`rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col gap-3 transition ${
+                            isChecked
+                              ? "border-stone-900 ring-1 ring-stone-900"
+                              : "border-stone-200"
                           }`}
                         >
                           <div>
@@ -3750,7 +3943,7 @@ export default function App() {
                                     {itemCount} {itemCount === 1 ? "piece" : "pieces"}
                                   </span>
                                   <span aria-hidden="true">·</span>
-                                  <span className={`w-2 h-2 rounded-full ${statusDot}`} />
+                                  <ColorDot hex={statusHex} />
                                   <span>{displayStatus}</span>
                                 </span>
                               </div>
@@ -4551,6 +4744,12 @@ export default function App() {
             {selectedItemIds.length} selected
           </span>
 
+          {selectedItemIds.length >= 2 && (
+            <GlassToolbarButton label="Group as set" onClick={handleBulkGroupSet}>
+              <Layers className="w-4 h-4" />
+            </GlassToolbarButton>
+          )}
+
           <GlassToolbarButton label="Favorite" onClick={handleBulkFavoriteItems}>
             <Heart className="w-4 h-4 text-rose-500" />
           </GlassToolbarButton>
@@ -4566,7 +4765,7 @@ export default function App() {
           )}
 
           <GlassToolbarButton label="Delete" onClick={handleBulkDeleteItems}>
-            <Trash2 className="w-4 h-4 text-rose-600" />
+            <Trash2 className="w-4 h-4" style={{ color: BRAND_COLORS.warmAlert }} />
           </GlassToolbarButton>
 
           <GlassToolbarButton label="Clear selection" onClick={() => setSelectedItemIds([])}>
@@ -4588,12 +4787,56 @@ export default function App() {
           )}
 
           <GlassToolbarButton label="Delete" onClick={handleBulkDeleteOutfits}>
-            <Trash2 className="w-4 h-4 text-rose-600" />
+            <Trash2 className="w-4 h-4" style={{ color: BRAND_COLORS.warmAlert }} />
           </GlassToolbarButton>
 
           <GlassToolbarButton label="Clear selection" onClick={() => setSelectedOutfitIds([])}>
             <X className="w-4 h-4" />
           </GlassToolbarButton>
+        </div>
+      )}
+
+      {/* REVIEW SKIPPED POP-UP MODAL */}
+      {showReviewSkippedPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={exitQueueToCloset}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl text-left space-y-4"
+          >
+            <h3 className="text-base font-semibold text-stone-900">
+              Review skipped pieces?
+            </h3>
+            <p className="text-sm text-stone-600">
+              You have {skippedEntries.length} skipped{" "}
+              {skippedEntries.length === 1 ? "piece" : "pieces"} from this upload. Want to
+              review them now, or head back to your closet?
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={exitQueueToCloset}
+                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
+              >
+                No, back to closet
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const firstSkipped = uploadQueue.findIndex(
+                    (q) => q.status === "skipped"
+                  );
+                  setShowReviewSkippedPrompt(false);
+                  if (firstSkipped !== -1) selectQueueIndex(firstSkipped);
+                }}
+                className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-700"
+              >
+                Yes, review skipped
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -4637,10 +4880,8 @@ export default function App() {
               <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
                 <p className="text-stone-500 mb-1">Status</p>
                 <span className="inline-flex items-center gap-1.5 font-medium text-stone-900">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      ITEM_STATUS_DOTS[detailItem.status] || "bg-stone-400"
-                    }`}
+                  <ColorDot
+                    hex={ITEM_STATUS_HEX[detailItem.status] || BRAND_COLORS.owned}
                   />
                   {detailItem.status}
                 </span>
@@ -4653,6 +4894,15 @@ export default function App() {
                 </p>
               </div>
             </div>
+
+            {setByItemId[detailItem.id] && (
+              <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs flex items-center gap-2">
+                <Layers className="w-4 h-4 text-stone-600" />
+                <span>
+                  Part of set: <strong>{setByItemId[detailItem.id].name}</strong>
+                </span>
+              </div>
+            )}
 
             {Array.isArray(detailItem.aesthetics) && detailItem.aesthetics.length > 0 && (
               <div>
