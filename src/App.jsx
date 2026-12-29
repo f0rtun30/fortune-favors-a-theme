@@ -14,6 +14,8 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
+  SkipForward,
   ZoomIn,
   ZoomOut,
   Image as ImageIcon,
@@ -24,6 +26,8 @@ import {
   Archive,
   Copy,
   ChevronDown,
+  AlertTriangle,
+  Check,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -33,6 +37,9 @@ const supabase = createClient(
 );
 
 const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
+const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
+const BULK_WARN_THRESHOLD = 15;
+const BULK_CONCURRENCY = 3;
 
 async function uploadToImageKit(file) {
   const authRes = await fetch("/api/imagekit-auth");
@@ -104,6 +111,66 @@ function getLocalTodayIso() {
   return `${y}-${m}-${d}`;
 }
 
+function isTripActive(trip, todayIso) {
+  if (!trip?.startDate || !trip?.endDate) return false;
+  return trip.startDate <= todayIso && todayIso <= trip.endDate;
+}
+
+function isExpiredSoftDelete(deletedAt) {
+  if (!deletedAt) return false;
+  const ts = new Date(deletedAt).getTime();
+  if (Number.isNaN(ts)) return false;
+  return Date.now() - ts >= SOFT_DELETE_MS;
+}
+
+function normalizeNameForMatch(raw) {
+  return (raw || "")
+    .toLowerCase()
+    .replace(/\(copy\)/gi, " ")
+    .replace(/\b(the|a|an)\b/g, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function findDuplicateMatch(candidate, existingItems, peerQueueEntries = []) {
+  const normCandidate = normalizeNameForMatch(candidate.name);
+  if (!normCandidate) return null;
+  const tokensA = new Set(normCandidate.split(" ").filter((t) => t.length > 1));
+
+  const checkPool = (pool, sourceLabel) => {
+    for (const entry of pool) {
+      const normOther = normalizeNameForMatch(entry.name);
+      if (!normOther) continue;
+      if (normOther === normCandidate) {
+        return { matchName: entry.name, source: sourceLabel, kind: "exact" };
+      }
+      const tokensB = new Set(normOther.split(" ").filter((t) => t.length > 1));
+      if (tokensA.size >= 2 && tokensB.size >= 2) {
+        let overlap = 0;
+        tokensA.forEach((t) => {
+          if (tokensB.has(t)) overlap += 1;
+        });
+        const ratio = overlap / Math.min(tokensA.size, tokensB.size);
+        const sameContext =
+          (candidate.category && entry.category && candidate.category === entry.category) ||
+          (candidate.color_family &&
+            entry.color_family &&
+            candidate.color_family.toLowerCase() === entry.color_family.toLowerCase());
+        if (ratio >= 0.75 && sameContext) {
+          return { matchName: entry.name, source: sourceLabel, kind: "near" };
+        }
+      }
+    }
+    return null;
+  };
+
+  return (
+    checkPool(peerQueueEntries, "this upload queue") ||
+    checkPool(existingItems, "your closet")
+  );
+}
+
 function toggleInArray(arr, value) {
   return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
 }
@@ -128,7 +195,7 @@ const SHADE_CUE_DELTAS = [
   { terms: ["ice", "snow", "ivory", "cream", "chalk", "alabaster", "pearl", "milk"], delta: -24 },
   { terms: ["pastel", "baby", "blush", "soft", "light", "pale", "powder", "butter", "lemon", "mint", "sky", "lilac", "lavender", "champagne", "sand", "oat", "linen"], delta: -14 },
   { terms: ["dusty", "muted", "rose", "sage", "olive", "periwinkle", "mauve", "taupe", "camel", "tan", "khaki", "honey", "amber", "coral", "peach"], delta: -4 },
-  { terms: ["cobalt", "royal", "emerald", "kelly", "crimson", "scarlet", "ruby", "terracotta", "rust", "cobalt", "sapphire", "iris", "plum"], delta: 6 },
+  { terms: ["cobalt", "royal", "emerald", "kelly", "crimson", "scarlet", "ruby", "terracotta", "rust", "sapphire", "iris", "plum"], delta: 6 },
   { terms: ["deep", "dark", "forest", "hunter", "navy", "midnight", "indigo", "wine", "burgundy", "maroon", "oxblood", "mahogany", "cocoa", "espresso", "mocha", "umber", "charcoal", "graphite", "obsidian", "onyx", "jet"], delta: 18 },
 ];
 
@@ -369,6 +436,47 @@ function ActionIcon({ label, onClick, className = "", children }) {
   );
 }
 
+function GlassToolbarButton({ label, onClick, disabled = false, className = "", children }) {
+  return (
+    <div className="relative group/glass flex items-center justify-center">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={label}
+        className={`p-2 rounded-full border border-white/70 bg-white/70 text-stone-800 shadow-sm hover:bg-white hover:scale-105 disabled:opacity-40 transition ${className}`}
+      >
+        {children}
+      </button>
+      <span className="pointer-events-none opacity-0 group-hover/glass:opacity-100 transition-opacity absolute bottom-full mb-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-md z-50">
+        {label}
+      </span>
+    </div>
+  );
+}
+
+function CardCheckbox({ checked, onChange, label }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange();
+      }}
+      className={`h-5 w-5 rounded-md border flex items-center justify-center transition backdrop-blur-md shadow-sm ${
+        checked
+          ? "border-stone-900 bg-stone-900 text-white"
+          : "border-stone-300/90 bg-white/85 text-transparent hover:border-stone-600"
+      }`}
+    >
+      <Check className="w-3 h-3 stroke-[2.5]" />
+    </button>
+  );
+}
+
 const SORT_OPTIONS = [
   { key: "recent", label: "Recently added", defaultDir: "desc" },
   { key: "alpha", label: "A–Z", defaultDir: "asc" },
@@ -399,7 +507,7 @@ function SortDropdown({ sortBy, sortDir, onSelectSort }) {
       {open && (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-30 mt-1.5 w-44 rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left">
+          <div className="absolute right-0 z-30 mt-1.5 w-40 rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left">
             {SORT_OPTIONS.map((opt) => {
               const active = sortBy === opt.key;
               return (
@@ -417,11 +525,12 @@ function SortDropdown({ sortBy, sortDir, onSelectSort }) {
                   }`}
                 >
                   <span>{opt.label}</span>
-                  {active && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] opacity-90">
-                      {sortDir === "asc" ? "↑ asc" : "↓ desc"}
-                    </span>
-                  )}
+                  {active &&
+                    (sortDir === "asc" ? (
+                      <ArrowUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ArrowDown className="w-3.5 h-3.5" />
+                    ))}
                 </button>
               );
             })}
@@ -557,6 +666,22 @@ export default function App() {
       return [];
     }
   });
+  const [deletedItemMeta, setDeletedItemMeta] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ffat_deleted_items");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [deletedOutfitMeta, setDeletedOutfitMeta] = useState(() => {
+    try {
+      const saved = localStorage.getItem("ffat_deleted_outfits");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
 
   useEffect(() => {
     try {
@@ -574,54 +699,31 @@ export default function App() {
     }
   }, [archivedIds]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("ffat_deleted_items", JSON.stringify(deletedItemMeta));
+    } catch {
+      // ignore
+    }
+  }, [deletedItemMeta]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ffat_deleted_outfits", JSON.stringify(deletedOutfitMeta));
+    } catch {
+      // ignore
+    }
+  }, [deletedOutfitMeta]);
+
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const archivedSet = useMemo(() => new Set(archivedIds), [archivedIds]);
 
-  const toggleFavorite = async (itemId) => {
-    const nextVal = !favoriteSet.has(itemId);
-    setFavoriteIds((prev) =>
-      nextVal ? [...prev, itemId] : prev.filter((id) => id !== itemId)
-    );
-    setItems((prev) =>
-      prev.map((i) => (i.id === itemId ? { ...i, is_favorite: nextVal } : i))
-    );
+  // Bulk selection state (always-on top-left checkboxes)
+  const [selectedItemIds, setSelectedItemIds] = useState([]);
+  const [selectedOutfitIds, setSelectedOutfitIds] = useState([]);
 
-    const { error } = await supabase
-      .from("items")
-      .update({ is_favorite: nextVal })
-      .eq("id", itemId);
-
-    if (error) {
-      setDbError(error.message || "Could not update favorite.");
-      fetchCloset(false);
-    }
-  };
-
-  const toggleArchive = async (item) => {
-    const isCurrentlyArchived = archivedSet.has(item.id);
-    const promptMsg = isCurrentlyArchived
-      ? `Unarchive "${item.name}" and bring it back into your active closet?`
-      : `Archive "${item.name}"? It will be moved out of your active closet.`;
-    if (!window.confirm(promptMsg)) return;
-
-    const nextVal = !isCurrentlyArchived;
-    setArchivedIds((prev) =>
-      nextVal ? [...prev, item.id] : prev.filter((id) => id !== item.id)
-    );
-    setItems((prev) =>
-      prev.map((i) => (i.id === item.id ? { ...i, is_archived: nextVal } : i))
-    );
-
-    const { error } = await supabase
-      .from("items")
-      .update({ is_archived: nextVal })
-      .eq("id", item.id);
-
-    if (error) {
-      setDbError(error.message || "Could not update archive status.");
-      fetchCloset(false);
-    }
-  };
+  const selectedItemSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
+  const selectedOutfitSet = useMemo(() => new Set(selectedOutfitIds), [selectedOutfitIds]);
 
   // Closet multi-select filters & sort
   const [searchQuery, setSearchQuery] = useState("");
@@ -632,6 +734,7 @@ export default function App() {
   const [occasionFilters, setOccasionFilters] = useState([]);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [archivedOnly, setArchivedOnly] = useState(false);
+  const [deletedItemsOnly, setDeletedItemsOnly] = useState(false);
   const [closetSortBy, setClosetSortBy] = useState("recent");
   const [closetSortDir, setClosetSortDir] = useState("desc");
 
@@ -643,6 +746,9 @@ export default function App() {
   const [outfitStatusFilters, setOutfitStatusFilters] = useState([]);
   const [outfitOccasionFilters, setOutfitOccasionFilters] = useState([]);
   const [outfitPieceFilterId, setOutfitPieceFilterId] = useState(null);
+  const [outfitFavoritesOnly, setOutfitFavoritesOnly] = useState(false);
+  const [outfitArchivedOnly, setOutfitArchivedOnly] = useState(false);
+  const [outfitDeletedOnly, setOutfitDeletedOnly] = useState(false);
   const [outfitSortBy, setOutfitSortBy] = useState("recent");
   const [outfitSortDir, setOutfitSortDir] = useState("desc");
 
@@ -693,7 +799,7 @@ export default function App() {
     }
   }, [trips]);
 
-  // Add / Edit Piece form state
+  // Add / Edit Piece form + Bulk Upload Queue state
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
   const [aestheticDraft, setAestheticDraft] = useState("");
@@ -702,6 +808,14 @@ export default function App() {
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [autofillError, setAutofillError] = useState("");
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [duplicateWarningDismissed, setDuplicateWarningDismissed] = useState(false);
+
+  // Queue entries: { id, fileName, previewUrl, status: 'pending'|'saved'|'skipped', form, uploading, analyzing, error }
+  const [uploadQueue, setUploadQueue] = useState([]);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [bulkBatchNotice, setBulkBatchNotice] = useState("");
+  const [reviewingSkippedOnly, setReviewingSkippedOnly] = useState(false);
 
   // Freeform Magazine-Cutout Collage state
   const [canvasItems, setCanvasItems] = useState([]);
@@ -720,61 +834,109 @@ export default function App() {
   const boardRef = useRef(null);
   const dragRef = useRef(null);
 
-  const fetchCloset = useCallback(async (showSpinner = true) => {
-    if (showSpinner) setLoading(true);
-    setDbError("");
-    try {
-      const { data: itemsData, error: itemsErr } = await supabase
-        .from("items")
-        .select("*")
-        .order("created_at", { ascending: false });
+  const pruneExpiredSoftDeletes = useCallback(async (loadedItems, loadedOutfits) => {
+    const expiredItemIds = [];
+    setDeletedItemMeta((prev) => {
+      const next = { ...prev };
+      loadedItems.forEach((item) => {
+        const ts = item.deleted_at || next[item.id];
+        if (ts && isExpiredSoftDelete(ts)) {
+          expiredItemIds.push(item.id);
+          delete next[item.id];
+        } else if (item.deleted_at) {
+          next[item.id] = item.deleted_at;
+        }
+      });
+      return next;
+    });
 
-      if (itemsErr) throw itemsErr;
+    const expiredOutfitIds = [];
+    setDeletedOutfitMeta((prev) => {
+      const next = { ...prev };
+      loadedOutfits.forEach((outfit) => {
+        const ts = outfit.deleted_at || next[outfit.id];
+        if (ts && isExpiredSoftDelete(ts)) {
+          expiredOutfitIds.push(outfit.id);
+          delete next[outfit.id];
+        } else if (outfit.deleted_at) {
+          next[outfit.id] = outfit.deleted_at;
+        }
+      });
+      return next;
+    });
 
-      const { data: outfitsData, error: outfitsErr } = await supabase
-        .from("outfits")
-        .select("*, outfit_items(item_id)")
-        .order("created_at", { ascending: false });
-
-      if (outfitsErr) throw outfitsErr;
-
-      const loadedItems = itemsData || [];
-      setItems(loadedItems);
-
-      if (loadedItems.some((i) => typeof i.is_favorite === "boolean")) {
-        setFavoriteIds(loadedItems.filter((i) => i.is_favorite).map((i) => i.id));
-      }
-      if (loadedItems.some((i) => typeof i.is_archived === "boolean")) {
-        setArchivedIds(loadedItems.filter((i) => i.is_archived).map((i) => i.id));
-      }
-
-      setOutfits(outfitsData || []);
-
-      const { data: tripsData, error: tripsErr } = await supabase
-        .from("trips")
-        .select("*")
-        .order("created_at", { ascending: false });
-
-      if (!tripsErr && Array.isArray(tripsData)) {
-        setTripsUsingLocal(false);
-        setTrips(
-          tripsData.map((t) => ({
-            id: t.id,
-            title: t.title,
-            destinations: Array.isArray(t.destinations) ? t.destinations : [],
-            startDate: t.start_date || "",
-            endDate: t.end_date || "",
-          }))
-        );
-      } else {
-        setTripsUsingLocal(true);
-      }
-    } catch (err) {
-      setDbError(err.message || "Could not load your closet right now.");
-    } finally {
-      if (showSpinner) setLoading(false);
+    for (const id of expiredItemIds) {
+      await supabase.from("outfit_items").delete().eq("item_id", id);
+      await supabase.from("items").delete().eq("id", id);
+    }
+    for (const id of expiredOutfitIds) {
+      await supabase.from("outfit_items").delete().eq("outfit_id", id);
+      await supabase.from("outfits").delete().eq("id", id);
     }
   }, []);
+
+  const fetchCloset = useCallback(
+    async (showSpinner = true) => {
+      if (showSpinner) setLoading(true);
+      setDbError("");
+      try {
+        const { data: itemsData, error: itemsErr } = await supabase
+          .from("items")
+          .select("*")
+          .order("created_at", { ascending: false });
+
+        if (itemsErr) throw itemsErr;
+
+        const { data: outfitsData, error: outfitsErr } = await supabase
+          .from("outfits")
+          .select("*, outfit_items(item_id)")
+          .order("created_at", { ascending: false });
+
+        if (outfitsErr) throw outfitsErr;
+
+        const loadedItems = itemsData || [];
+        const loadedOutfits = outfitsData || [];
+
+        await pruneExpiredSoftDeletes(loadedItems, loadedOutfits);
+
+        setItems(loadedItems);
+
+        if (loadedItems.some((i) => typeof i.is_favorite === "boolean")) {
+          setFavoriteIds(loadedItems.filter((i) => i.is_favorite).map((i) => i.id));
+        }
+        if (loadedItems.some((i) => typeof i.is_archived === "boolean")) {
+          setArchivedIds(loadedItems.filter((i) => i.is_archived).map((i) => i.id));
+        }
+
+        setOutfits(loadedOutfits);
+
+        const { data: tripsData, error: tripsErr } = await supabase
+          .from("trips")
+          .select("*")
+          .order("created_at", { ascending: false });
+
+        if (!tripsErr && Array.isArray(tripsData)) {
+          setTripsUsingLocal(false);
+          setTrips(
+            tripsData.map((t) => ({
+              id: t.id,
+              title: t.title,
+              destinations: Array.isArray(t.destinations) ? t.destinations : [],
+              startDate: t.start_date || "",
+              endDate: t.end_date || "",
+            }))
+          );
+        } else {
+          setTripsUsingLocal(true);
+        }
+      } catch (err) {
+        setDbError(err.message || "Could not load your closet right now.");
+      } finally {
+        if (showSpinner) setLoading(false);
+      }
+    },
+    [pruneExpiredSoftDeletes]
+  );
 
   useEffect(() => {
     fetchCloset(true);
@@ -788,6 +950,231 @@ export default function App() {
       document.removeEventListener("visibilitychange", handleBackgroundSync);
     };
   }, [fetchCloset]);
+
+  const isItemDeleted = useCallback(
+    (item) => Boolean(item?.deleted_at || deletedItemMeta[item?.id]),
+    [deletedItemMeta]
+  );
+
+  const isOutfitDeleted = useCallback(
+    (outfit) => Boolean(outfit?.deleted_at || deletedOutfitMeta[outfit?.id]),
+    [deletedOutfitMeta]
+  );
+
+  const toggleFavorite = async (itemId) => {
+    const nextVal = !favoriteSet.has(itemId);
+    setFavoriteIds((prev) =>
+      nextVal ? [...prev, itemId] : prev.filter((id) => id !== itemId)
+    );
+    setItems((prev) =>
+      prev.map((i) => (i.id === itemId ? { ...i, is_favorite: nextVal } : i))
+    );
+
+    const { error } = await supabase
+      .from("items")
+      .update({ is_favorite: nextVal })
+      .eq("id", itemId);
+
+    if (error) {
+      setDbError(error.message || "Could not update favorite.");
+      fetchCloset(false);
+    }
+  };
+
+  const toggleArchive = async (item) => {
+    const isCurrentlyArchived = archivedSet.has(item.id);
+    const promptMsg = isCurrentlyArchived
+      ? `Unarchive "${item.name}" and bring it back into your active closet?`
+      : `Archive "${item.name}"? It will be moved out of your active closet.`;
+    if (!window.confirm(promptMsg)) return;
+
+    const nextVal = !isCurrentlyArchived;
+    setArchivedIds((prev) =>
+      nextVal ? [...prev, item.id] : prev.filter((id) => id !== item.id)
+    );
+    setItems((prev) =>
+      prev.map((i) => (i.id === item.id ? { ...i, is_archived: nextVal } : i))
+    );
+
+    const { error } = await supabase
+      .from("items")
+      .update({ is_archived: nextVal })
+      .eq("id", item.id);
+
+    if (error) {
+      setDbError(error.message || "Could not update archive status.");
+      fetchCloset(false);
+    }
+  };
+
+  const softDeleteItems = async (targetItems) => {
+    if (!targetItems.length) return;
+    const nowIso = new Date().toISOString();
+    const ids = targetItems.map((i) => i.id);
+
+    setDeletedItemMeta((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => {
+        next[id] = nowIso;
+      });
+      return next;
+    });
+    setItems((prev) =>
+      prev.map((i) => (ids.includes(i.id) ? { ...i, deleted_at: nowIso } : i))
+    );
+    setSelectedItemIds((prev) => prev.filter((id) => !ids.includes(id)));
+    if (detailItem && ids.includes(detailItem.id)) setDetailItem(null);
+
+    try {
+      await supabase.from("items").update({ deleted_at: nowIso }).in("id", ids);
+    } catch {
+      // keep local 7-day soft-delete state if column not yet migrated
+    }
+  };
+
+  const restoreItems = async (targetItems) => {
+    if (!targetItems.length) return;
+    const ids = targetItems.map((i) => i.id);
+
+    setDeletedItemMeta((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => delete next[id]);
+      return next;
+    });
+    setItems((prev) =>
+      prev.map((i) => (ids.includes(i.id) ? { ...i, deleted_at: null } : i))
+    );
+    setSelectedItemIds((prev) => prev.filter((id) => !ids.includes(id)));
+
+    try {
+      await supabase.from("items").update({ deleted_at: null }).in("id", ids);
+    } catch {
+      // ignore
+    }
+  };
+
+  const softDeleteOutfits = async (targetOutfits) => {
+    if (!targetOutfits.length) return;
+    const nowIso = new Date().toISOString();
+    const ids = targetOutfits.map((o) => o.id);
+
+    setDeletedOutfitMeta((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => {
+        next[id] = nowIso;
+      });
+      return next;
+    });
+    setOutfits((prev) =>
+      prev.map((o) => (ids.includes(o.id) ? { ...o, deleted_at: nowIso } : o))
+    );
+    setSelectedOutfitIds((prev) => prev.filter((id) => !ids.includes(id)));
+
+    try {
+      await supabase.from("outfits").update({ deleted_at: nowIso }).in("id", ids);
+    } catch {
+      // keep local 7-day soft-delete state if column not yet migrated
+    }
+  };
+
+  const restoreOutfits = async (targetOutfits) => {
+    if (!targetOutfits.length) return;
+    const ids = targetOutfits.map((o) => o.id);
+
+    setDeletedOutfitMeta((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => delete next[id]);
+      return next;
+    });
+    setOutfits((prev) =>
+      prev.map((o) => (ids.includes(o.id) ? { ...o, deleted_at: null } : o))
+    );
+    setSelectedOutfitIds((prev) => prev.filter((id) => !ids.includes(id)));
+
+    try {
+      await supabase.from("outfits").update({ deleted_at: null }).in("id", ids);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Bulk Closet actions
+  const handleBulkFavoriteItems = async () => {
+    const targets = items.filter((i) => selectedItemSet.has(i.id));
+    if (!targets.length) return;
+    const allFav = targets.every((i) => favoriteSet.has(i.id));
+    const nextVal = !allFav;
+    const ids = targets.map((i) => i.id);
+
+    setFavoriteIds((prev) => {
+      const set = new Set(prev);
+      ids.forEach((id) => (nextVal ? set.add(id) : set.delete(id)));
+      return Array.from(set);
+    });
+    setItems((prev) =>
+      prev.map((i) => (ids.includes(i.id) ? { ...i, is_favorite: nextVal } : i))
+    );
+    await supabase.from("items").update({ is_favorite: nextVal }).in("id", ids);
+  };
+
+  const handleBulkArchiveItems = async () => {
+    const targets = items.filter((i) => selectedItemSet.has(i.id));
+    if (!targets.length) return;
+    const allArchived = targets.every((i) => archivedSet.has(i.id));
+    const nextVal = !allArchived;
+    const ids = targets.map((i) => i.id);
+
+    setArchivedIds((prev) => {
+      const set = new Set(prev);
+      ids.forEach((id) => (nextVal ? set.add(id) : set.delete(id)));
+      return Array.from(set);
+    });
+    setItems((prev) =>
+      prev.map((i) => (ids.includes(i.id) ? { ...i, is_archived: nextVal } : i))
+    );
+    setSelectedItemIds([]);
+    await supabase.from("items").update({ is_archived: nextVal }).in("id", ids);
+  };
+
+  const handleBulkDeleteItems = async () => {
+    const targets = items.filter((i) => selectedItemSet.has(i.id));
+    if (!targets.length) return;
+    if (
+      !window.confirm(
+        `Move ${targets.length} piece${targets.length === 1 ? "" : "s"} to Recently deleted (7-day soft delete)?`
+      )
+    ) {
+      return;
+    }
+    await softDeleteItems(targets);
+  };
+
+  const handleBulkRestoreItems = async () => {
+    const targets = items.filter((i) => selectedItemSet.has(i.id) && isItemDeleted(i));
+    if (!targets.length) return;
+    await restoreItems(targets);
+  };
+
+  const handleBulkDeleteOutfits = async () => {
+    const targets = outfits.filter((o) => selectedOutfitSet.has(o.id));
+    if (!targets.length) return;
+    if (
+      !window.confirm(
+        `Move ${targets.length} outfit${targets.length === 1 ? "" : "s"} to Recently deleted (7-day soft delete)?`
+      )
+    ) {
+      return;
+    }
+    await softDeleteOutfits(targets);
+  };
+
+  const handleBulkRestoreOutfits = async () => {
+    const targets = outfits.filter(
+      (o) => selectedOutfitSet.has(o.id) && isOutfitDeleted(o)
+    );
+    if (!targets.length) return;
+    await restoreOutfits(targets);
+  };
 
   const clearDraft = () => {
     setCanvasItems([]);
@@ -815,6 +1202,11 @@ export default function App() {
   const openAddPieceView = () => {
     setEditingItemId(null);
     setItemForm(EMPTY_PIECE);
+    setUploadQueue([]);
+    setQueueIndex(0);
+    setBulkBatchNotice("");
+    setReviewingSkippedOnly(false);
+    setDuplicateWarningDismissed(false);
     setAestheticDraft("");
     setAutofillError("");
     setFormError("");
@@ -824,6 +1216,10 @@ export default function App() {
 
   const openEditPieceView = (item) => {
     setDetailItem(null);
+    setUploadQueue([]);
+    setQueueIndex(0);
+    setReviewingSkippedOnly(false);
+    setDuplicateWarningDismissed(false);
     setEditingItemId(item.id);
     setItemForm({
       name: item.name || "",
@@ -845,6 +1241,10 @@ export default function App() {
 
   const duplicatePieceIntoForm = (item) => {
     setDetailItem(null);
+    setUploadQueue([]);
+    setQueueIndex(0);
+    setReviewingSkippedOnly(false);
+    setDuplicateWarningDismissed(false);
     setEditingItemId(null);
     setItemForm({
       name: item.name ? `${item.name} (copy)` : "",
@@ -864,16 +1264,22 @@ export default function App() {
     setIsAddingPiece(true);
   };
 
-  const runAutoFill = async (imageUrl) => {
+  const runAutoFill = async (imageUrl, queueEntryId = null) => {
     if (!imageUrl) return;
     setAutofillError("");
     try {
       setAnalyzing(true);
+      if (queueEntryId) {
+        setUploadQueue((prev) =>
+          prev.map((q) => (q.id === queueEntryId ? { ...q, analyzing: true, error: "" } : q))
+        );
+      }
       const data = await analyzeItemPhoto(imageUrl);
       const validOccasions = Array.isArray(data.occasions)
         ? data.occasions.filter((tag) => OCCASION_TAGS.includes(tag))
         : [];
-      setItemForm((prev) => ({
+
+      const applyPatch = (prev) => ({
         ...prev,
         name: data.name || prev.name,
         category: data.category || prev.category,
@@ -885,12 +1291,174 @@ export default function App() {
             ? data.aesthetics
             : prev.aesthetics,
         occasions: validOccasions.length ? validOccasions : prev.occasions,
-      }));
+      });
+
+      if (queueEntryId) {
+        setUploadQueue((prev) =>
+          prev.map((q) =>
+            q.id === queueEntryId
+              ? { ...q, analyzing: false, form: applyPatch(q.form) }
+              : q
+          )
+        );
+        setItemForm((prev) => {
+          const activeEntry = uploadQueue[queueIndex];
+          return activeEntry?.id === queueEntryId ? applyPatch(prev) : prev;
+        });
+      } else {
+        setItemForm(applyPatch);
+      }
     } catch (err) {
-      setAutofillError(err.message || "Autofill failed");
+      const msg = err.message || "Autofill failed";
+      setAutofillError(msg);
+      if (queueEntryId) {
+        setUploadQueue((prev) =>
+          prev.map((q) => (q.id === queueEntryId ? { ...q, analyzing: false, error: msg } : q))
+        );
+      }
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const processFilesIntoQueue = async (fileList) => {
+    const files = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
+    if (files.length === 0) return;
+
+    setFormError("");
+    setAutofillError("");
+    setDuplicateWarningDismissed(false);
+
+    if (files.length > BULK_WARN_THRESHOLD) {
+      const proceed = window.confirm(
+        `You selected ${files.length} photos. Uploading large batches can take longer—continue in small batches of ${BULK_CONCURRENCY}?`
+      );
+      if (!proceed) return;
+      setBulkBatchNotice(
+        `Processing ${files.length} photos in small batches of ${BULK_CONCURRENCY}.`
+      );
+    } else if (files.length > 1) {
+      setBulkBatchNotice(`Queued ${files.length} photos for review.`);
+    } else {
+      setBulkBatchNotice("");
+    }
+
+    if (files.length === 1 && uploadQueue.length === 0) {
+      const file = files[0];
+      try {
+        setUploading(true);
+        const rawUrl = await uploadToImageKit(file);
+        const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
+        setItemForm((prev) => ({ ...prev, image_url: finalUrl }));
+        setUploading(false);
+        await runAutoFill(finalUrl);
+      } catch (err) {
+        setUploading(false);
+        setAutofillError("Upload failed: " + err.message);
+      }
+      return;
+    }
+
+    const baseTime = Date.now();
+    const newEntries = files.map((file, idx) => ({
+      id: `q-${baseTime}-${idx}`,
+      file,
+      fileName: file.name || `Photo ${idx + 1}`,
+      status: "pending",
+      uploading: true,
+      analyzing: false,
+      error: "",
+      form: { ...EMPTY_PIECE },
+    }));
+
+    const startIdx = uploadQueue.length;
+    setUploadQueue((prev) => [...prev, ...newEntries]);
+    setQueueIndex(startIdx);
+    setReviewingSkippedOnly(false);
+    setItemForm(newEntries[0].form);
+
+    // Small-batch concurrency (3 at a time)
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < newEntries.length) {
+        const entry = newEntries[cursor++];
+        try {
+          const rawUrl = await uploadToImageKit(entry.file);
+          const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === entry.id
+                ? {
+                    ...q,
+                    uploading: false,
+                    analyzing: true,
+                    form: { ...q.form, image_url: finalUrl },
+                  }
+                : q
+            )
+          );
+          await runAutoFill(finalUrl, entry.id);
+        } catch (err) {
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === entry.id
+                ? {
+                    ...q,
+                    uploading: false,
+                    analyzing: false,
+                    error: "Upload failed: " + err.message,
+                  }
+                : q
+            )
+          );
+        }
+      }
+    };
+
+    const workers = Array.from(
+      { length: Math.min(BULK_CONCURRENCY, newEntries.length) },
+      worker
+    );
+    await Promise.all(workers);
+  };
+
+  const selectQueueIndex = (nextIdx) => {
+    if (nextIdx < 0 || nextIdx >= uploadQueue.length) return;
+    setUploadQueue((prev) =>
+      prev.map((q, idx) => (idx === queueIndex ? { ...q, form: itemForm } : q))
+    );
+    setQueueIndex(nextIdx);
+    setItemForm(uploadQueue[nextIdx].form);
+    setAutofillError(uploadQueue[nextIdx].error || "");
+    setFormError("");
+    setDuplicateWarningDismissed(false);
+  };
+
+  const handleSkipQueueItem = () => {
+    if (uploadQueue.length === 0) return;
+    const updated = uploadQueue.map((q, idx) =>
+      idx === queueIndex ? { ...q, status: "skipped", form: itemForm } : q
+    );
+    setUploadQueue(updated);
+    setDuplicateWarningDismissed(false);
+
+    const nextPending = updated.findIndex(
+      (q, idx) => idx > queueIndex && q.status === "pending"
+    );
+    if (nextPending !== -1) {
+      setQueueIndex(nextPending);
+      setItemForm(updated[nextPending].form);
+      return;
+    }
+
+    const anyPending = updated.findIndex((q) => q.status === "pending");
+    if (anyPending !== -1) {
+      setQueueIndex(anyPending);
+      setItemForm(updated[anyPending].form);
+      return;
+    }
+
+    setReviewingSkippedOnly(true);
   };
 
   const handleRemovePhoto = () => {
@@ -928,6 +1496,23 @@ export default function App() {
       };
     });
   };
+
+  const peerQueueForms = useMemo(() => {
+    return uploadQueue
+      .filter((_, idx) => idx !== queueIndex)
+      .map((q) => q.form)
+      .filter((f) => f?.name);
+  }, [uploadQueue, queueIndex]);
+
+  const duplicateMatch = useMemo(() => {
+    if (editingItemId) return null;
+    return findDuplicateMatch(itemForm, items, peerQueueForms);
+  }, [editingItemId, itemForm, items, peerQueueForms]);
+
+  const skippedEntries = useMemo(
+    () => uploadQueue.filter((q) => q.status === "skipped"),
+    [uploadQueue]
+  );
 
   const handleSaveItem = async (e) => {
     e.preventDefault();
@@ -976,6 +1561,9 @@ export default function App() {
         if (error) throw error;
         setItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
+        setIsAddingPiece(false);
+        setEditingItemId(null);
+        setItemForm(EMPTY_PIECE);
       } else {
         const { data, error } = await supabase
           .from("items")
@@ -985,11 +1573,43 @@ export default function App() {
 
         if (error) throw error;
         setItems((prev) => [data, ...prev]);
+
+        if (uploadQueue.length > 0) {
+          const updated = uploadQueue.map((q, idx) =>
+            idx === queueIndex ? { ...q, status: "saved", form: itemForm } : q
+          );
+          setUploadQueue(updated);
+          setDuplicateWarningDismissed(false);
+
+          const nextUnreviewed = updated.findIndex(
+            (q, idx) => idx > queueIndex && q.status === "pending"
+          );
+          if (nextUnreviewed !== -1) {
+            setQueueIndex(nextUnreviewed);
+            setItemForm(updated[nextUnreviewed].form);
+          } else {
+            const remainingPending = updated.findIndex((q) => q.status === "pending");
+            if (remainingPending !== -1) {
+              setQueueIndex(remainingPending);
+              setItemForm(updated[remainingPending].form);
+            } else {
+              const remainingSkipped = updated.findIndex((q) => q.status === "skipped");
+              if (remainingSkipped !== -1) {
+                setReviewingSkippedOnly(true);
+              } else {
+                setUploadQueue([]);
+                setQueueIndex(0);
+                setIsAddingPiece(false);
+                setItemForm(EMPTY_PIECE);
+              }
+            }
+          }
+        } else {
+          setIsAddingPiece(false);
+          setItemForm(EMPTY_PIECE);
+        }
       }
 
-      setIsAddingPiece(false);
-      setEditingItemId(null);
-      setItemForm(EMPTY_PIECE);
       setAestheticDraft("");
       setAutofillError("");
       setFormError("");
@@ -1001,24 +1621,14 @@ export default function App() {
   };
 
   const handleDeleteItem = async (item) => {
-    if (!window.confirm(`Delete "${item.name}" from your closet?`)) return;
-    try {
-      const { error } = await supabase.from("items").delete().eq("id", item.id);
-      if (error) throw error;
-      setItems((prev) => prev.filter((i) => i.id !== item.id));
-      setCanvasItems((prev) => prev.filter((i) => i.id !== item.id));
-      setFavoriteIds((prev) => prev.filter((id) => id !== item.id));
-      setArchivedIds((prev) => prev.filter((id) => id !== item.id));
-      setLayouts((prev) => {
-        const next = { ...prev };
-        delete next[item.id];
-        return next;
-      });
-      if (selectedId === item.id) setSelectedId(null);
-      if (detailItem?.id === item.id) setDetailItem(null);
-    } catch (err) {
-      setDbError(err.message || "Could not delete piece.");
+    if (
+      !window.confirm(
+        `Move "${item.name}" to Recently deleted? It will be permanently removed after 7 days.`
+      )
+    ) {
+      return;
     }
+    await softDeleteItems([item]);
   };
 
   const handleSaveOutfit = async () => {
@@ -1136,15 +1746,14 @@ export default function App() {
   };
 
   const handleDeleteOutfit = async (outfit) => {
-    if (!window.confirm(`Delete "${outfit.name}" from your outfits?`)) return;
-    try {
-      await supabase.from("outfit_items").delete().eq("outfit_id", outfit.id);
-      const { error } = await supabase.from("outfits").delete().eq("id", outfit.id);
-      if (error) throw error;
-      setOutfits((prev) => prev.filter((o) => o.id !== outfit.id));
-    } catch (err) {
-      setDbError(err.message || "Could not delete outfit.");
+    if (
+      !window.confirm(
+        `Move "${outfit.name}" to Recently deleted? It will be permanently removed after 7 days.`
+      )
+    ) {
+      return;
     }
+    await softDeleteOutfits([outfit]);
   };
 
   const filteredCitySuggestions = useMemo(() => {
@@ -1262,19 +1871,29 @@ export default function App() {
     });
   }, [trips, tripSearch]);
 
-  const { upcomingTrips, pastTrips } = useMemo(() => {
+  const { upcomingTrips, pastTrips, activeTripCount } = useMemo(() => {
     const todayIso = getLocalTodayIso();
     const upcoming = [];
     const past = [];
+    let activeCount = 0;
+
     filteredTrips.forEach((t) => {
       const compareDate = t.endDate || t.startDate;
       if (compareDate && compareDate < todayIso) {
         past.push(t);
       } else {
         upcoming.push(t);
+        if (isTripActive(t, todayIso)) activeCount += 1;
       }
     });
-    return { upcomingTrips: upcoming, pastTrips: past };
+
+    upcoming.sort((a, b) => {
+      const aActive = isTripActive(a, todayIso) ? 0 : 1;
+      const bActive = isTripActive(b, todayIso) ? 0 : 1;
+      return aActive - bActive;
+    });
+
+    return { upcomingTrips: upcoming, pastTrips: past, activeTripCount: activeCount };
   }, [filteredTrips]);
 
   const itemsById = useMemo(() => {
@@ -1288,6 +1907,7 @@ export default function App() {
   const outfitCountByItemId = useMemo(() => {
     const counts = {};
     outfits.forEach((o) => {
+      if (isOutfitDeleted(o)) return;
       const seen = new Set();
       (o.outfit_items || []).forEach((link) => {
         if (!seen.has(link.item_id)) {
@@ -1297,22 +1917,26 @@ export default function App() {
       });
     });
     return counts;
-  }, [outfits]);
+  }, [outfits, isOutfitDeleted]);
 
   const availableOutfitAesthetics = useMemo(() => {
     const set = new Set();
     outfits.forEach((o) => {
+      if (isOutfitDeleted(o)) return;
       (o.aesthetics || []).forEach((a) => set.add(a));
     });
     return Array.from(set);
-  }, [outfits]);
+  }, [outfits, isOutfitDeleted]);
 
   const activeClosetPool = useMemo(() => {
     return items.filter((item) => {
+      const deleted = isItemDeleted(item);
+      if (deletedItemsOnly) return deleted;
+      if (deleted) return false;
       const isArchived = archivedSet.has(item.id);
       return archivedOnly ? isArchived : !isArchived;
     });
-  }, [items, archivedSet, archivedOnly]);
+  }, [items, isItemDeleted, deletedItemsOnly, archivedSet, archivedOnly]);
 
   const filteredAndSortedItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1385,7 +2009,7 @@ export default function App() {
   const filteredDrawerItems = useMemo(() => {
     const q = drawerSearch.trim().toLowerCase();
     return items.filter((item) => {
-      if (archivedSet.has(item.id)) return false;
+      if (archivedSet.has(item.id) || isItemDeleted(item)) return false;
       const matchesCat = drawerCategory === "All" || item.category === drawerCategory;
       const matchesSearch =
         !q ||
@@ -1394,11 +2018,28 @@ export default function App() {
         (item.color_family || "").toLowerCase().includes(q);
       return matchesCat && matchesSearch;
     });
-  }, [items, archivedSet, drawerSearch, drawerCategory]);
+  }, [items, archivedSet, isItemDeleted, drawerSearch, drawerCategory]);
+
+  const activeOutfitPool = useMemo(() => {
+    return outfits.filter((outfit) => {
+      const deleted = isOutfitDeleted(outfit);
+      if (outfitDeletedOnly) return deleted;
+      if (deleted) return false;
+      if (outfitArchivedOnly && !outfit.is_archived) return false;
+      if (outfitFavoritesOnly && !outfit.is_favorite) return false;
+      return true;
+    });
+  }, [
+    outfits,
+    isOutfitDeleted,
+    outfitDeletedOnly,
+    outfitArchivedOnly,
+    outfitFavoritesOnly,
+  ]);
 
   const filteredAndSortedOutfits = useMemo(() => {
     const q = outfitSearch.trim().toLowerCase();
-    const filtered = outfits.filter((outfit) => {
+    const filtered = activeOutfitPool.filter((outfit) => {
       const linkedPieces = (outfit.outfit_items || [])
         .map((link) => itemsById[link.item_id])
         .filter(Boolean);
@@ -1483,7 +2124,7 @@ export default function App() {
       return (ta - tb) * dir;
     });
   }, [
-    outfits,
+    activeOutfitPool,
     outfitPieceFilterId,
     outfitSearch,
     outfitColorFilters,
@@ -1499,6 +2140,7 @@ export default function App() {
   const hasActiveClosetFilters =
     favoritesOnly ||
     archivedOnly ||
+    deletedItemsOnly ||
     categoryFilters.length > 0 ||
     colorFamilyFilters.length > 0 ||
     undertoneFilters.length > 0 ||
@@ -1508,6 +2150,7 @@ export default function App() {
   const clearClosetFilters = () => {
     setFavoritesOnly(false);
     setArchivedOnly(false);
+    setDeletedItemsOnly(false);
     setCategoryFilters([]);
     setColorFamilyFilters([]);
     setUndertoneFilters([]);
@@ -1517,6 +2160,9 @@ export default function App() {
 
   const hasActiveOutfitFilters =
     outfitPieceFilterId !== null ||
+    outfitFavoritesOnly ||
+    outfitArchivedOnly ||
+    outfitDeletedOnly ||
     outfitColorFilters.length > 0 ||
     outfitAestheticFilters.length > 0 ||
     outfitUndertoneFilters.length > 0 ||
@@ -1525,6 +2171,9 @@ export default function App() {
 
   const clearOutfitFilters = () => {
     setOutfitPieceFilterId(null);
+    setOutfitFavoritesOnly(false);
+    setOutfitArchivedOnly(false);
+    setOutfitDeletedOnly(false);
     setOutfitColorFilters([]);
     setOutfitAestheticFilters([]);
     setOutfitUndertoneFilters([]);
@@ -1577,6 +2226,7 @@ export default function App() {
         const candidates = items.filter(
           (item) =>
             !archivedSet.has(item.id) &&
+            !isItemDeleted(item) &&
             item.category === slot &&
             !canvasIds.has(item.id)
         );
@@ -1595,7 +2245,7 @@ export default function App() {
         return { slot, ...scored[0] };
       })
       .filter(Boolean);
-  }, [items, archivedSet, canvasIds, filledCategories, targetAesthetic, dominantUndertone]);
+  }, [items, archivedSet, isItemDeleted, canvasIds, filledCategories, targetAesthetic, dominantUndertone]);
 
   const addToCanvas = (item) => {
     if (canvasIds.has(item.id)) {
@@ -1690,8 +2340,16 @@ export default function App() {
     { id: "trips", label: "Trips", icon: MapPin },
   ];
 
+  const todayIso = getLocalTodayIso();
+  const selectedDeletedItemsCount = items.filter(
+    (i) => selectedItemSet.has(i.id) && isItemDeleted(i)
+  ).length;
+  const selectedDeletedOutfitsCount = outfits.filter(
+    (o) => selectedOutfitSet.has(o.id) && isOutfitDeleted(o)
+  ).length;
+
   return (
-    <div className="min-h-screen bg-stone-50 text-stone-900 font-sans">
+    <div className="min-h-screen bg-stone-50 text-stone-900 font-sans pb-24">
       <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
@@ -1779,6 +2437,7 @@ export default function App() {
                   )}
                 </div>
 
+                {/* Favorites -> Archived -> Deleted */}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -1789,12 +2448,17 @@ export default function App() {
                         : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
                     }`}
                   >
-                    <Heart className={`w-3 h-3 ${favoritesOnly ? "fill-rose-500 text-rose-500" : ""}`} />
+                    <Heart
+                      className={`w-3 h-3 ${favoritesOnly ? "fill-rose-500 text-rose-500" : ""}`}
+                    />
                     Favorites
                   </button>
                   <button
                     type="button"
-                    onClick={() => setArchivedOnly((v) => !v)}
+                    onClick={() => {
+                      setArchivedOnly((v) => !v);
+                      setDeletedItemsOnly(false);
+                    }}
                     className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
                       archivedOnly
                         ? "border-stone-900 bg-stone-900 text-white"
@@ -1803,6 +2467,21 @@ export default function App() {
                   >
                     <Archive className="w-3 h-3" />
                     Archived
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeletedItemsOnly((v) => !v);
+                      setArchivedOnly(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                      deletedItemsOnly
+                        ? "border-stone-900 bg-stone-900 text-white"
+                        : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Deleted
                   </button>
                 </div>
 
@@ -1933,7 +2612,6 @@ export default function App() {
               </aside>
 
               <div className="flex-1 w-full min-w-0">
-                {/* Top-of-grid bar: count left, sort right */}
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <p className="text-xs text-stone-500 tabular-nums text-left">
                     {hasClosetSearchOrFilter
@@ -1941,6 +2619,9 @@ export default function App() {
                       : `${activeClosetPool.length} ${activeClosetPool.length === 1 ? "piece" : "pieces"}`}
                     {archivedOnly && (
                       <span className="text-stone-400"> · including archived</span>
+                    )}
+                    {deletedItemsOnly && (
+                      <span className="text-stone-400"> · auto-deleted after 7 days</span>
                     )}
                   </p>
                   <SortDropdown
@@ -1966,14 +2647,18 @@ export default function App() {
                   <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
                     <p className="text-base font-medium mb-1">
                       {activeClosetPool.length === 0
-                        ? archivedOnly
+                        ? deletedItemsOnly
+                          ? "No recently deleted pieces"
+                          : archivedOnly
                           ? "No archived pieces"
                           : "Your closet is ready"
                         : "No matching pieces"}
                     </p>
                     <p className="text-sm text-stone-500 mb-4">
                       {activeClosetPool.length === 0
-                        ? archivedOnly
+                        ? deletedItemsOnly
+                          ? "Deleted pieces stay here for 7 days before permanent removal."
+                          : archivedOnly
                           ? "Pieces you archive will appear here."
                           : "Add a piece to get started."
                         : "Try clearing a filter or searching a different term."}
@@ -2006,27 +2691,41 @@ export default function App() {
                       const outfitCount = outfitCountByItemId[item.id] || 0;
                       const isFav = favoriteSet.has(item.id);
                       const isArchived = archivedSet.has(item.id);
+                      const isDeleted = isItemDeleted(item);
+                      const isChecked = selectedItemSet.has(item.id);
 
                       return (
                         <div
                           key={item.id}
-                          className={`rounded-2xl border border-stone-200 bg-white p-3 shadow-sm flex flex-col justify-between text-left transition ${
-                            isArchived ? "opacity-75" : ""
-                          }`}
+                          className={`relative rounded-2xl border bg-white p-3 shadow-sm flex flex-col justify-between text-left transition ${
+                            isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200"
+                          } ${isArchived || isDeleted ? "opacity-80" : ""}`}
                         >
                           <div>
-                            <button
-                              type="button"
-                              onClick={() => setDetailItem(item)}
-                              className="aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2 cursor-pointer hover:bg-stone-100/70 transition"
-                              title="View details"
-                            >
-                              <img
-                                src={item.image_url}
-                                alt={item.name}
-                                className="h-full w-full object-contain"
-                              />
-                            </button>
+                            <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
+                              <div className="absolute top-2.5 left-2.5 z-10">
+                                <CardCheckbox
+                                  checked={isChecked}
+                                  label={`Select ${item.name}`}
+                                  onChange={() =>
+                                    setSelectedItemIds((prev) => toggleInArray(prev, item.id))
+                                  }
+                                />
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => setDetailItem(item)}
+                                className="h-full w-full flex items-center justify-center cursor-pointer hover:bg-stone-100/70 transition"
+                                title="View details"
+                              >
+                                <img
+                                  src={item.image_url}
+                                  alt={item.name}
+                                  className="h-full w-full object-contain"
+                                />
+                              </button>
+                            </div>
 
                             {aes.length > 0 && (
                               <div className="flex flex-wrap gap-1.5 mt-3">
@@ -2044,45 +2743,72 @@ export default function App() {
                               </div>
                             )}
 
-                            {outfitCount > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOutfitPieceFilterId(item.id);
-                                  setIsStylingLook(false);
-                                  setActiveTab("outfits");
-                                }}
-                                className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-stone-500 hover:text-stone-900 underline underline-offset-2 transition"
-                              >
-                                In {outfitCount} outfit{outfitCount === 1 ? "" : "s"}
-                              </button>
-                            )}
+                            {/* Metadata line below tags: "3 outfits · Owned" */}
+                            <div className="mt-2 flex items-center gap-1.5 text-xs text-stone-500">
+                              {outfitCount > 0 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOutfitPieceFilterId(item.id);
+                                      setIsStylingLook(false);
+                                      setActiveTab("outfits");
+                                    }}
+                                    className="font-medium text-stone-700 hover:text-stone-900 underline underline-offset-2 transition"
+                                  >
+                                    {outfitCount} {outfitCount === 1 ? "outfit" : "outfits"}
+                                  </button>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
+                              <span>{item.status || "Owned"}</span>
+                            </div>
                           </div>
 
                           <div className="mt-3 space-y-2">
-                            <button
-                              onClick={() => {
-                                addToCanvas(item);
-                                setActiveTab("outfits");
-                                setIsStylingLook(true);
-                              }}
-                              className={`w-full rounded-lg py-1.5 text-xs font-medium transition ${
-                                onCanvas
-                                  ? "bg-stone-100 text-stone-700 hover:bg-stone-200"
-                                  : "bg-stone-900 text-white hover:bg-stone-700"
-                              }`}
-                            >
-                              {onCanvas ? "View in draft" : "+ Add to look"}
-                            </button>
+                            {isDeleted ? (
+                              <button
+                                type="button"
+                                onClick={() => restoreItems([item])}
+                                className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white hover:bg-emerald-800 transition"
+                              >
+                                Restore piece
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => {
+                                  addToCanvas(item);
+                                  setActiveTab("outfits");
+                                  setIsStylingLook(true);
+                                }}
+                                className={`w-full rounded-lg py-1.5 text-xs font-medium transition ${
+                                  onCanvas
+                                    ? "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                                    : "bg-stone-900 text-white hover:bg-stone-700"
+                                }`}
+                              >
+                                {onCanvas ? "View in draft" : "+ Add to look"}
+                              </button>
+                            )}
 
                             {/* 5-icon toolbar: Delete, Archive, Favorite, Details, Edit */}
                             <div className="flex items-center justify-between pt-0.5 px-0.5">
                               <ActionIcon
-                                label="Delete"
-                                onClick={() => handleDeleteItem(item)}
-                                className="text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+                                label={isDeleted ? "Restore" : "Delete"}
+                                onClick={() =>
+                                  isDeleted ? restoreItems([item]) : handleDeleteItem(item)
+                                }
+                                className={
+                                  isDeleted
+                                    ? "text-emerald-700 hover:bg-emerald-50"
+                                    : "text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+                                }
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                {isDeleted ? (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                )}
                               </ActionIcon>
 
                               <ActionIcon
@@ -2136,10 +2862,10 @@ export default function App() {
           </div>
         )}
 
-        {/* ADD / EDIT PIECE SWAP-IN PAGE */}
+        {/* ADD / EDIT PIECE + DRAG-AND-DROP BULK UPLOAD QUEUE */}
         {activeTab === "closet" && isAddingPiece && (
           <div className="text-left">
-            <div className="flex justify-start mb-4">
+            <div className="flex items-center justify-between mb-4">
               <button
                 type="button"
                 onClick={() => {
@@ -2151,7 +2877,75 @@ export default function App() {
                 <ArrowLeft className="w-4 h-4" />
                 Back to closet
               </button>
+              {bulkBatchNotice && (
+                <span className="text-xs text-stone-500 bg-white border border-stone-200 rounded-full px-3 py-1">
+                  {bulkBatchNotice}
+                </span>
+              )}
             </div>
+
+            {uploadQueue.length > 0 && (
+              <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-3 shadow-sm">
+                <div className="flex items-center justify-between mb-2 text-xs">
+                  <span className="font-medium text-stone-700 tabular-nums">
+                    Upload queue · {queueIndex + 1} of {uploadQueue.length}
+                  </span>
+                  {reviewingSkippedOnly && skippedEntries.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const firstSkipped = uploadQueue.findIndex((q) => q.status === "skipped");
+                        if (firstSkipped !== -1) {
+                          setReviewingSkippedOnly(false);
+                          selectQueueIndex(firstSkipped);
+                        }
+                      }}
+                      className="rounded-full bg-amber-600 text-white px-3 py-1 text-xs font-medium hover:bg-amber-700"
+                    >
+                      Review skipped ({skippedEntries.length})
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {uploadQueue.map((entry, idx) => {
+                    const active = idx === queueIndex;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        onClick={() => {
+                          setReviewingSkippedOnly(false);
+                          selectQueueIndex(idx);
+                        }}
+                        className={`relative shrink-0 h-14 w-14 rounded-xl border overflow-hidden bg-stone-50 flex items-center justify-center transition ${
+                          active ? "border-stone-900 ring-2 ring-stone-900" : "border-stone-200"
+                        }`}
+                        title={`${entry.fileName} (${entry.status})`}
+                      >
+                        {entry.form.image_url ? (
+                          <img
+                            src={entry.form.image_url}
+                            alt={entry.fileName}
+                            className="h-full w-full object-contain p-1"
+                          />
+                        ) : (
+                          <span className="text-[10px] text-stone-400">…</span>
+                        )}
+                        <span
+                          className={`absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full border border-white ${
+                            entry.status === "saved"
+                              ? "bg-emerald-500"
+                              : entry.status === "skipped"
+                              ? "bg-amber-500"
+                              : "bg-stone-400"
+                          }`}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <form
               onSubmit={handleSaveItem}
@@ -2164,10 +2958,26 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-5 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFiles(true);
+                  }}
+                  onDragLeave={() => setIsDraggingFiles(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setIsDraggingFiles(false);
+                    processFilesIntoQueue(e.dataTransfer.files);
+                  }}
+                  className={`lg:col-span-5 space-y-3 rounded-xl border p-4 transition ${
+                    isDraggingFiles
+                      ? "border-stone-900 bg-stone-100"
+                      : "border-stone-200 bg-stone-50"
+                  }`}
+                >
                   <div className="flex items-center justify-between">
                     <label className="block text-left text-xs font-medium text-stone-700">
-                      Photo *
+                      Photo * (drag & drop 1 or many)
                     </label>
                     <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                       <span className="text-[11px] font-medium text-stone-600">
@@ -2188,32 +2998,14 @@ export default function App() {
                       ? "Uploading photo…"
                       : analyzing
                       ? "Autofilling details…"
-                      : "Upload photo"}
+                      : "Upload photo(s)"}
                     <input
                       type="file"
                       accept="image/*"
+                      multiple
                       className="hidden"
                       disabled={uploading || analyzing}
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        if (!file) return;
-                        try {
-                          setUploading(true);
-                          setAutofillError("");
-                          setFormError("");
-                          const rawUrl = await uploadToImageKit(file);
-                          const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
-                          setItemForm((prev) => ({
-                            ...prev,
-                            image_url: finalUrl,
-                          }));
-                          setUploading(false);
-                          await runAutoFill(finalUrl);
-                        } catch (err) {
-                          setUploading(false);
-                          setAutofillError("Upload failed: " + err.message);
-                        }
-                      }}
+                      onChange={(e) => processFilesIntoQueue(e.target.files)}
                     />
                   </label>
 
@@ -2229,7 +3021,7 @@ export default function App() {
                     className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                   />
 
-                  <div className="relative rounded-xl border border-dashed border-stone-200 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                  <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
                     {itemForm.image_url ? (
                       <>
                         <button
@@ -2281,7 +3073,7 @@ export default function App() {
                     ) : (
                       <div className="text-center text-xs text-stone-400 space-y-1">
                         <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
-                        <p>Upload a photo to get started</p>
+                        <p>Drop photo(s) here or upload to get started</p>
                       </div>
                     )}
                   </div>
@@ -2297,7 +3089,10 @@ export default function App() {
                       type="text"
                       placeholder="e.g., Silver metallic pleated mini skirt"
                       value={itemForm.name}
-                      onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })}
+                      onChange={(e) => {
+                        setItemForm({ ...itemForm, name: e.target.value });
+                        setDuplicateWarningDismissed(false);
+                      }}
                       className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
                     />
                   </div>
@@ -2451,6 +3246,27 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Non-blocking amber duplicate warning */}
+                  {duplicateMatch && !duplicateWarningDismissed && (
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-3">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <span>
+                          Possible {duplicateMatch.kind} duplicate:{" "}
+                          <strong>"{duplicateMatch.matchName}"</strong> already in{" "}
+                          {duplicateMatch.source}.
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateWarningDismissed(true)}
+                        className="shrink-0 rounded-md border border-amber-400 bg-white px-2.5 py-1 font-medium text-amber-900 hover:bg-amber-100"
+                      >
+                        Add anyway
+                      </button>
+                    </div>
+                  )}
+
                   {formError && (
                     <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 text-left">
                       <strong>Couldn't save:</strong> {formError}
@@ -2474,6 +3290,37 @@ export default function App() {
                         : "Add to closet"}
                     </button>
                   </div>
+
+                  {uploadQueue.length > 1 && (
+                    <div className="flex items-center justify-between pt-3 border-t border-stone-100">
+                      <button
+                        type="button"
+                        disabled={queueIndex === 0}
+                        onClick={() => selectQueueIndex(queueIndex - 1)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSkipQueueItem}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-stone-50 px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                        Skip
+                      </button>
+                      <button
+                        type="button"
+                        disabled={queueIndex >= uploadQueue.length - 1}
+                        onClick={() => selectQueueIndex(queueIndex + 1)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                      >
+                        Next
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </form>
@@ -2552,6 +3399,56 @@ export default function App() {
                       Clear all
                     </button>
                   )}
+                </div>
+
+                {/* Favorites -> Archived -> Deleted */}
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setOutfitFavoritesOnly((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                      outfitFavoritesOnly
+                        ? "border-stone-900 bg-stone-900 text-white"
+                        : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                    }`}
+                  >
+                    <Heart
+                      className={`w-3 h-3 ${
+                        outfitFavoritesOnly ? "fill-rose-500 text-rose-500" : ""
+                      }`}
+                    />
+                    Favorites
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOutfitArchivedOnly((v) => !v);
+                      setOutfitDeletedOnly(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                      outfitArchivedOnly
+                        ? "border-stone-900 bg-stone-900 text-white"
+                        : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                    }`}
+                  >
+                    <Archive className="w-3 h-3" />
+                    Archived
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOutfitDeletedOnly((v) => !v);
+                      setOutfitArchivedOnly(false);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                      outfitDeletedOnly
+                        ? "border-stone-900 bg-stone-900 text-white"
+                        : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Deleted
+                  </button>
                 </div>
 
                 <div>
@@ -2683,12 +3580,16 @@ export default function App() {
               </aside>
 
               <div className="flex-1 w-full min-w-0">
-                {/* Top-of-grid bar: count left, sort right */}
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <p className="text-xs text-stone-500 tabular-nums text-left">
                     {hasOutfitSearchOrFilter
-                      ? `${filteredAndSortedOutfits.length} of ${outfits.length} outfits`
-                      : `${outfits.length} ${outfits.length === 1 ? "outfit" : "outfits"}`}
+                      ? `${filteredAndSortedOutfits.length} of ${activeOutfitPool.length} outfits`
+                      : `${activeOutfitPool.length} ${
+                          activeOutfitPool.length === 1 ? "outfit" : "outfits"
+                        }`}
+                    {outfitDeletedOnly && (
+                      <span className="text-stone-400"> · auto-deleted after 7 days</span>
+                    )}
                   </p>
                   <SortDropdown
                     sortBy={outfitSortBy}
@@ -2709,10 +3610,16 @@ export default function App() {
                   <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center">
                     <Shirt className="w-8 h-8 text-stone-300 mx-auto mb-3" />
                     <h2 className="text-lg font-medium mb-1">
-                      {outfits.length === 0 ? "No saved outfits yet" : "No matching outfits"}
+                      {outfitDeletedOnly
+                        ? "No recently deleted outfits"
+                        : activeOutfitPool.length === 0
+                        ? "No saved outfits yet"
+                        : "No matching outfits"}
                     </h2>
                     <p className="text-sm text-stone-500 max-w-md mx-auto mb-4">
-                      {outfits.length === 0
+                      {outfitDeletedOnly
+                        ? "Deleted outfits stay here for 7 days before permanent removal."
+                        : activeOutfitPool.length === 0
                         ? "Save your first outfit to see it here."
                         : "Try clearing a filter or searching a different name, color, or aesthetic."}
                     </p>
@@ -2736,42 +3643,72 @@ export default function App() {
                       const displayStatus =
                         outfit.status === "Complete" ? "Completed" : outfit.status;
                       const statusDot = OUTFIT_STATUS_DOTS[displayStatus] || "bg-stone-400";
+                      const isDeleted = isOutfitDeleted(outfit);
+                      const isChecked = selectedOutfitSet.has(outfit.id);
+
                       return (
                         <div
                           key={outfit.id}
-                          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm text-left flex flex-col justify-between gap-3"
+                          className={`rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col justify-between gap-3 transition ${
+                            isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200"
+                          }`}
                         >
                           <div>
-                            <div className="flex items-center justify-between mb-2">
-                              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-700">
-                                <span className={`w-2 h-2 rounded-full ${statusDot}`} />
-                                <span>{displayStatus}</span>
-                              </span>
-                              <div className="flex items-center gap-0.5">
-                                <span className="text-xs text-stone-500 mr-1.5">
-                                  {itemCount} piece{itemCount === 1 ? "" : "s"}
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <div className="flex items-center gap-2">
+                                <CardCheckbox
+                                  checked={isChecked}
+                                  label={`Select ${outfit.name}`}
+                                  onChange={() =>
+                                    setSelectedOutfitIds((prev) =>
+                                      toggleInArray(prev, outfit.id)
+                                    )
+                                  }
+                                />
+                                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-stone-700">
+                                  <span>
+                                    {itemCount} {itemCount === 1 ? "piece" : "pieces"}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className={`w-2 h-2 rounded-full ${statusDot}`} />
+                                  <span>{displayStatus}</span>
                                 </span>
-                                <ActionIcon
-                                  label="Duplicate"
-                                  onClick={() => handleDuplicateOutfit(outfit)}
-                                  className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-                                >
-                                  <Copy className="w-3.5 h-3.5" />
-                                </ActionIcon>
-                                <ActionIcon
-                                  label="Edit"
-                                  onClick={() => openEditOutfitModal(outfit)}
-                                  className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </ActionIcon>
-                                <ActionIcon
-                                  label="Delete"
-                                  onClick={() => handleDeleteOutfit(outfit)}
-                                  className="text-stone-400 hover:text-rose-600 hover:bg-rose-50"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </ActionIcon>
+                              </div>
+
+                              <div className="flex items-center gap-0.5">
+                                {isDeleted ? (
+                                  <ActionIcon
+                                    label="Restore"
+                                    onClick={() => restoreOutfits([outfit])}
+                                    className="text-emerald-700 hover:bg-emerald-50"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </ActionIcon>
+                                ) : (
+                                  <>
+                                    <ActionIcon
+                                      label="Duplicate"
+                                      onClick={() => handleDuplicateOutfit(outfit)}
+                                      className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </ActionIcon>
+                                    <ActionIcon
+                                      label="Edit"
+                                      onClick={() => openEditOutfitModal(outfit)}
+                                      className="text-stone-400 hover:text-stone-900 hover:bg-stone-100"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </ActionIcon>
+                                    <ActionIcon
+                                      label="Delete"
+                                      onClick={() => handleDeleteOutfit(outfit)}
+                                      className="text-stone-400 hover:text-rose-600 hover:bg-rose-50"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </ActionIcon>
+                                  </>
+                                )}
                               </div>
                             </div>
 
@@ -3257,11 +4194,17 @@ export default function App() {
               </div>
             ) : (
               <div className="space-y-6">
-                {/* Upcoming trips framed rectangle */}
                 <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
                   <div className="flex items-center justify-between mb-3.5">
                     <h2 className="text-sm font-semibold text-stone-900 tabular-nums">
-                      Upcoming trips · {upcomingTrips.length}
+                      {activeTripCount > 0 ? "Current & upcoming trips" : "Upcoming trips"} ·{" "}
+                      {upcomingTrips.length}
+                      {activeTripCount > 0 && (
+                        <span className="text-emerald-700 font-medium">
+                          {" "}
+                          ({activeTripCount} active)
+                        </span>
+                      )}
                     </h2>
                   </div>
                   {upcomingTrips.length === 0 ? (
@@ -3272,42 +4215,57 @@ export default function App() {
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      {upcomingTrips.map((trip) => (
-                        <div
-                          key={trip.id}
-                          className="rounded-xl border border-stone-200 bg-stone-50/70 p-4 flex flex-col justify-between gap-2"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <h3 className="text-sm font-semibold text-stone-900">
-                                {trip.title}
-                              </h3>
-                              <p className="text-xs text-stone-500 mt-0.5">
-                                {trip.destinations.join(" · ")}
-                              </p>
+                      {upcomingTrips.map((trip) => {
+                        const happeningNow = isTripActive(trip, todayIso);
+                        return (
+                          <div
+                            key={trip.id}
+                            className={`rounded-xl border p-4 flex flex-col justify-between gap-2 ${
+                              happeningNow
+                                ? "border-emerald-300 bg-emerald-50/40"
+                                : "border-stone-200 bg-stone-50/70"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                {happeningNow && (
+                                  <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 mb-1">
+                                    <span className="relative flex h-2 w-2">
+                                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                                    </span>
+                                    Happening now
+                                  </span>
+                                )}
+                                <h3 className="text-sm font-semibold text-stone-900">
+                                  {trip.title}
+                                </h3>
+                                <p className="text-xs text-stone-500 mt-0.5">
+                                  {trip.destinations.join(" · ")}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTrip(trip.id)}
+                                className="text-stone-300 hover:text-rose-600 p-0.5"
+                                title="Delete trip"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteTrip(trip.id)}
-                              className="text-stone-300 hover:text-rose-600 p-0.5"
-                              title="Delete trip"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {(trip.startDate || trip.endDate) && (
+                              <p className="text-xs text-stone-600">
+                                {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
+                                {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
+                              </p>
+                            )}
                           </div>
-                          {(trip.startDate || trip.endDate) && (
-                            <p className="text-xs text-stone-600">
-                              {trip.startDate ? formatUsDate(trip.startDate) : "TBD"}
-                              {trip.endDate ? ` – ${formatUsDate(trip.endDate)}` : ""}
-                            </p>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </section>
 
-                {/* Past trips framed rectangle */}
                 <section className="rounded-2xl border border-stone-200 bg-stone-100/70 p-5">
                   <div className="flex items-center justify-between mb-3.5">
                     <h2 className="text-sm font-semibold text-stone-700 tabular-nums">
@@ -3494,43 +4452,6 @@ export default function App() {
                 </div>
               </div>
 
-              {(tripDestinations.length > 0 || tripStartDate || tripEndDate) && (
-                <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 text-xs text-stone-600">
-                  Planning{" "}
-                  <strong className="text-stone-900">
-                    {tripTitle.trim() || tripDestinations.join(" & ") || "your trip"}
-                  </strong>
-                  {tripDestinations.length > 0 && (
-                    <>
-                      {" "}
-                      to{" "}
-                      <strong className="text-stone-900">
-                        {tripDestinations.join(" · ")}
-                      </strong>
-                    </>
-                  )}
-                  {tripStartDate && (
-                    <>
-                      {" "}
-                      from{" "}
-                      <strong className="text-stone-900">
-                        {formatUsDate(tripStartDate)}
-                      </strong>
-                    </>
-                  )}
-                  {tripEndDate && (
-                    <>
-                      {" "}
-                      to{" "}
-                      <strong className="text-stone-900">
-                        {formatUsDate(tripEndDate)}
-                      </strong>
-                    </>
-                  )}
-                  .
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={savingTrip || tripDestinations.length === 0}
@@ -3542,6 +4463,59 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* FLOATING TRANSLUCENT GLASS BULK TOOLBAR */}
+      {activeTab === "closet" && !isAddingPiece && selectedItemIds.length > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-white/80 bg-white/70 backdrop-blur-xl px-4 py-2 shadow-2xl">
+          <span className="text-xs font-semibold text-stone-800 pr-1 tabular-nums">
+            {selectedItemIds.length} selected
+          </span>
+
+          <GlassToolbarButton label="Favorite" onClick={handleBulkFavoriteItems}>
+            <Heart className="w-4 h-4 text-rose-500" />
+          </GlassToolbarButton>
+
+          <GlassToolbarButton label="Archive" onClick={handleBulkArchiveItems}>
+            <Archive className="w-4 h-4" />
+          </GlassToolbarButton>
+
+          {selectedDeletedItemsCount > 0 && (
+            <GlassToolbarButton label="Restore" onClick={handleBulkRestoreItems}>
+              <RotateCcw className="w-4 h-4 text-emerald-700" />
+            </GlassToolbarButton>
+          )}
+
+          <GlassToolbarButton label="Delete" onClick={handleBulkDeleteItems}>
+            <Trash2 className="w-4 h-4 text-rose-600" />
+          </GlassToolbarButton>
+
+          <GlassToolbarButton label="Clear selection" onClick={() => setSelectedItemIds([])}>
+            <X className="w-4 h-4" />
+          </GlassToolbarButton>
+        </div>
+      )}
+
+      {activeTab === "outfits" && !isStylingLook && selectedOutfitIds.length > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-white/80 bg-white/70 backdrop-blur-xl px-4 py-2 shadow-2xl">
+          <span className="text-xs font-semibold text-stone-800 pr-1 tabular-nums">
+            {selectedOutfitIds.length} selected
+          </span>
+
+          {selectedDeletedOutfitsCount > 0 && (
+            <GlassToolbarButton label="Restore" onClick={handleBulkRestoreOutfits}>
+              <RotateCcw className="w-4 h-4 text-emerald-700" />
+            </GlassToolbarButton>
+          )}
+
+          <GlassToolbarButton label="Delete" onClick={handleBulkDeleteOutfits}>
+            <Trash2 className="w-4 h-4 text-rose-600" />
+          </GlassToolbarButton>
+
+          <GlassToolbarButton label="Clear selection" onClick={() => setSelectedOutfitIds([])}>
+            <X className="w-4 h-4" />
+          </GlassToolbarButton>
+        </div>
+      )}
 
       {/* QUICK INFO / PIECE DETAILS MODAL */}
       {detailItem && (
