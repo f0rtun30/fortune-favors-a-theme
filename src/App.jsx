@@ -3265,41 +3265,8 @@ export default function App() {
                   }`}
                 >
                   <label className="block text-left text-xs font-medium text-stone-700">
-                    {editingItemId
-                      ? "Photo * (upload or paste URL to replace without re-analyzing)"
-                      : `Photo * (drag & drop up to ${BULK_MAX_FILES})`}
+                    Photo *
                   </label>
-
-                  <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
-                    <Upload className="w-4 h-4" />
-                    {uploading
-                      ? "Uploading photo"
-                      : analyzing
-                      ? "Autofilling details"
-                      : editingItemId
-                      ? "Replace photo"
-                      : "Upload photo(s)"}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple={!editingItemId}
-                      className="hidden"
-                      disabled={uploading || analyzing}
-                      onChange={(e) => processFilesIntoQueue(e.target.files)}
-                    />
-                  </label>
-
-                  <input
-                    type="url"
-                    placeholder="Or paste photo URL from the web"
-                    value={itemForm.image_url}
-                    onChange={(e) => {
-                      setItemForm({ ...itemForm, image_url: e.target.value });
-                      setAutofillError("");
-                      setFormError("");
-                    }}
-                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
-                  />
 
                   <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
                     {itemForm.image_url ? (
@@ -3364,10 +3331,41 @@ export default function App() {
                     ) : (
                       <div className="text-center text-xs text-stone-400 space-y-1">
                         <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
-                        <p>Drop photo(s) here or upload to get started</p>
+                        <p>Drag and drop a photo here</p>
                       </div>
                     )}
                   </div>
+
+                  <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
+                    <Upload className="w-4 h-4" />
+                    {uploading
+                      ? "Uploading photo"
+                      : analyzing
+                      ? "Autofilling details"
+                      : editingItemId
+                      ? "Replace photo"
+                      : "Upload photo(s)"}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple={!editingItemId}
+                      className="hidden"
+                      disabled={uploading || analyzing}
+                      onChange={(e) => processFilesIntoQueue(e.target.files)}
+                    />
+                  </label>
+
+                  <input
+                    type="url"
+                    placeholder="Or paste photo URL from the web"
+                    value={itemForm.image_url}
+                    onChange={(e) => {
+                      setItemForm({ ...itemForm, image_url: e.target.value });
+                      setAutofillError("");
+                      setFormError("");
+                    }}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                  />
                 </div>
 
                 <div className="lg:col-span-7 space-y-4">
@@ -3393,7 +3391,7 @@ export default function App() {
                       Status *
                     </label>
                     <div className="grid grid-cols-3 gap-2">
-                      {ITEM_STATUS_OPTIONS.map(({ label, emoji, hex }) => {
+                      {ITEM_STATUS_OPTIONS.map(({ label, emoji }) => {
                         const active = itemForm.status === label;
                         return (
                           <button
@@ -3408,7 +3406,6 @@ export default function App() {
                           >
                             <span>{emoji}</span>
                             <span>{label}</span>
-                            <ColorDot hex={hex} />
                           </button>
                         );
                       })}
