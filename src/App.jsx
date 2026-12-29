@@ -102,11 +102,11 @@ function hasBgRemoved(url) {
   return Boolean(url && (url.includes("bgremove") || url.includes("bg-remove")));
 }
 
-async function analyzeItemPhoto(imageUrl) {
+async function analyzeItemPhoto(imageUrl, tasteProfile = null) {
   const res = await fetch("/api/analyze-photo", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ imageUrl }),
+    body: JSON.stringify({ imageUrl, tasteProfile }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -726,7 +726,6 @@ export default function App() {
   const [visibleCount, setVisibleCount] = useState(INFINITE_SCROLL_STEP);
   const loadMoreSentinelRef = useRef(null);
 
-  // Scroll restoration state for edit -> save -> back to closet flow.
   const closetScrollRef = useRef(null);
   const shouldRestoreScrollRef = useRef(false);
 
@@ -811,6 +810,16 @@ export default function App() {
     }
   }, [itemSets]);
 
+  const syncItemSetsOnline = useCallback(async (nextSets) => {
+    try {
+      await supabase
+        .from("app_state")
+        .upsert({ key: "item_sets", value: nextSets, updated_at: new Date().toISOString() });
+    } catch {
+      // localStorage fallback remains active
+    }
+  }, []);
+
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const archivedSet = useMemo(() => new Set(archivedIds), [archivedIds]);
 
@@ -823,6 +832,27 @@ export default function App() {
     });
     return map;
   }, [itemSets]);
+
+  // Build compact taste profile for /api/analyze-photo to reduce Y2K/indie sleaze bias.
+  const closetTasteProfile = useMemo(() => {
+    const counts = {};
+    items.forEach((item) => {
+      (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((tag) => {
+        counts[tag] = (counts[tag] || 0) + 1;
+      });
+    });
+    const topAesthetics = Object.entries(counts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([tag]) => tag);
+
+    return {
+      topAesthetics,
+      avoidDefaultBias: ["Y2K", "Indie sleaze"],
+      guidance:
+        "Prioritize grounded aesthetics matching the garment construction and closet history before defaulting to Y2K or Indie sleaze.",
+    };
+  }, [items]);
 
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const [selectedOutfitIds, setSelectedOutfitIds] = useState([]);
@@ -1015,6 +1045,19 @@ export default function App() {
 
         setOutfits(loadedOutfits);
 
+        try {
+          const { data: stateRow } = await supabase
+            .from("app_state")
+            .select("value")
+            .eq("key", "item_sets")
+            .maybeSingle();
+          if (stateRow?.value && typeof stateRow.value === "object") {
+            setItemSets(stateRow.value);
+          }
+        } catch {
+          // keep local sets if table isn't created yet
+        }
+
         const { data: tripsData, error: tripsErr } = await supabase
           .from("trips")
           .select("*")
@@ -1056,7 +1099,6 @@ export default function App() {
     };
   }, [fetchCloset]);
 
-  // Restore scroll position after saving or returning from editing a piece.
   useEffect(() => {
     if (activeTab === "closet" && !isAddingPiece && shouldRestoreScrollRef.current) {
       shouldRestoreScrollRef.current = false;
@@ -1223,11 +1265,13 @@ export default function App() {
 
     const setId = `set-${Date.now()}`;
     const ids = [...selectedItemIds];
-    setItemSets((prev) => ({
-      ...prev,
+    const nextSets = {
+      ...itemSets,
       [setId]: { id: setId, name, itemIds: ids },
-    }));
+    };
+    setItemSets(nextSets);
     setSelectedItemIds([]);
+    syncItemSetsOnline(nextSets);
 
     try {
       await supabase.from("items").update({ set_id: setId }).in("id", ids);
@@ -1416,7 +1460,7 @@ export default function App() {
     setAutofillError("");
     try {
       setAnalyzing(true);
-      const data = await analyzeItemPhoto(imageUrl);
+      const data = await analyzeItemPhoto(imageUrl, closetTasteProfile);
       if (editingItemIdRef.current) return;
       const validOccasions = Array.isArray(data.occasions)
         ? data.occasions.filter((tag) => ALL_OCCASION_AND_PRACTICALITY_TAGS.includes(tag))
@@ -1488,7 +1532,6 @@ export default function App() {
       setItemForm((prev) => ({ ...prev, image_url: rawUrl }));
       setUploading(false);
 
-      // Never re-analyze or refresh form fields when editing an existing piece.
       if (!editingItemIdRef.current) {
         await runAutoFill(rawUrl);
       }
@@ -2247,7 +2290,6 @@ export default function App() {
     [filteredAndSortedItems, visibleCount]
   );
 
-  // Endless scroll via IntersectionObserver (no "Show more" button required).
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
     if (!el || activeTab !== "closet" || isAddingPiece) return;
@@ -2722,6 +2764,18 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setSetsOnly((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition border ${
+                      setsOnly
+                        ? "border-stone-900 bg-stone-900 text-white"
+                        : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                    }`}
+                  >
+                    <Layers className="w-3 h-3" />
+                    Sets
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       setArchivedOnly((v) => !v);
                       setDeletedItemsOnly(false);
@@ -2774,18 +2828,6 @@ export default function App() {
                         </button>
                       );
                     })}
-                    <button
-                      type="button"
-                      onClick={() => setSetsOnly((v) => !v)}
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                        setsOnly
-                          ? "bg-stone-900 text-white"
-                          : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
-                      }`}
-                    >
-                      <Layers className="w-3 h-3" />
-                      <span>Sets</span>
-                    </button>
                   </div>
                 </div>
 
