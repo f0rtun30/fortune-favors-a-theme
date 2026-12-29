@@ -44,6 +44,7 @@ const supabase = createClient(
 
 const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
 const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
+const WEEKLY_TREND_MS = 7 * 24 * 60 * 60 * 1000;
 const BULK_MAX_FILES = 30;
 const ROLLING_ANALYSIS_WINDOW = 3;
 const INFINITE_SCROLL_STEP = 12;
@@ -77,10 +78,11 @@ const TREND_SOURCES = [
   { label: "Who What Wear", url: "https://www.whowhatwear.com/fashion/trends" },
 ];
 
-// 5 external trends used to automatically match pieces in your closet.
-const EXTERNAL_TREND_FEED = [
+// 10-trend weekly feed: 5 general (macro) + 5 specific (micro/viral).
+const DEFAULT_WEEKLY_TRENDS = [
   {
-    id: "trend-royalberry",
+    id: "gen-royalberry",
+    tier: "general",
     name: "Royalberry & Rich Clashes",
     summary: "Deep berry, plum, and statement red paired with grounded neutrals.",
     sourceLabel: "Pinterest Predicts",
@@ -90,7 +92,8 @@ const EXTERNAL_TREND_FEED = [
     categories: ["Tops", "Dresses", "Bags", "Shoes"],
   },
   {
-    id: "trend-proportions",
+    id: "gen-proportions",
+    tier: "general",
     name: "Playful Proportions",
     summary: "Cropped or sculptural tops balanced with relaxed trousers or skirts.",
     sourceLabel: "Vogue Trends",
@@ -100,17 +103,19 @@ const EXTERNAL_TREND_FEED = [
     categories: ["Outerwear", "Tops", "Bottoms"],
   },
   {
-    id: "trend-animal-print",
-    name: "Animal Print Accents",
-    summary: "Leopard, tiger, and graphic prints anchoring simple silhouettes.",
-    sourceLabel: "Who What Wear",
-    sourceUrl: "https://www.whowhatwear.com/fashion/trends/2027-trends-to-wear-now",
-    keywords: ["leopard", "tiger", "zebra", "cheetah", "print", "animal", "spotted"],
-    colors: ["Brown", "Black", "Beige"],
-    categories: ["Tops", "Bottoms", "Bags", "Accessories"],
+    id: "gen-tactile-mix",
+    tier: "general",
+    name: "Tactile & Romantic Mix",
+    summary: "Sheer mesh, lace, satin, and fringe layered for contrast.",
+    sourceLabel: "InStyle",
+    sourceUrl: "https://www.instyle.com/fashion-5341673",
+    keywords: ["mesh", "lace", "satin", "silk", "suede", "fringe", "sheer", "ruffle"],
+    colors: ["Pink", "White", "Brown", "Black"],
+    categories: ["Tops", "Dresses", "Jumpsuits"],
   },
   {
-    id: "trend-cyber-grime",
+    id: "gen-cyber-grime",
+    tier: "general",
     name: "Cyber Grime & Hardware",
     summary: "Utility zips, metallic finishes, and moody street textures.",
     sourceLabel: "WWD Trends",
@@ -120,14 +125,70 @@ const EXTERNAL_TREND_FEED = [
     categories: ["Outerwear", "Tops", "Bags", "Shoes"],
   },
   {
-    id: "trend-tactile-mix",
-    name: "Tactile & Romantic Mix",
-    summary: "Sheer mesh, lace, satin, and fringe layered for contrast.",
-    sourceLabel: "InStyle",
-    sourceUrl: "https://www.instyle.com/fashion-5341673",
-    keywords: ["mesh", "lace", "satin", "silk", "suede", "fringe", "sheer", "ruffle"],
-    colors: ["Pink", "White", "Brown", "Black"],
-    categories: ["Tops", "Dresses", "Jumpsuits"],
+    id: "gen-quiet-prep",
+    tier: "general",
+    name: "Softened Heritage Prep",
+    summary: "Crisp collars, collegiate knits, and relaxed loafers.",
+    sourceLabel: "Who What Wear",
+    sourceUrl: "https://www.whowhatwear.com/fashion/trends",
+    keywords: ["preppy", "polo", "stripe", "loafers", "cardigan", "plaid", "collar"],
+    colors: ["Blue", "White", "Brown", "Green"],
+    categories: ["Tops", "Outerwear", "Shoes"],
+  },
+  {
+    id: "spec-brown-blue-polka",
+    tier: "specific",
+    name: "Brown Skirt + Blue Polka Dots",
+    summary: "Specific viral combo: espresso/brown bottoms paired with cobalt or sky accents.",
+    sourceLabel: "Google Trends",
+    sourceUrl: "https://trends.google.com/home?hl=en-US",
+    keywords: ["polka", "dot", "brown", "blue", "cobalt", "skirt", "midi"],
+    colors: ["Brown", "Blue"],
+    categories: ["Bottoms", "Dresses", "Tops"],
+  },
+  {
+    id: "spec-animal-print-accents",
+    tier: "specific",
+    name: "Animal Print Accents",
+    summary: "Leopard, tiger, or zebra details anchoring an otherwise plain outfit.",
+    sourceLabel: "Who What Wear",
+    sourceUrl: "https://www.whowhatwear.com/fashion/trends",
+    keywords: ["leopard", "tiger", "zebra", "cheetah", "animal", "print", "spotted"],
+    colors: ["Brown", "Black", "Beige"],
+    categories: ["Tops", "Bags", "Shoes", "Accessories"],
+  },
+  {
+    id: "spec-utility-corset",
+    tier: "specific",
+    name: "Zip-Up Utility Corsets",
+    summary: "Structured bustiers and corsets finished with exposed zippers or cargo pockets.",
+    sourceLabel: "WWD Trends",
+    sourceUrl: "https://wwd.com/fashion-news/fashion-trends/",
+    keywords: ["corset", "bustier", "zip", "utility", "cargo"],
+    colors: ["Black", "Orange", "Brown"],
+    categories: ["Tops", "Jumpsuits"],
+  },
+  {
+    id: "spec-fringe-suede",
+    tier: "specific",
+    name: "Suede Fringe & Western Trim",
+    summary: "Tactile suede movement on jackets, bags, or cropped tops.",
+    sourceLabel: "Vogue Trends",
+    sourceUrl: "https://www.vogue.com/fashion/trends",
+    keywords: ["suede", "fringe", "western", "tassel", "cowboy"],
+    colors: ["Brown", "Beige"],
+    categories: ["Outerwear", "Tops", "Bags"],
+  },
+  {
+    id: "spec-metallic-mini",
+    tier: "specific",
+    name: "Liquid Chrome Minis & Totes",
+    summary: "High-shine silver/metallic pieces balanced against everyday canvas totes.",
+    sourceLabel: "Pinterest Trends",
+    sourceUrl: "http://trends.pinterest.com/",
+    keywords: ["metallic", "silver", "chrome", "mini", "tote"],
+    colors: ["Metallic", "Gray", "White"],
+    categories: ["Bottoms", "Bags", "Shoes"],
   },
 ];
 
@@ -145,9 +206,9 @@ function scoreItemForTrend(item, trend) {
     .toLowerCase();
 
   let score = 0;
-  if (trend.colors.includes(item.color_family)) score += 2;
-  if (trend.categories.includes(item.category)) score += 1;
-  trend.keywords.forEach((kw) => {
+  if ((trend.colors || []).includes(item.color_family)) score += 2;
+  if ((trend.categories || []).includes(item.category)) score += 1;
+  (trend.keywords || []).forEach((kw) => {
     if (hay.includes(kw)) score += 3;
   });
   return score;
@@ -303,7 +364,6 @@ function suggestSetName(selectedItems) {
   return `Set · ${selectedItems.length} pieces`;
 }
 
-// Reused across duplicate detection and Canva/Pinterest outfit translation.
 function normalizeNameForMatch(raw) {
   return (raw || "")
     .toLowerCase()
@@ -458,10 +518,7 @@ const MAIN_APPAREL_CATEGORIES = new Set([
 
 function getOutfitColorMetric(linkedPieces) {
   if (!linkedPieces || linkedPieces.length === 0) return null;
-
-  const apparelPieces = linkedPieces.filter((p) =>
-    MAIN_APPAREL_CATEGORIES.has(p.category)
-  );
+  const apparelPieces = linkedPieces.filter((p) => MAIN_APPAREL_CATEGORIES.has(p.category));
   const pool = apparelPieces.length > 0 ? apparelPieces : linkedPieces;
 
   const bucketCounts = new Map();
@@ -469,11 +526,8 @@ function getOutfitColorMetric(linkedPieces) {
     const metric = getItemColorScore(piece);
     const bucketKey = `${Math.round(metric.score / 12)}:${metric.label}`;
     const existing = bucketCounts.get(bucketKey);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      bucketCounts.set(bucketKey, { count: 1, ...metric });
-    }
+    if (existing) existing.count += 1;
+    else bucketCounts.set(bucketKey, { count: 1, ...metric });
   });
 
   const ranked = Array.from(bucketCounts.values()).sort((a, b) => {
@@ -543,7 +597,7 @@ function getMoodboardLayout(category, idx) {
   const base = getAutoLayout(category, idx);
   const jitterX = ((idx * 17) % 15) - 7;
   const jitterY = ((idx * 23) % 13) - 6;
-  const jitterRot = ((idx % 2 === 0 ? 1 : -1) * (5 + (idx % 7)));
+  const jitterRot = (idx % 2 === 0 ? 1 : -1) * (5 + (idx % 7));
   return {
     ...base,
     x: Math.min(84, Math.max(16, base.x + jitterX)),
@@ -942,6 +996,12 @@ export default function App() {
   const closetScrollRef = useRef(null);
   const shouldRestoreScrollRef = useRef(false);
 
+  // Weekly automated backend trend feed state
+  const [weeklyTrends, setWeeklyTrends] = useState(DEFAULT_WEEKLY_TRENDS);
+  const [weeklyTrendsUpdatedAt, setWeeklyTrendsUpdatedAt] = useState("");
+  const [trendTierFilter, setTrendTierFilter] = useState("all");
+  const [refreshingTrends, setRefreshingTrends] = useState(false);
+
   const [insightHistory, setInsightHistory] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_insights_history");
@@ -1036,6 +1096,38 @@ export default function App() {
         .upsert({ key, value, updated_at: new Date().toISOString() });
     } catch {}
   }, []);
+
+  const refreshWeeklyTrendsFromBackend = useCallback(
+    async (force = false) => {
+      const lastTs = weeklyTrendsUpdatedAt ? new Date(weeklyTrendsUpdatedAt).getTime() : 0;
+      const isStale = !lastTs || Date.now() - lastTs >= WEEKLY_TREND_MS;
+      if (!force && !isStale) return;
+
+      setRefreshingTrends(true);
+      try {
+        const res = await fetch("/api/trends/refresh", { method: "POST" });
+        if (res.ok) {
+          const payload = await res.json();
+          if (Array.isArray(payload?.trends) && payload.trends.length > 0) {
+            const nextTrends = payload.trends.slice(0, 10);
+            const updatedAt = payload.updatedAt || new Date().toISOString();
+            setWeeklyTrends(nextTrends);
+            setWeeklyTrendsUpdatedAt(updatedAt);
+            await syncAppState("weekly_trend_feed", {
+              updatedAt,
+              trends: nextTrends,
+            });
+            return;
+          }
+        }
+      } catch {
+        // Backend endpoint optional; keep cached/default 10-trend feed.
+      } finally {
+        setRefreshingTrends(false);
+      }
+    },
+    [weeklyTrendsUpdatedAt, syncAppState]
+  );
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const archivedSet = useMemo(() => new Set(archivedIds), [archivedIds]);
@@ -1263,13 +1355,21 @@ export default function App() {
           const { data: stateRows } = await supabase
             .from("app_state")
             .select("key, value")
-            .in("key", ["item_sets", "style_insights_history"]);
+            .in("key", ["item_sets", "style_insights_history", "weekly_trend_feed"]);
           (stateRows || []).forEach((row) => {
             if (row.key === "item_sets" && row.value && typeof row.value === "object") {
               setItemSets(row.value);
             }
             if (row.key === "style_insights_history" && Array.isArray(row.value)) {
               setInsightHistory(row.value);
+            }
+            if (row.key === "weekly_trend_feed" && row.value && typeof row.value === "object") {
+              if (Array.isArray(row.value.trends) && row.value.trends.length > 0) {
+                setWeeklyTrends(row.value.trends.slice(0, 10));
+              }
+              if (row.value.updatedAt) {
+                setWeeklyTrendsUpdatedAt(row.value.updatedAt);
+              }
             }
           });
         } catch {}
@@ -1338,7 +1438,12 @@ export default function App() {
 
   const trendMatches = useMemo(() => {
     const pool = items.filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i));
-    return EXTERNAL_TREND_FEED.map((trend) => {
+    const filteredTrends =
+      trendTierFilter === "all"
+        ? weeklyTrends
+        : weeklyTrends.filter((t) => t.tier === trendTierFilter);
+
+    return filteredTrends.map((trend) => {
       const scored = pool
         .map((item) => ({ item, score: scoreItemForTrend(item, trend) }))
         .filter((x) => x.score >= 2)
@@ -1347,7 +1452,7 @@ export default function App() {
         .map((x) => x.item);
       return { ...trend, matchedItems: scored };
     });
-  }, [items, archivedSet, isItemDeleted]);
+  }, [items, archivedSet, isItemDeleted, weeklyTrends, trendTierFilter]);
 
   const handleGenerateInsights = () => {
     const activeItems = items.filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i));
@@ -1357,6 +1462,7 @@ export default function App() {
     setInsightHistory(nextHistory);
     setExpandedInsightId(snapshot.id);
     syncAppState("style_insights_history", nextHistory);
+    refreshWeeklyTrendsFromBackend(false);
   };
 
   const handleDeleteInsight = (id) => {
@@ -1404,6 +1510,9 @@ export default function App() {
 
   const handleRefFileUpload = async (file) => {
     if (!file) return;
+    if (refPreviewUrl?.startsWith("blob:")) {
+      URL.revokeObjectURL(refPreviewUrl);
+    }
     const localUrl = URL.createObjectURL(file);
     setRefPreviewUrl(localUrl);
     try {
@@ -1512,7 +1621,11 @@ export default function App() {
     return missingCats
       .map((cat) =>
         items.find(
-          (i) => !archivedSet.has(i.id) && !isItemDeleted(i) && i.category === cat && !onBoard.has(i.id)
+          (i) =>
+            !archivedSet.has(i.id) &&
+            !isItemDeleted(i) &&
+            i.category === cat &&
+            !onBoard.has(i.id)
         )
       )
       .filter(Boolean);
@@ -1587,7 +1700,13 @@ export default function App() {
   const handleSaveItem = async (e) => {
     e.preventDefault();
     setFormError("");
-    if (!itemForm.image_url.trim() || !itemForm.name.trim() || !itemForm.category || !itemForm.status || !itemForm.color_family) {
+    if (
+      !itemForm.image_url.trim() ||
+      !itemForm.name.trim() ||
+      !itemForm.category ||
+      !itemForm.status ||
+      !itemForm.color_family
+    ) {
       setFormError("Please complete photo, name, category, status, and color.");
       return;
     }
@@ -1641,7 +1760,7 @@ export default function App() {
     return [...filtered].sort((a, b) => {
       if (closetSortBy === "alpha") return (a.name || "").localeCompare(b.name || "") * dir;
       if (closetSortBy === "color") return (getItemColorScore(a).score - getItemColorScore(b).score) * dir;
-      return ((new Date(a.created_at || 0).getTime()) - (new Date(b.created_at || 0).getTime())) * dir;
+      return (new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime()) * dir;
     });
   }, [
     activeClosetPool,
@@ -1661,7 +1780,21 @@ export default function App() {
 
   useEffect(() => {
     setVisibleCount(INFINITE_SCROLL_STEP);
-  }, [searchQuery, categoryFilters, setsOnly, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, favoritesOnly, archivedOnly, deletedItemsOnly, closetSortBy, closetSortDir, activeTab]);
+  }, [
+    searchQuery,
+    categoryFilters,
+    setsOnly,
+    colorFamilyFilters,
+    undertoneFilters,
+    statusFilters,
+    occasionFilters,
+    favoritesOnly,
+    archivedOnly,
+    deletedItemsOnly,
+    closetSortBy,
+    closetSortDir,
+    activeTab,
+  ]);
 
   const visibleClosetItems = useMemo(
     () => filteredAndSortedItems.slice(0, visibleCount),
@@ -1670,7 +1803,8 @@ export default function App() {
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
-    if (!el || activeTab !== "closet" || isAddingPiece || visibleCount >= filteredAndSortedItems.length) return;
+    if (!el || activeTab !== "closet" || isAddingPiece || visibleCount >= filteredAndSortedItems.length)
+      return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
@@ -1714,7 +1848,9 @@ export default function App() {
                 key={id}
                 onClick={() => switchTab(id)}
                 className={`inline-flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-sm font-medium transition ${
-                  activeTab === id ? "bg-stone-900 text-white" : "text-stone-600 hover:bg-stone-100"
+                  activeTab === id
+                    ? "bg-stone-900 text-white"
+                    : "text-stone-600 hover:bg-stone-100"
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -1741,7 +1877,9 @@ export default function App() {
                   type="button"
                   onClick={() => setFavoritesOnly((v) => !v)}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium border ${
-                    favoritesOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200"
+                    favoritesOnly
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-stone-50 border-stone-200"
                   }`}
                 >
                   <Heart className="w-3 h-3" /> Favorites
@@ -1750,7 +1888,9 @@ export default function App() {
                   type="button"
                   onClick={() => setSetsOnly((v) => !v)}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium border ${
-                    setsOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200"
+                    setsOnly
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-stone-50 border-stone-200"
                   }`}
                 >
                   <Layers className="w-3 h-3" /> Sets
@@ -1762,7 +1902,9 @@ export default function App() {
                     setDeletedItemsOnly(false);
                   }}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium border ${
-                    archivedOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200"
+                    archivedOnly
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-stone-50 border-stone-200"
                   }`}
                 >
                   <Archive className="w-3 h-3" /> Archived
@@ -1774,20 +1916,23 @@ export default function App() {
                     setArchivedOnly(false);
                   }}
                   className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium border ${
-                    deletedItemsOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200"
+                    deletedItemsOnly
+                      ? "bg-stone-900 text-white border-stone-900"
+                      : "bg-stone-50 border-stone-200"
                   }`}
                 >
                   <Trash2 className="w-3 h-3" /> Deleted
                 </button>
               </div>
-              {/* Category / Status / Color / Undertone / Occasion filters */}
               <div className="flex flex-wrap gap-1.5">
                 {CATEGORIES.map(({ name, emoji }) => (
                   <button
                     key={name}
                     onClick={() => setCategoryFilters((p) => toggleInArray(p, name))}
                     className={`rounded-full px-2.5 py-1 text-xs ${
-                      categoryFilters.includes(name) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200"
+                      categoryFilters.includes(name)
+                        ? "bg-stone-900 text-white"
+                        : "bg-stone-50 border border-stone-200"
                     }`}
                   >
                     {emoji} {name}
@@ -1828,20 +1973,33 @@ export default function App() {
                   <SortDropdown
                     sortBy={closetSortBy}
                     sortDir={closetSortDir}
-                    onSelectSort={(k) => handleSortSelect(k, closetSortBy, closetSortDir, setClosetSortBy, setClosetSortDir)}
+                    onSelectSort={(k) =>
+                      handleSortSelect(k, closetSortBy, closetSortDir, setClosetSortBy, setClosetSortDir)
+                    }
                   />
                 </div>
               </div>
 
               {loading ? (
-                <div className="rounded-2xl border bg-white p-10 text-center text-sm text-stone-500">Loading…</div>
+                <div className="rounded-2xl border bg-white p-10 text-center text-sm text-stone-500">
+                  Loading…
+                </div>
               ) : (
                 <>
-                  <div className={`grid ${gridCols === 4 ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"} gap-3.5`}>
+                  <div
+                    className={`grid ${
+                      gridCols === 4
+                        ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4"
+                        : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3"
+                    } gap-3.5`}
+                  >
                     {visibleClosetItems.map((item) => {
                       const groupSet = setByItemId[item.id];
                       return (
-                        <div key={item.id} className="rounded-2xl border border-stone-200 bg-white p-3 flex flex-col">
+                        <div
+                          key={item.id}
+                          className="rounded-2xl border border-stone-200 bg-white p-3 flex flex-col"
+                        >
                           <div className="relative aspect-[4/5] rounded-xl bg-stone-50 p-2 flex items-center justify-center">
                             <div className="absolute top-2.5 left-2.5">
                               <CardCheckbox
@@ -1850,8 +2008,16 @@ export default function App() {
                                 onChange={() => setSelectedItemIds((p) => toggleInArray(p, item.id))}
                               />
                             </div>
-                            <button type="button" onClick={() => setDetailItem(item)} className="h-full w-full flex items-center justify-center">
-                              <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
+                            <button
+                              type="button"
+                              onClick={() => setDetailItem(item)}
+                              className="h-full w-full flex items-center justify-center"
+                            >
+                              <img
+                                src={item.image_url}
+                                alt={item.name}
+                                className="h-full w-full object-contain"
+                              />
                             </button>
                             {groupSet && (
                               <span
@@ -1880,12 +2046,21 @@ export default function App() {
                           </div>
                           <div className="mt-auto pt-3 flex items-center justify-between">
                             <button
-                              onClick={() => addToCanvas(item) || setActiveTab("outfits") || setIsStylingLook(true)}
+                              type="button"
+                              onClick={() => {
+                                addToCanvas(item);
+                                setActiveTab("outfits");
+                                setIsStylingLook(true);
+                              }}
                               className="flex-1 rounded-lg bg-stone-900 py-1.5 text-xs font-medium text-white"
                             >
                               + Add to look
                             </button>
-                            <button onClick={() => openEditPieceView(item)} className="ml-2 p-1.5 text-stone-500 hover:text-stone-900">
+                            <button
+                              type="button"
+                              onClick={() => openEditPieceView(item)}
+                              className="ml-2 p-1.5 text-stone-500 hover:text-stone-900"
+                            >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           </div>
@@ -1893,7 +2068,9 @@ export default function App() {
                       );
                     })}
                   </div>
-                  {visibleCount < filteredAndSortedItems.length && <div ref={loadMoreSentinelRef} className="h-10" />}
+                  {visibleCount < filteredAndSortedItems.length && (
+                    <div ref={loadMoreSentinelRef} className="h-10" />
+                  )}
                 </>
               )}
             </div>
@@ -1996,7 +2173,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() =>
-                        setCanvasBgUrl(generateMoodBackdropDataUrl(`${outfitName} ${canvasItems.map((i) => i.aesthetics?.join(" ")).join(" ")}`))
+                        setCanvasBgUrl(
+                          generateMoodBackdropDataUrl(
+                            `${outfitName} ${canvasItems
+                              .map((i) => i.aesthetics?.join(" "))
+                              .join(" ")}`
+                          )
+                        )
                       }
                       className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-medium text-stone-800 hover:bg-stone-100"
                     >
@@ -2049,7 +2232,11 @@ export default function App() {
                     }`}
                     style={
                       canvasBgUrl
-                        ? { backgroundImage: `url(${canvasBgUrl})`, backgroundSize: "cover", backgroundPosition: "center" }
+                        ? {
+                            backgroundImage: `url(${canvasBgUrl})`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center",
+                          }
                         : undefined
                     }
                   >
@@ -2104,7 +2291,12 @@ export default function App() {
                             >
                               <button
                                 type="button"
-                                onClick={() => updateSelectedLayouts((cur) => ({ ...cur, width: Math.max(10, cur.width - 5) }))}
+                                onClick={() =>
+                                  updateSelectedLayouts((cur) => ({
+                                    ...cur,
+                                    width: Math.max(10, cur.width - 5),
+                                  }))
+                                }
                                 className="p-1 hover:bg-stone-100 rounded-full"
                                 title="Smaller"
                               >
@@ -2112,7 +2304,12 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => updateSelectedLayouts((cur) => ({ ...cur, width: Math.min(78, cur.width + 5) }))}
+                                onClick={() =>
+                                  updateSelectedLayouts((cur) => ({
+                                    ...cur,
+                                    width: Math.min(78, cur.width + 5),
+                                  }))
+                                }
                                 className="p-1 hover:bg-stone-100 rounded-full"
                                 title="Larger"
                               >
@@ -2120,7 +2317,12 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => updateSelectedLayouts((cur) => ({ ...cur, rotation: cur.rotation - 7 }))}
+                                onClick={() =>
+                                  updateSelectedLayouts((cur) => ({
+                                    ...cur,
+                                    rotation: cur.rotation - 7,
+                                  }))
+                                }
                                 className="p-1 hover:bg-stone-100 rounded-full"
                                 title="Rotate left"
                               >
@@ -2128,7 +2330,12 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => updateSelectedLayouts((cur) => ({ ...cur, rotation: cur.rotation + 7 }))}
+                                onClick={() =>
+                                  updateSelectedLayouts((cur) => ({
+                                    ...cur,
+                                    rotation: cur.rotation + 7,
+                                  }))
+                                }
                                 className="p-1 hover:bg-stone-100 rounded-full"
                                 title="Rotate right"
                               >
@@ -2136,7 +2343,12 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => updateSelectedLayouts((cur) => ({ ...cur, z: Math.max(1, cur.z - 5) }))}
+                                onClick={() =>
+                                  updateSelectedLayouts((cur) => ({
+                                    ...cur,
+                                    z: Math.max(1, cur.z - 5),
+                                  }))
+                                }
                                 className="p-1 hover:bg-stone-100 rounded-full"
                                 aria-label="Send backward"
                               >
@@ -2144,7 +2356,12 @@ export default function App() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => updateSelectedLayouts((cur) => ({ ...cur, z: cur.z + 5 }))}
+                                onClick={() =>
+                                  updateSelectedLayouts((cur) => ({
+                                    ...cur,
+                                    z: cur.z + 5,
+                                  }))
+                                }
                                 className="p-1 hover:bg-stone-100 rounded-full"
                                 aria-label="Bring forward"
                               >
@@ -2157,9 +2374,7 @@ export default function App() {
                     })}
                   )}
 
-                  {primaryLayout && (
-                    <div className="sr-only">{primaryLayout.width}</div>
-                  )}
+                  {primaryLayout && <div className="sr-only">{primaryLayout.width}</div>}
                 </div>
 
                 {unmatchedRefLabels.length > 0 && (
@@ -2184,7 +2399,9 @@ export default function App() {
                   onClick={() => setShowSuggestions((v) => !v)}
                   className="w-full rounded-xl bg-stone-900 px-4 py-2.5 text-xs font-medium text-white disabled:opacity-40"
                 >
-                  {showSuggestions ? "Hide suggestions" : "Suggest pieces to complete this outfit"}
+                  {showSuggestions
+                    ? "Hide suggestions"
+                    : "Suggest pieces to complete this outfit"}
                 </button>
 
                 {suggestedMatches.length > 0 && (
@@ -2213,7 +2430,10 @@ export default function App() {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
               {outfits.map((outfit) => (
-                <div key={outfit.id} className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
+                <div
+                  key={outfit.id}
+                  className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3"
+                >
                   <h3 className="text-base font-medium">{outfit.name}</h3>
                   <div className="flex items-center gap-2 overflow-x-auto">
                     {(outfit.outfit_items || []).map((link) => {
@@ -2240,7 +2460,10 @@ export default function App() {
           <div className="rounded-2xl border border-stone-200 bg-white p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold">Trips</h2>
-              <button onClick={() => setIsPlanningTrip((v) => !v)} className="rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white">
+              <button
+                onClick={() => setIsPlanningTrip((v) => !v)}
+                className="rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white"
+              >
                 Plan a trip
               </button>
             </div>
@@ -2250,31 +2473,65 @@ export default function App() {
                   e.preventDefault();
                   if (!tripDestinations.length) return;
                   setTrips((p) => [
-                    { id: `trip-${Date.now()}`, title: tripTitle || tripDestinations.join(" & "), destinations: tripDestinations, startDate: tripStartDate, endDate: tripEndDate },
+                    {
+                      id: `trip-${Date.now()}`,
+                      title: tripTitle || tripDestinations.join(" & "),
+                      destinations: tripDestinations,
+                      startDate: tripStartDate,
+                      endDate: tripEndDate,
+                    },
                     ...p,
                   ]);
                   setIsPlanningTrip(false);
                 }}
                 className="grid grid-cols-1 sm:grid-cols-4 gap-2"
               >
-                <input placeholder="Title" value={tripTitle} onChange={(e) => setTripTitle(e.target.value)} className="rounded-lg border px-3 py-2 text-xs" />
-                <input placeholder="City" value={cityQuery} onChange={(e) => setCityQuery(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), cityQuery.trim() && (setTripDestinations((d) => [...d, cityQuery.trim()]), setCityQuery("")))} className="rounded-lg border px-3 py-2 text-xs" />
-                <input type="date" value={tripStartDate} onChange={(e) => setTripStartDate(e.target.value)} className="rounded-lg border px-3 py-2 text-xs" />
-                <button type="submit" className="rounded-lg bg-stone-900 text-white text-xs font-medium">Save</button>
+                <input
+                  placeholder="Title"
+                  value={tripTitle}
+                  onChange={(e) => setTripTitle(e.target.value)}
+                  className="rounded-lg border px-3 py-2 text-xs"
+                />
+                <input
+                  placeholder="City"
+                  value={cityQuery}
+                  onChange={(e) => setCityQuery(e.target.value)}
+                  onKeyDown={(e) =>
+                    e.key === "Enter" &&
+                    (e.preventDefault(),
+                    cityQuery.trim() &&
+                      (setTripDestinations((d) => [...d, cityQuery.trim()]), setCityQuery("")))
+                  }
+                  className="rounded-lg border px-3 py-2 text-xs"
+                />
+                <input
+                  type="date"
+                  value={tripStartDate}
+                  onChange={(e) => setTripStartDate(e.target.value)}
+                  className="rounded-lg border px-3 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-stone-900 text-white text-xs font-medium"
+                >
+                  Save
+                </button>
               </form>
             )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
               {trips.map((t) => (
                 <div key={t.id} className="rounded-xl border p-4 bg-stone-50">
                   <p className="text-sm font-semibold">{t.title}</p>
-                  <p className="text-xs text-stone-500">{(t.destinations || []).join(" · ")}</p>
+                  <p className="text-xs text-stone-500">
+                    {(t.destinations || []).join(" · ")}
+                  </p>
                 </div>
               ))}
             </div>
           </div>
         )}
 
-        {/* INSIGHTS (LAST TAB + EXTERNAL TREND MATCHING) */}
+        {/* INSIGHTS (LAST TAB + 10-TREND WEEKLY FEED) */}
         {activeTab === "insights" && (
           <div className="space-y-6">
             <div className="rounded-2xl border border-stone-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2300,14 +2557,24 @@ export default function App() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {insightHistory.map((snap) => (
-                  <div key={snap.id} className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
+                  <div
+                    key={snap.id}
+                    className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3"
+                  >
                     <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold">{formatInsightTimestamp(snap.createdAt)}</span>
-                      <button onClick={() => handleDeleteInsight(snap.id)} className="text-stone-400 hover:text-rose-600">
+                      <span className="text-sm font-semibold">
+                        {formatInsightTimestamp(snap.createdAt)}
+                      </span>
+                      <button
+                        onClick={() => handleDeleteInsight(snap.id)}
+                        className="text-stone-400 hover:text-rose-600"
+                      >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
-                    <p className="text-xs text-stone-600">{snap.pieceCount} pieces · {snap.outfitCount} outfits</p>
+                    <p className="text-xs text-stone-600">
+                      {snap.pieceCount} pieces · {snap.outfitCount} outfits
+                    </p>
                     <div className="flex flex-wrap gap-1.5">
                       {(snap.topAesthetics || []).map(([tag, n]) => (
                         <button
@@ -2332,10 +2599,40 @@ export default function App() {
                 <div>
                   <h3 className="text-base font-semibold">Trend bridge</h3>
                   <p className="text-xs text-stone-500">
-                    Outside trends matched automatically to pieces you already own.
+                    Refreshes weekly from your backend · 5 general + 5 specific trends matched to your closet.
+                    {weeklyTrendsUpdatedAt
+                      ? ` Updated ${formatInsightTimestamp(weeklyTrendsUpdatedAt)}.`
+                      : ""}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { id: "all", label: "All (10)" },
+                    { id: "general", label: "General (5)" },
+                    { id: "specific", label: "Specific (5)" },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTrendTierFilter(f.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium border ${
+                        trendTierFilter === f.id
+                          ? "bg-stone-900 text-white border-stone-900"
+                          : "bg-stone-50 text-stone-700 border-stone-200"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={refreshingTrends}
+                    onClick={() => refreshWeeklyTrendsFromBackend(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${refreshingTrends ? "animate-spin" : ""}`} />
+                    Sync weekly
+                  </button>
                   {TREND_SOURCES.map((s) => (
                     <a
                       key={s.label}
@@ -2352,20 +2649,30 @@ export default function App() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {trendMatches.map((trend) => (
-                  <div key={trend.id} className="rounded-2xl border border-stone-200 bg-stone-50 p-4 flex flex-col gap-3">
+                  <div
+                    key={trend.id}
+                    className="rounded-2xl border border-stone-200 bg-stone-50 p-4 flex flex-col gap-3"
+                  >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <a
-                          href={trend.sourceUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-sm font-semibold text-stone-900 underline-offset-4 hover:underline inline-flex items-center gap-1"
-                        >
-                          {trend.name} <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
+                        <div className="flex items-center gap-2">
+                          <a
+                            href={trend.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-sm font-semibold text-stone-900 underline-offset-4 hover:underline inline-flex items-center gap-1"
+                          >
+                            {trend.name} <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                          <span className="text-[10px] uppercase tracking-wider rounded-full bg-white border px-2 py-0.5 text-stone-500">
+                            {trend.tier === "specific" ? "Specific" : "General"}
+                          </span>
+                        </div>
                         <p className="text-xs text-stone-500 mt-0.5">{trend.summary}</p>
                       </div>
-                      <span className="text-[10px] text-stone-400 shrink-0">{trend.sourceLabel}</span>
+                      <span className="text-[10px] text-stone-400 shrink-0">
+                        {trend.sourceLabel}
+                      </span>
                     </div>
 
                     {trend.matchedItems.length > 0 ? (
@@ -2390,7 +2697,9 @@ export default function App() {
                         </button>
                       </>
                     ) : (
-                      <p className="mt-auto text-xs text-stone-400">No direct closet matches yet.</p>
+                      <p className="mt-auto text-xs text-stone-400">
+                        No direct closet matches yet.
+                      </p>
                     )}
                   </div>
                 ))}
@@ -2401,13 +2710,25 @@ export default function App() {
       </main>
 
       {detailItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setDetailItem(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-md rounded-2xl bg-white p-5 space-y-3">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setDetailItem(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white p-5 space-y-3"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold">{detailItem.name}</h3>
-              <button onClick={() => setDetailItem(null)}><X className="w-4 h-4" /></button>
+              <button onClick={() => setDetailItem(null)}>
+                <X className="w-4 h-4" />
+              </button>
             </div>
-            <img src={detailItem.image_url} alt={detailItem.name} className="max-h-64 mx-auto object-contain" />
+            <img
+              src={detailItem.image_url}
+              alt={detailItem.name}
+              className="max-h-64 mx-auto object-contain"
+            />
           </div>
         </div>
       )}
@@ -2417,7 +2738,9 @@ export default function App() {
           <div className="w-full max-w-md bg-white h-full p-5 flex flex-col gap-3">
             <div className="flex items-center justify-between border-b pb-3">
               <h3 className="text-base font-medium">Add pieces from closet</h3>
-              <button onClick={() => setDrawerOpen(false)}><X className="w-5 h-5" /></button>
+              <button onClick={() => setDrawerOpen(false)}>
+                <X className="w-5 h-5" />
+              </button>
             </div>
             <input
               type="text"
@@ -2428,14 +2751,30 @@ export default function App() {
             />
             <div className="space-y-2 overflow-y-auto flex-1">
               {items
-                .filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i) && (!drawerSearch.trim() || i.name.toLowerCase().includes(drawerSearch.toLowerCase())))
+                .filter(
+                  (i) =>
+                    !archivedSet.has(i.id) &&
+                    !isItemDeleted(i) &&
+                    (!drawerSearch.trim() ||
+                      (i.name || "").toLowerCase().includes(drawerSearch.toLowerCase()))
+                )
                 .map((item) => (
-                  <div key={item.id} className="flex items-center justify-between gap-2 rounded-xl border p-2.5">
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border p-2.5"
+                  >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <img src={item.image_url} alt={item.name} className="h-10 w-10 object-contain bg-stone-50 rounded" />
+                      <img
+                        src={item.image_url}
+                        alt={item.name}
+                        className="h-10 w-10 object-contain bg-stone-50 rounded"
+                      />
                       <span className="text-xs font-medium truncate">{item.name}</span>
                     </div>
-                    <button onClick={() => addToCanvas(item)} className="rounded-lg bg-stone-900 text-white text-xs px-3 py-1">
+                    <button
+                      onClick={() => addToCanvas(item)}
+                      className="rounded-lg bg-stone-900 text-white text-xs px-3 py-1"
+                    >
                       + Add
                     </button>
                   </div>
