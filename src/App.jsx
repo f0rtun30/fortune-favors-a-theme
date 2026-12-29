@@ -152,6 +152,32 @@ function isExpiredSoftDelete(deletedAt) {
   return Date.now() - ts >= SOFT_DELETE_MS;
 }
 
+// Suggest a natural default name for grouped set pieces based on shared color/aesthetic.
+function suggestSetName(selectedItems) {
+  if (!selectedItems || selectedItems.length === 0) return "Matching set";
+
+  const countBy = (values) => {
+    const map = {};
+    values.filter(Boolean).forEach((v) => {
+      map[v] = (map[v] || 0) + 1;
+    });
+    return Object.entries(map).sort((a, b) => b[1] - a[1]);
+  };
+
+  const colorCounts = countBy(selectedItems.map((i) => i.color_family));
+  const aestheticCounts = countBy(
+    selectedItems.flatMap((i) => (Array.isArray(i.aesthetics) ? i.aesthetics : []))
+  );
+
+  const sharedColor = colorCounts[0]?.[1] >= 2 ? colorCounts[0][0] : "";
+  const sharedAes = aestheticCounts[0]?.[1] >= 2 ? aestheticCounts[0][0] : "";
+
+  if (sharedColor && sharedAes) return `${sharedColor} ${sharedAes} set`;
+  if (sharedColor) return `${sharedColor} matching set`;
+  if (sharedAes) return `${sharedAes} set`;
+  return `Set · ${selectedItems.length} pieces`;
+}
+
 // In-memory normalization only; never mutates the saved item display name.
 function normalizeNameForMatch(raw) {
   return (raw || "")
@@ -700,6 +726,10 @@ export default function App() {
   const [visibleCount, setVisibleCount] = useState(INFINITE_SCROLL_STEP);
   const loadMoreSentinelRef = useRef(null);
 
+  // Scroll restoration state for edit -> save -> back to closet flow.
+  const closetScrollRef = useRef(null);
+  const shouldRestoreScrollRef = useRef(false);
+
   const [favoriteIds, setFavoriteIds] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_favorites");
@@ -1026,6 +1056,17 @@ export default function App() {
     };
   }, [fetchCloset]);
 
+  // Restore scroll position after saving or returning from editing a piece.
+  useEffect(() => {
+    if (activeTab === "closet" && !isAddingPiece && shouldRestoreScrollRef.current) {
+      shouldRestoreScrollRef.current = false;
+      const targetY = closetScrollRef.current ?? 0;
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: targetY, behavior: "instant" });
+      });
+    }
+  }, [activeTab, isAddingPiece]);
+
   const isItemDeleted = useCallback(
     (item) => Boolean(item?.deleted_at || deletedItemMeta[item?.id]),
     [deletedItemMeta]
@@ -1175,7 +1216,8 @@ export default function App() {
 
   const handleBulkGroupSet = async () => {
     if (selectedItemIds.length < 2) return;
-    const defaultName = `Set · ${selectedItemIds.length} pieces`;
+    const selectedObjects = items.filter((i) => selectedItemSet.has(i.id));
+    const defaultName = suggestSetName(selectedObjects);
     const name = window.prompt("Name this set", defaultName)?.trim();
     if (!name) return;
 
@@ -1295,6 +1337,8 @@ export default function App() {
   };
 
   const openAddPieceView = () => {
+    closetScrollRef.current = null;
+    shouldRestoreScrollRef.current = false;
     setEditingItemId(null);
     setItemForm(EMPTY_PIECE);
     setUploadQueue([]);
@@ -1310,6 +1354,10 @@ export default function App() {
   };
 
   const openEditPieceView = (item) => {
+    if (activeTab === "closet" && !isAddingPiece) {
+      closetScrollRef.current = window.scrollY;
+    }
+    shouldRestoreScrollRef.current = false;
     setDetailItem(null);
     setUploadQueue([]);
     setQueueIndex(0);
@@ -1336,6 +1384,8 @@ export default function App() {
   };
 
   const duplicatePieceIntoForm = (item) => {
+    closetScrollRef.current = null;
+    shouldRestoreScrollRef.current = false;
     setDetailItem(null);
     setUploadQueue([]);
     setQueueIndex(0);
@@ -1662,6 +1712,9 @@ export default function App() {
   );
 
   const exitQueueToCloset = () => {
+    if (editingItemId && closetScrollRef.current !== null) {
+      shouldRestoreScrollRef.current = true;
+    }
     setShowReviewSkippedPrompt(false);
     setUploadQueue([]);
     setQueueIndex(0);
@@ -1717,6 +1770,7 @@ export default function App() {
         if (error) throw error;
         setItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
+        shouldRestoreScrollRef.current = true;
         setIsAddingPiece(false);
         setEditingItemId(null);
         setItemForm(EMPTY_PIECE);
@@ -2193,6 +2247,7 @@ export default function App() {
     [filteredAndSortedItems, visibleCount]
   );
 
+  // Endless scroll via IntersectionObserver (no "Show more" button required).
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
     if (!el || activeTab !== "closet" || isAddingPiece) return;
@@ -2206,7 +2261,7 @@ export default function App() {
           );
         }
       },
-      { rootMargin: "240px" }
+      { rootMargin: "320px" }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -2562,9 +2617,9 @@ export default function App() {
       : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3";
 
   return (
-    <div className="min-h-screen bg-stone-50 text-stone-900 font-sans pb-24">
-      <header className="sticky top-0 z-30 border-b border-stone-200 bg-white/95 backdrop-blur">
-        <div className="w-full px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
+    <div className="min-h-screen w-full bg-stone-50 text-stone-900 font-sans pb-24">
+      <header className="sticky top-0 z-30 w-full border-b border-stone-200 bg-white/95 backdrop-blur">
+        <div className="w-full px-3 sm:px-4 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
             <h1 className="text-lg sm:text-xl font-semibold tracking-tight group-hover:text-stone-600 transition">
               Fortune Favors a Theme
@@ -2593,7 +2648,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
+      <main className="w-full px-3 sm:px-4 py-4">
         {dbError && (
           <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 text-left">
             <strong>Notice:</strong> {dbError}
@@ -2602,8 +2657,8 @@ export default function App() {
 
         {/* CLOSET TAB */}
         {activeTab === "closet" && !isAddingPiece && (
-          <div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
+          <div className="w-full">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -2633,8 +2688,8 @@ export default function App() {
               </button>
             </div>
 
-            <div className="flex flex-col lg:flex-row gap-6 items-start">
-              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
+            <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
+              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
                     Filters
@@ -2965,7 +3020,7 @@ export default function App() {
                   </div>
                 ) : (
                   <>
-                    <div className={`grid ${closetGridClass} gap-4`}>
+                    <div className={`grid ${closetGridClass} gap-3.5`}>
                       {visibleClosetItems.map((item) => {
                         const onCanvas = canvasIds.has(item.id);
                         const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
@@ -3000,21 +3055,10 @@ export default function App() {
                                 />
                               </div>
 
-                              {groupSet && (
-                                <span
-                                  title={`Set: ${groupSet.name}`}
-                                  className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/85 backdrop-blur-md px-2 py-0.5 text-[10px] font-medium text-stone-800 shadow-sm"
-                                >
-                                  <Layers className="w-3 h-3" />
-                                  <span>Set</span>
-                                </span>
-                              )}
-
                               <button
                                 type="button"
                                 onClick={() => setDetailItem(item)}
-                                className="h-full w-full flex items-center justify-center cursor-pointer hover:bg-stone-100/70 transition"
-                                title="View details"
+                                className="h-full w-full flex items-center justify-center cursor-pointer"
                               >
                                 <img
                                   src={item.image_url}
@@ -3022,6 +3066,16 @@ export default function App() {
                                   className="h-full w-full object-contain"
                                 />
                               </button>
+
+                              {groupSet && (
+                                <span
+                                  title={`Set: ${groupSet.name}`}
+                                  aria-label={`Set: ${groupSet.name}`}
+                                  className="absolute bottom-2.5 right-2.5 z-10 inline-flex items-center justify-center h-6 w-6 rounded-full border border-white/80 bg-white/85 backdrop-blur-md text-stone-800 shadow-sm"
+                                >
+                                  <Layers className="w-3.5 h-3.5" />
+                                </span>
+                              )}
                             </div>
 
                             {aes.length > 0 && (
@@ -3030,7 +3084,10 @@ export default function App() {
                                   <button
                                     key={a}
                                     type="button"
-                                    onClick={() => setSearchQuery(a)}
+                                    onClick={() => {
+                                      setSearchQuery(a);
+                                      window.scrollTo({ top: 0, behavior: "instant" });
+                                    }}
                                     title={`Filter by ${a}`}
                                     className="text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700 hover:bg-stone-900 hover:text-white transition"
                                   >
@@ -3161,23 +3218,9 @@ export default function App() {
                     {visibleCount < filteredAndSortedItems.length && (
                       <div
                         ref={loadMoreSentinelRef}
-                        className="mt-6 flex items-center justify-center"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setVisibleCount((prev) =>
-                              Math.min(
-                                filteredAndSortedItems.length,
-                                prev + INFINITE_SCROLL_STEP
-                              )
-                            )
-                          }
-                          className="rounded-full border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-700 hover:bg-stone-50"
-                        >
-                          Show more ({filteredAndSortedItems.length - visibleCount} remaining)
-                        </button>
-                      </div>
+                        className="h-10 w-full"
+                        aria-hidden="true"
+                      />
                     )}
                   </>
                 )}
@@ -3188,7 +3231,7 @@ export default function App() {
 
         {/* ADD / EDIT PIECE + DRAG-AND-DROP BULK UPLOAD QUEUE */}
         {activeTab === "closet" && isAddingPiece && (
-          <div className="text-left">
+          <div className="text-left w-full">
             <div className="flex items-center justify-between mb-4">
               <button
                 type="button"
@@ -3690,8 +3733,8 @@ export default function App() {
 
         {/* OUTFITS TAB */}
         {activeTab === "outfits" && !isStylingLook && (
-          <div>
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
+          <div className="w-full">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -3745,8 +3788,8 @@ export default function App() {
               </div>
             )}
 
-            <div className="flex flex-col lg:flex-row gap-6 items-start">
-              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto space-y-5">
+            <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
+              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
                     Filters
@@ -4018,7 +4061,7 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
                     {filteredAndSortedOutfits.map((outfit) => {
                       const linkedPieces = (outfit.outfit_items || [])
                         .map((link) => itemsById[link.item_id])
@@ -4147,7 +4190,7 @@ export default function App() {
 
         {/* STYLE A LOOK BOARD */}
         {activeTab === "outfits" && isStylingLook && (
-          <div>
+          <div className="w-full">
             <div className="flex justify-start mb-4">
               <button
                 type="button"
@@ -4532,7 +4575,7 @@ export default function App() {
 
         {/* TRIPS TAB */}
         {activeTab === "trips" && !isPlanningTrip && (
-          <div className="space-y-6 text-left">
+          <div className="space-y-6 text-left w-full">
             <div className="flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -4600,7 +4643,7 @@ export default function App() {
                         : "No upcoming trips scheduled"}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                       {upcomingTrips.map((trip) => {
                         const happeningNow = isTripActive(trip, todayIso);
                         return (
@@ -4665,7 +4708,7 @@ export default function App() {
                         : "Completed trips will appear here once their end date passes"}
                     </p>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
                       {pastTrips.map((trip) => (
                         <div
                           key={trip.id}
