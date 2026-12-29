@@ -485,7 +485,7 @@ function GlassToolbarButton({ label, onClick, disabled = false, className = "", 
         disabled={disabled}
         onClick={onClick}
         aria-label={label}
-        className={`p-2 rounded-full border border-white/70 bg-white/70 text-stone-800 shadow-sm hover:bg-white hover:scale-105 disabled:opacity-40 transition ${className}`}
+        className={`p-2 rounded-full border border-white/70 bg-white/70 text-stone-900 shadow-sm hover:bg-white hover:scale-105 disabled:opacity-40 transition ${className}`}
       >
         {children}
       </button>
@@ -642,13 +642,17 @@ const OUTFIT_STATUS_OPTIONS = [
   { label: "On hold", hex: BRAND_COLORS.warmAlert },
 ];
 
-const OCCASION_TAGS = [
-  "Casual",
-  "Dressy",
-  "All-day standing",
-  "Small bag",
-  "Closed-toe",
+const OCCASION_OPTIONS = ["Casual", "Dressy", "Office", "Night out"];
+const PRACTICALITY_OPTIONS = [
   "Comfy",
+  "All-day walk",
+  "Layer-friendly",
+  "Travel-friendly",
+  "Compact-carry",
+];
+const ALL_OCCASION_AND_PRACTICALITY_TAGS = [
+  ...OCCASION_OPTIONS,
+  ...PRACTICALITY_OPTIONS,
 ];
 
 const CORE_SLOTS = ["Tops", "Bottoms", "Shoes", "Bags", "Glasses", "Accessories"];
@@ -798,6 +802,7 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilters, setCategoryFilters] = useState([]);
+  const [setsOnly, setSetsOnly] = useState(false);
   const [colorFamilyFilters, setColorFamilyFilters] = useState([]);
   const [undertoneFilters, setUndertoneFilters] = useState([]);
   const [statusFilters, setStatusFilters] = useState([]);
@@ -1364,7 +1369,7 @@ export default function App() {
       const data = await analyzeItemPhoto(imageUrl);
       if (editingItemIdRef.current) return;
       const validOccasions = Array.isArray(data.occasions)
-        ? data.occasions.filter((tag) => OCCASION_TAGS.includes(tag))
+        ? data.occasions.filter((tag) => ALL_OCCASION_AND_PRACTICALITY_TAGS.includes(tag))
         : [];
 
       const applyPatch = (prev) => ({
@@ -2096,6 +2101,9 @@ export default function App() {
     const filtered = activeClosetPool.filter((item) => {
       if (favoritesOnly && !favoriteSet.has(item.id)) return false;
 
+      const groupSet = setByItemId[item.id];
+      if (setsOnly && !groupSet) return false;
+
       const matchesCat =
         categoryFilters.length === 0 || categoryFilters.includes(item.category);
       const matchesColor =
@@ -2118,6 +2126,7 @@ export default function App() {
         (item.name || "").toLowerCase().includes(q) ||
         (item.color_name || "").toLowerCase().includes(q) ||
         (item.color_family || "").toLowerCase().includes(q) ||
+        (groupSet?.name || "").toLowerCase().includes(q) ||
         aes.some((a) => a.toLowerCase().includes(q));
 
       return (
@@ -2149,6 +2158,8 @@ export default function App() {
     activeClosetPool,
     favoritesOnly,
     favoriteSet,
+    setsOnly,
+    setByItemId,
     categoryFilters,
     colorFamilyFilters,
     undertoneFilters,
@@ -2164,6 +2175,7 @@ export default function App() {
   }, [
     searchQuery,
     categoryFilters,
+    setsOnly,
     colorFamilyFilters,
     undertoneFilters,
     statusFilters,
@@ -2335,6 +2347,7 @@ export default function App() {
     favoritesOnly ||
     archivedOnly ||
     deletedItemsOnly ||
+    setsOnly ||
     categoryFilters.length > 0 ||
     colorFamilyFilters.length > 0 ||
     undertoneFilters.length > 0 ||
@@ -2345,6 +2358,7 @@ export default function App() {
     setFavoritesOnly(false);
     setArchivedOnly(false);
     setDeletedItemsOnly(false);
+    setSetsOnly(false);
     setCategoryFilters([]);
     setColorFamilyFilters([]);
     setUndertoneFilters([]);
@@ -2594,7 +2608,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Search pieces, colors, or aesthetics"
+                  placeholder="Search pieces, colors, aesthetics, or sets"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-9 py-2 text-sm focus:outline-none focus:border-stone-900"
@@ -2705,6 +2719,18 @@ export default function App() {
                         </button>
                       );
                     })}
+                    <button
+                      type="button"
+                      onClick={() => setSetsOnly((v) => !v)}
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                        setsOnly
+                          ? "bg-stone-900 text-white"
+                          : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                      }`}
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>Sets</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2787,7 +2813,31 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {OCCASION_TAGS.map((tag) => {
+                    {OCCASION_OPTIONS.map((tag) => {
+                      const active = occasionFilters.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          onClick={() =>
+                            setOccasionFilters((prev) => toggleInArray(prev, tag))
+                          }
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">Practicality</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PRACTICALITY_OPTIONS.map((tag) => {
                       const active = occasionFilters.includes(tag);
                       return (
                         <button
@@ -3341,7 +3391,7 @@ export default function App() {
                     ) : (
                       <div className="text-center text-xs text-stone-400 space-y-1">
                         <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
-                        <p>Drag and drop a photo here</p>
+                        <p>Drag and drop up to 30 photos here</p>
                       </div>
                     )}
                   </div>
@@ -3534,28 +3584,55 @@ export default function App() {
                     )}
                   </div>
 
-                  <div>
-                    <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
-                      Occasion & wearability
-                    </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {OCCASION_TAGS.map((tag) => {
-                        const selected = itemForm.occasions.includes(tag);
-                        return (
-                          <button
-                            key={tag}
-                            type="button"
-                            onClick={() => toggleItemOccasion(tag)}
-                            className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
-                              selected
-                                ? "border-stone-900 bg-stone-900 text-white"
-                                : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
-                            }`}
-                          >
-                            {tag}
-                          </button>
-                        );
-                      })}
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
+                        Occasion
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {OCCASION_OPTIONS.map((tag) => {
+                          const selected = itemForm.occasions.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => toggleItemOccasion(tag)}
+                              className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
+                                selected
+                                  ? "border-stone-900 bg-stone-900 text-white"
+                                  : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                              }`}
+                            >
+                              {tag}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
+                        Practicality
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PRACTICALITY_OPTIONS.map((tag) => {
+                          const selected = itemForm.occasions.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => toggleItemOccasion(tag)}
+                              className={`rounded-full px-2.5 py-1 text-xs font-medium border transition ${
+                                selected
+                                  ? "border-stone-900 bg-stone-900 text-white"
+                                  : "border-stone-200 bg-stone-50 text-stone-600 hover:bg-stone-100"
+                              }`}
+                            >
+                              {tag}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
@@ -3840,7 +3917,31 @@ export default function App() {
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-2">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {OCCASION_TAGS.map((tag) => {
+                    {OCCASION_OPTIONS.map((tag) => {
+                      const active = outfitOccasionFilters.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          onClick={() =>
+                            setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))
+                          }
+                          className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                            active
+                              ? "bg-stone-900 text-white"
+                              : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-2">Practicality</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PRACTICALITY_OPTIONS.map((tag) => {
                       const active = outfitOccasionFilters.includes(tag);
                       return (
                         <button
@@ -4752,58 +4853,58 @@ export default function App() {
       {/* FLOATING TRANSLUCENT GLASS BULK TOOLBAR */}
       {activeTab === "closet" && !isAddingPiece && selectedItemIds.length > 0 && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-white/80 bg-white/70 backdrop-blur-xl px-4 py-2 shadow-2xl">
-          <span className="text-xs font-semibold text-stone-800 pr-1 tabular-nums">
+          <span className="text-xs font-semibold text-stone-900 pr-1 tabular-nums">
             {selectedItemIds.length} selected
           </span>
 
-          {selectedItemIds.length >= 2 && (
-            <GlassToolbarButton label="Group as set" onClick={handleBulkGroupSet}>
-              <Layers className="w-4 h-4" />
-            </GlassToolbarButton>
-          )}
-
-          <GlassToolbarButton label="Favorite" onClick={handleBulkFavoriteItems}>
-            <Heart className="w-4 h-4 text-rose-500" />
-          </GlassToolbarButton>
-
-          <GlassToolbarButton label="Archive" onClick={handleBulkArchiveItems}>
-            <Archive className="w-4 h-4" />
+          <GlassToolbarButton label="Delete" onClick={handleBulkDeleteItems}>
+            <Trash2 className="w-4 h-4 text-stone-900" />
           </GlassToolbarButton>
 
           {selectedDeletedItemsCount > 0 && (
             <GlassToolbarButton label="Restore" onClick={handleBulkRestoreItems}>
-              <RotateCcw className="w-4 h-4 text-emerald-700" />
+              <RotateCcw className="w-4 h-4 text-stone-900" />
             </GlassToolbarButton>
           )}
 
-          <GlassToolbarButton label="Delete" onClick={handleBulkDeleteItems}>
-            <Trash2 className="w-4 h-4" style={{ color: BRAND_COLORS.warmAlert }} />
+          <GlassToolbarButton label="Archive" onClick={handleBulkArchiveItems}>
+            <Archive className="w-4 h-4 text-stone-900" />
           </GlassToolbarButton>
 
+          <GlassToolbarButton label="Favorite" onClick={handleBulkFavoriteItems}>
+            <Heart className="w-4 h-4 text-stone-900" />
+          </GlassToolbarButton>
+
+          {selectedItemIds.length >= 2 && (
+            <GlassToolbarButton label="Group as set" onClick={handleBulkGroupSet}>
+              <Layers className="w-4 h-4 text-stone-900" />
+            </GlassToolbarButton>
+          )}
+
           <GlassToolbarButton label="Clear selection" onClick={() => setSelectedItemIds([])}>
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 text-stone-900" />
           </GlassToolbarButton>
         </div>
       )}
 
       {activeTab === "outfits" && !isStylingLook && selectedOutfitIds.length > 0 && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-white/80 bg-white/70 backdrop-blur-xl px-4 py-2 shadow-2xl">
-          <span className="text-xs font-semibold text-stone-800 pr-1 tabular-nums">
+          <span className="text-xs font-semibold text-stone-900 pr-1 tabular-nums">
             {selectedOutfitIds.length} selected
           </span>
 
+          <GlassToolbarButton label="Delete" onClick={handleBulkDeleteOutfits}>
+            <Trash2 className="w-4 h-4 text-stone-900" />
+          </GlassToolbarButton>
+
           {selectedDeletedOutfitsCount > 0 && (
             <GlassToolbarButton label="Restore" onClick={handleBulkRestoreOutfits}>
-              <RotateCcw className="w-4 h-4 text-emerald-700" />
+              <RotateCcw className="w-4 h-4 text-stone-900" />
             </GlassToolbarButton>
           )}
 
-          <GlassToolbarButton label="Delete" onClick={handleBulkDeleteOutfits}>
-            <Trash2 className="w-4 h-4" style={{ color: BRAND_COLORS.warmAlert }} />
-          </GlassToolbarButton>
-
           <GlassToolbarButton label="Clear selection" onClick={() => setSelectedOutfitIds([])}>
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4 text-stone-900" />
           </GlassToolbarButton>
         </div>
       )}
@@ -4935,7 +5036,7 @@ export default function App() {
             {Array.isArray(detailItem.occasions) && detailItem.occasions.length > 0 && (
               <div>
                 <p className="text-xs font-medium text-stone-500 mb-1.5">
-                  Occasion & wearability
+                  Occasion & practicality
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {detailItem.occasions.map((tag) => (
