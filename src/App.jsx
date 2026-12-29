@@ -39,7 +39,8 @@ const supabase = createClient(
 const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
 const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
 const BULK_WARN_THRESHOLD = 15;
-const BULK_CONCURRENCY = 3;
+const BULK_MAX_FILES = 30;
+const ROLLING_ANALYSIS_WINDOW = 3;
 
 async function uploadToImageKit(file) {
   const authRes = await fetch("/api/imagekit-auth");
@@ -478,14 +479,34 @@ function CardCheckbox({ checked, onChange, label }) {
 }
 
 const SORT_OPTIONS = [
-  { key: "recent", label: "Recently added", defaultDir: "desc" },
-  { key: "alpha", label: "A–Z", defaultDir: "asc" },
-  { key: "color", label: "Color", defaultDir: "asc" },
+  {
+    key: "recent",
+    ascLabel: "First added",
+    descLabel: "Most recent",
+    defaultDir: "desc",
+  },
+  {
+    key: "alpha",
+    ascLabel: "A–Z",
+    descLabel: "Z–A",
+    defaultDir: "asc",
+  },
+  {
+    key: "color",
+    ascLabel: "Lightest to darkest",
+    descLabel: "Darkest to lightest",
+    defaultDir: "asc",
+  },
 ];
+
+function getSortLabel(sortBy, sortDir) {
+  const opt = SORT_OPTIONS.find((o) => o.key === sortBy) || SORT_OPTIONS[0];
+  return sortDir === "asc" ? opt.ascLabel : opt.descLabel;
+}
 
 function SortDropdown({ sortBy, sortDir, onSelectSort }) {
   const [open, setOpen] = useState(false);
-  const current = SORT_OPTIONS.find((o) => o.key === sortBy) || SORT_OPTIONS[0];
+  const currentLabel = getSortLabel(sortBy, sortDir);
 
   return (
     <div className="relative">
@@ -495,21 +516,23 @@ function SortDropdown({ sortBy, sortDir, onSelectSort }) {
         className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-400 transition"
       >
         <span className="text-stone-400">Sort:</span>
-        <span className="text-stone-900">{current.label}</span>
-        {sortDir === "asc" ? (
-          <ArrowUp className="w-3 h-3 text-stone-500" />
-        ) : (
-          <ArrowDown className="w-3 h-3 text-stone-500" />
-        )}
+        <span className="text-stone-900">{currentLabel}</span>
         <ChevronDown className="w-3.5 h-3.5 text-stone-400" />
       </button>
 
       {open && (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-30 mt-1.5 w-40 rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left">
+          <div className="absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left">
             {SORT_OPTIONS.map((opt) => {
               const active = sortBy === opt.key;
+              const label = active
+                ? sortDir === "asc"
+                  ? opt.ascLabel
+                  : opt.descLabel
+                : opt.defaultDir === "asc"
+                ? opt.ascLabel
+                : opt.descLabel;
               return (
                 <button
                   key={opt.key}
@@ -524,13 +547,7 @@ function SortDropdown({ sortBy, sortDir, onSelectSort }) {
                       : "text-stone-700 hover:bg-stone-100"
                   }`}
                 >
-                  <span>{opt.label}</span>
-                  {active &&
-                    (sortDir === "asc" ? (
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    ) : (
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    ))}
+                  <span>{label}</span>
                 </button>
               );
             })}
@@ -811,11 +828,17 @@ export default function App() {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [duplicateWarningDismissed, setDuplicateWarningDismissed] = useState(false);
 
-  // Queue entries: { id, fileName, previewUrl, status: 'pending'|'saved'|'skipped', form, uploading, analyzing, error }
+  // Queue entries: { id, file, fileName, status: 'pending'|'saved'|'skipped', analysisState: 'idle'|'running'|'done'|'error', form, error }
   const [uploadQueue, setUploadQueue] = useState([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [bulkBatchNotice, setBulkBatchNotice] = useState("");
   const [reviewingSkippedOnly, setReviewingSkippedOnly] = useState(false);
+
+  const activeAnalysisIdsRef = useRef(new Set());
+  const queueRef = useRef([]);
+  queueRef.current = uploadQueue;
+  const queueIndexRef = useRef(0);
+  queueIndexRef.current = queueIndex;
 
   // Freeform Magazine-Cutout Collage state
   const [canvasItems, setCanvasItems] = useState([]);
@@ -930,7 +953,7 @@ export default function App() {
           setTripsUsingLocal(true);
         }
       } catch (err) {
-        setDbError(err.message || "Could not load your closet right now.");
+        setDbError(err.message || "Could not load your closet right now");
       } finally {
         if (showSpinner) setLoading(false);
       }
@@ -976,7 +999,7 @@ export default function App() {
       .eq("id", itemId);
 
     if (error) {
-      setDbError(error.message || "Could not update favorite.");
+      setDbError(error.message || "Could not update favorite");
       fetchCloset(false);
     }
   };
@@ -1002,7 +1025,7 @@ export default function App() {
       .eq("id", item.id);
 
     if (error) {
-      setDbError(error.message || "Could not update archive status.");
+      setDbError(error.message || "Could not update archive status");
       fetchCloset(false);
     }
   };
@@ -1141,7 +1164,7 @@ export default function App() {
     if (!targets.length) return;
     if (
       !window.confirm(
-        `Move ${targets.length} piece${targets.length === 1 ? "" : "s"} to Recently deleted (7-day soft delete)?`
+        `Move ${targets.length} piece${targets.length === 1 ? "" : "s"} to Recently deleted?`
       )
     ) {
       return;
@@ -1160,7 +1183,7 @@ export default function App() {
     if (!targets.length) return;
     if (
       !window.confirm(
-        `Move ${targets.length} outfit${targets.length === 1 ? "" : "s"} to Recently deleted (7-day soft delete)?`
+        `Move ${targets.length} outfit${targets.length === 1 ? "" : "s"} to Recently deleted?`
       )
     ) {
       return;
@@ -1207,6 +1230,7 @@ export default function App() {
     setBulkBatchNotice("");
     setReviewingSkippedOnly(false);
     setDuplicateWarningDismissed(false);
+    activeAnalysisIdsRef.current.clear();
     setAestheticDraft("");
     setAutofillError("");
     setFormError("");
@@ -1220,6 +1244,7 @@ export default function App() {
     setQueueIndex(0);
     setReviewingSkippedOnly(false);
     setDuplicateWarningDismissed(false);
+    activeAnalysisIdsRef.current.clear();
     setEditingItemId(item.id);
     setItemForm({
       name: item.name || "",
@@ -1245,6 +1270,7 @@ export default function App() {
     setQueueIndex(0);
     setReviewingSkippedOnly(false);
     setDuplicateWarningDismissed(false);
+    activeAnalysisIdsRef.current.clear();
     setEditingItemId(null);
     setItemForm({
       name: item.name ? `${item.name} (copy)` : "",
@@ -1269,11 +1295,6 @@ export default function App() {
     setAutofillError("");
     try {
       setAnalyzing(true);
-      if (queueEntryId) {
-        setUploadQueue((prev) =>
-          prev.map((q) => (q.id === queueEntryId ? { ...q, analyzing: true, error: "" } : q))
-        );
-      }
       const data = await analyzeItemPhoto(imageUrl);
       const validOccasions = Array.isArray(data.occasions)
         ? data.occasions.filter((tag) => OCCASION_TAGS.includes(tag))
@@ -1297,14 +1318,15 @@ export default function App() {
         setUploadQueue((prev) =>
           prev.map((q) =>
             q.id === queueEntryId
-              ? { ...q, analyzing: false, form: applyPatch(q.form) }
+              ? { ...q, analysisState: "done", error: "", form: applyPatch(q.form) }
               : q
           )
         );
-        setItemForm((prev) => {
-          const activeEntry = uploadQueue[queueIndex];
-          return activeEntry?.id === queueEntryId ? applyPatch(prev) : prev;
-        });
+        const currentIdx = queueIndexRef.current;
+        const currentEntry = queueRef.current[currentIdx];
+        if (currentEntry?.id === queueEntryId) {
+          setItemForm((prev) => applyPatch(prev));
+        }
       } else {
         setItemForm(applyPatch);
       }
@@ -1313,35 +1335,118 @@ export default function App() {
       setAutofillError(msg);
       if (queueEntryId) {
         setUploadQueue((prev) =>
-          prev.map((q) => (q.id === queueEntryId ? { ...q, analyzing: false, error: msg } : q))
+          prev.map((q) =>
+            q.id === queueEntryId ? { ...q, analysisState: "error", error: msg } : q
+          )
         );
       }
     } finally {
+      if (queueEntryId) activeAnalysisIdsRef.current.delete(queueEntryId);
       setAnalyzing(false);
     }
   };
 
+  // Rolling lookahead: keep up to ROLLING_ANALYSIS_WINDOW entries analyzed or in-flight
+  const refillAnalysisWindow = useCallback(
+    async (anchorIndex = queueIndexRef.current) => {
+      const snapshot = queueRef.current;
+      if (!snapshot.length) return;
+
+      const activeCount = activeAnalysisIdsRef.current.size;
+      const doneOrActiveCount = snapshot.filter(
+        (q) =>
+          q.status === "saved" ||
+          q.analysisState === "done" ||
+          q.analysisState === "running" ||
+          activeAnalysisIdsRef.current.has(q.id)
+      ).length;
+
+      const targetAnalyzedPool = Math.min(
+        snapshot.length,
+        anchorIndex + ROLLING_ANALYSIS_WINDOW
+      );
+      const needed = Math.max(0, targetAnalyzedPool - doneOrActiveCount);
+      if (needed === 0 && activeCount > 0) return;
+
+      const candidates = [];
+      for (let offset = 0; offset < snapshot.length; offset++) {
+        const idx = (anchorIndex + offset) % snapshot.length;
+        const entry = snapshot[idx];
+        if (
+          entry.status !== "saved" &&
+          entry.analysisState === "idle" &&
+          !activeAnalysisIdsRef.current.has(entry.id)
+        ) {
+          candidates.push(entry);
+          if (candidates.length >= Math.max(1, needed)) break;
+        }
+      }
+
+      for (const entry of candidates) {
+        activeAnalysisIdsRef.current.add(entry.id);
+        setUploadQueue((prev) =>
+          prev.map((q) => (q.id === entry.id ? { ...q, analysisState: "running" } : q))
+        );
+        try {
+          const rawUrl = await uploadToImageKit(entry.file);
+          const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === entry.id ? { ...q, form: { ...q.form, image_url: finalUrl } } : q
+            )
+          );
+          if (queueRef.current[queueIndexRef.current]?.id === entry.id) {
+            setItemForm((prev) => ({ ...prev, image_url: finalUrl }));
+          }
+          await runAutoFill(finalUrl, entry.id);
+        } catch (err) {
+          activeAnalysisIdsRef.current.delete(entry.id);
+          setUploadQueue((prev) =>
+            prev.map((q) =>
+              q.id === entry.id
+                ? {
+                    ...q,
+                    analysisState: "error",
+                    error: "Upload failed: " + err.message,
+                  }
+                : q
+            )
+          );
+        }
+      }
+    },
+    [removeBgOnUpload]
+  );
+
   const processFilesIntoQueue = async (fileList) => {
-    const files = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
-    if (files.length === 0) return;
+    const allImages = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
+    if (allImages.length === 0) return;
+
+    let files = allImages;
+    if (files.length > BULK_MAX_FILES) {
+      files = files.slice(0, BULK_MAX_FILES);
+      setBulkBatchNotice(
+        `Capped at ${BULK_MAX_FILES} photos per batch; analyzing 3 at a time`
+      );
+    } else if (files.length > BULK_WARN_THRESHOLD) {
+      const proceed = window.confirm(
+        `You selected ${files.length} photos. Continue with rolling analysis in groups of ${ROLLING_ANALYSIS_WINDOW}?`
+      );
+      if (!proceed) return;
+      setBulkBatchNotice(
+        `Queued ${files.length} photos; keeping ${ROLLING_ANALYSIS_WINDOW} analyzed at a time`
+      );
+    } else if (files.length > 1) {
+      setBulkBatchNotice(
+        `Queued ${files.length} photos; keeping ${ROLLING_ANALYSIS_WINDOW} analyzed at a time`
+      );
+    } else {
+      setBulkBatchNotice("");
+    }
 
     setFormError("");
     setAutofillError("");
     setDuplicateWarningDismissed(false);
-
-    if (files.length > BULK_WARN_THRESHOLD) {
-      const proceed = window.confirm(
-        `You selected ${files.length} photos. Uploading large batches can take longer—continue in small batches of ${BULK_CONCURRENCY}?`
-      );
-      if (!proceed) return;
-      setBulkBatchNotice(
-        `Processing ${files.length} photos in small batches of ${BULK_CONCURRENCY}.`
-      );
-    } else if (files.length > 1) {
-      setBulkBatchNotice(`Queued ${files.length} photos for review.`);
-    } else {
-      setBulkBatchNotice("");
-    }
 
     if (files.length === 1 && uploadQueue.length === 0) {
       const file = files[0];
@@ -1365,73 +1470,37 @@ export default function App() {
       file,
       fileName: file.name || `Photo ${idx + 1}`,
       status: "pending",
-      uploading: true,
-      analyzing: false,
+      analysisState: "idle",
       error: "",
       form: { ...EMPTY_PIECE },
     }));
 
     const startIdx = uploadQueue.length;
-    setUploadQueue((prev) => [...prev, ...newEntries]);
+    const merged = [...uploadQueue, ...newEntries];
+    queueRef.current = merged;
+    queueIndexRef.current = startIdx;
+    setUploadQueue(merged);
     setQueueIndex(startIdx);
     setReviewingSkippedOnly(false);
     setItemForm(newEntries[0].form);
 
-    // Small-batch concurrency (3 at a time)
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < newEntries.length) {
-        const entry = newEntries[cursor++];
-        try {
-          const rawUrl = await uploadToImageKit(entry.file);
-          const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
-          setUploadQueue((prev) =>
-            prev.map((q) =>
-              q.id === entry.id
-                ? {
-                    ...q,
-                    uploading: false,
-                    analyzing: true,
-                    form: { ...q.form, image_url: finalUrl },
-                  }
-                : q
-            )
-          );
-          await runAutoFill(finalUrl, entry.id);
-        } catch (err) {
-          setUploadQueue((prev) =>
-            prev.map((q) =>
-              q.id === entry.id
-                ? {
-                    ...q,
-                    uploading: false,
-                    analyzing: false,
-                    error: "Upload failed: " + err.message,
-                  }
-                : q
-            )
-          );
-        }
-      }
-    };
-
-    const workers = Array.from(
-      { length: Math.min(BULK_CONCURRENCY, newEntries.length) },
-      worker
-    );
-    await Promise.all(workers);
+    await refillAnalysisWindow(startIdx);
   };
 
   const selectQueueIndex = (nextIdx) => {
     if (nextIdx < 0 || nextIdx >= uploadQueue.length) return;
-    setUploadQueue((prev) =>
-      prev.map((q, idx) => (idx === queueIndex ? { ...q, form: itemForm } : q))
+    const updated = uploadQueue.map((q, idx) =>
+      idx === queueIndex ? { ...q, form: itemForm } : q
     );
+    queueRef.current = updated;
+    queueIndexRef.current = nextIdx;
+    setUploadQueue(updated);
     setQueueIndex(nextIdx);
-    setItemForm(uploadQueue[nextIdx].form);
-    setAutofillError(uploadQueue[nextIdx].error || "");
+    setItemForm(updated[nextIdx].form);
+    setAutofillError(updated[nextIdx].error || "");
     setFormError("");
     setDuplicateWarningDismissed(false);
+    refillAnalysisWindow(nextIdx);
   };
 
   const handleSkipQueueItem = () => {
@@ -1439,6 +1508,7 @@ export default function App() {
     const updated = uploadQueue.map((q, idx) =>
       idx === queueIndex ? { ...q, status: "skipped", form: itemForm } : q
     );
+    queueRef.current = updated;
     setUploadQueue(updated);
     setDuplicateWarningDismissed(false);
 
@@ -1446,15 +1516,19 @@ export default function App() {
       (q, idx) => idx > queueIndex && q.status === "pending"
     );
     if (nextPending !== -1) {
+      queueIndexRef.current = nextPending;
       setQueueIndex(nextPending);
       setItemForm(updated[nextPending].form);
+      refillAnalysisWindow(nextPending);
       return;
     }
 
     const anyPending = updated.findIndex((q) => q.status === "pending");
     if (anyPending !== -1) {
+      queueIndexRef.current = anyPending;
       setQueueIndex(anyPending);
       setItemForm(updated[anyPending].form);
+      refillAnalysisWindow(anyPending);
       return;
     }
 
@@ -1519,7 +1593,7 @@ export default function App() {
     setFormError("");
 
     if (!itemForm.image_url.trim()) {
-      setFormError("Please upload a photo or paste a photo URL before saving.");
+      setFormError("Please upload a photo or paste a photo URL before saving");
       return;
     }
     if (
@@ -1528,7 +1602,7 @@ export default function App() {
       !itemForm.status ||
       !itemForm.color_family
     ) {
-      setFormError("Please fill out Name, Category, Status, and Color.");
+      setFormError("Please fill out Name, Category, Status, and Color");
       return;
     }
 
@@ -1578,6 +1652,7 @@ export default function App() {
           const updated = uploadQueue.map((q, idx) =>
             idx === queueIndex ? { ...q, status: "saved", form: itemForm } : q
           );
+          queueRef.current = updated;
           setUploadQueue(updated);
           setDuplicateWarningDismissed(false);
 
@@ -1585,13 +1660,17 @@ export default function App() {
             (q, idx) => idx > queueIndex && q.status === "pending"
           );
           if (nextUnreviewed !== -1) {
+            queueIndexRef.current = nextUnreviewed;
             setQueueIndex(nextUnreviewed);
             setItemForm(updated[nextUnreviewed].form);
+            refillAnalysisWindow(nextUnreviewed);
           } else {
             const remainingPending = updated.findIndex((q) => q.status === "pending");
             if (remainingPending !== -1) {
+              queueIndexRef.current = remainingPending;
               setQueueIndex(remainingPending);
               setItemForm(updated[remainingPending].form);
+              refillAnalysisWindow(remainingPending);
             } else {
               const remainingSkipped = updated.findIndex((q) => q.status === "skipped");
               if (remainingSkipped !== -1) {
@@ -1614,7 +1693,7 @@ export default function App() {
       setAutofillError("");
       setFormError("");
     } catch (err) {
-      setFormError(err.message || "Could not save piece.");
+      setFormError(err.message || "Could not save piece");
     } finally {
       setSavingItem(false);
     }
@@ -1664,7 +1743,7 @@ export default function App() {
       setIsStylingLook(false);
       setActiveTab("outfits");
     } catch (err) {
-      setDbError(err.message || "Could not save outfit.");
+      setDbError(err.message || "Could not save outfit");
     } finally {
       setSavingOutfit(false);
     }
@@ -1701,7 +1780,7 @@ export default function App() {
 
       await fetchCloset(false);
     } catch (err) {
-      setDbError(err.message || "Could not duplicate outfit.");
+      setDbError(err.message || "Could not duplicate outfit");
     }
   };
 
@@ -1739,7 +1818,7 @@ export default function App() {
       setOutfits((prev) => prev.map((o) => (o.id === editingOutfit.id ? data : o)));
       setEditingOutfit(null);
     } catch (err) {
-      setDbError(err.message || "Could not update outfit.");
+      setDbError(err.message || "Could not update outfit");
     } finally {
       setSavingEditedOutfit(false);
     }
@@ -2395,7 +2474,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Search pieces, colors, or aesthetics..."
+                  placeholder="Search pieces, colors, or aesthetics"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-9 py-2 text-sm focus:outline-none focus:border-stone-900"
@@ -2416,7 +2495,7 @@ export default function App() {
                 className="shrink-0 inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-700"
               >
                 <Plus className="w-4 h-4" />
-                Add piece
+                Add a piece
               </button>
             </div>
 
@@ -2641,7 +2720,7 @@ export default function App() {
 
                 {loading ? (
                   <div className="rounded-2xl border border-stone-200 bg-white p-10 text-center text-sm text-stone-500">
-                    Loading your closet...
+                    Loading your closet
                   </div>
                 ) : filteredAndSortedItems.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center">
@@ -2657,11 +2736,11 @@ export default function App() {
                     <p className="text-sm text-stone-500 mb-4">
                       {activeClosetPool.length === 0
                         ? deletedItemsOnly
-                          ? "Deleted pieces stay here for 7 days before permanent removal."
+                          ? "Pieces you deleted are kept for 7 days before they're permanently removed"
                           : archivedOnly
-                          ? "Pieces you archive will appear here."
-                          : "Add a piece to get started."
-                        : "Try clearing a filter or searching a different term."}
+                          ? "Pieces you archive will appear here"
+                          : "Add a piece to get started"
+                        : "Try clearing a filter or searching a different term"}
                     </p>
                     {items.length === 0 ? (
                       <button
@@ -2743,7 +2822,6 @@ export default function App() {
                               </div>
                             )}
 
-                            {/* Metadata line below tags: "3 outfits · Owned" */}
                             <div className="mt-2 flex items-center gap-1.5 text-xs text-stone-500">
                               {outfitCount > 0 && (
                                 <>
@@ -2791,7 +2869,6 @@ export default function App() {
                               </button>
                             )}
 
-                            {/* 5-icon toolbar: Delete, Archive, Favorite, Details, Edit */}
                             <div className="flex items-center justify-between pt-0.5 px-0.5">
                               <ActionIcon
                                 label={isDeleted ? "Restore" : "Delete"}
@@ -2920,7 +2997,7 @@ export default function App() {
                         className={`relative shrink-0 h-14 w-14 rounded-xl border overflow-hidden bg-stone-50 flex items-center justify-center transition ${
                           active ? "border-stone-900 ring-2 ring-stone-900" : "border-stone-200"
                         }`}
-                        title={`${entry.fileName} (${entry.status})`}
+                        title={`${entry.fileName} (${entry.status} · ${entry.analysisState})`}
                       >
                         {entry.form.image_url ? (
                           <img
@@ -2929,7 +3006,9 @@ export default function App() {
                             className="h-full w-full object-contain p-1"
                           />
                         ) : (
-                          <span className="text-[10px] text-stone-400">…</span>
+                          <span className="text-[10px] text-stone-400">
+                            {entry.analysisState === "running" ? "…" : idx + 1}
+                          </span>
                         )}
                         <span
                           className={`absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full border border-white ${
@@ -2937,6 +3016,8 @@ export default function App() {
                               ? "bg-emerald-500"
                               : entry.status === "skipped"
                               ? "bg-amber-500"
+                              : entry.analysisState === "done"
+                              ? "bg-sky-500"
                               : "bg-stone-400"
                           }`}
                         />
@@ -2977,7 +3058,7 @@ export default function App() {
                 >
                   <div className="flex items-center justify-between">
                     <label className="block text-left text-xs font-medium text-stone-700">
-                      Photo * (drag & drop 1 or many)
+                      Photo * (drag & drop up to {BULK_MAX_FILES})
                     </label>
                     <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                       <span className="text-[11px] font-medium text-stone-600">
@@ -2995,9 +3076,9 @@ export default function App() {
                   <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
                     <Upload className="w-4 h-4" />
                     {uploading
-                      ? "Uploading photo…"
+                      ? "Uploading photo"
                       : analyzing
-                      ? "Autofilling details…"
+                      ? "Autofilling details"
                       : "Upload photo(s)"}
                     <input
                       type="file"
@@ -3044,7 +3125,7 @@ export default function App() {
                           {analyzing ? (
                             <span className="inline-flex items-center gap-1.5 text-xs text-stone-600 font-medium">
                               <Sparkles className="w-3.5 h-3.5 animate-pulse" />
-                              Analyzing photo…
+                              Analyzing photo
                             </span>
                           ) : autofillError ? (
                             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-left space-y-2">
@@ -3108,7 +3189,7 @@ export default function App() {
                         onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
                         className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
-                        <option value="">Select category…</option>
+                        <option value="">Select category</option>
                         {CATEGORIES.map((c) => (
                           <option key={c.name} value={c.name}>
                             {c.emoji} {c.name}
@@ -3126,7 +3207,7 @@ export default function App() {
                         onChange={(e) => setItemForm({ ...itemForm, status: e.target.value })}
                         className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
-                        <option value="">Select status…</option>
+                        <option value="">Select status</option>
                         <option value="Owned">Owned</option>
                         <option value="Purchased">Purchased</option>
                         <option value="Wishlist">Wishlist</option>
@@ -3145,7 +3226,7 @@ export default function App() {
                         onChange={(e) => setItemForm({ ...itemForm, color_family: e.target.value })}
                         className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
-                        <option value="">Select color…</option>
+                        <option value="">Select color</option>
                         {COLOR_FAMILY_DATA.map(({ name }) => (
                           <option key={name} value={name}>
                             {name}
@@ -3174,7 +3255,7 @@ export default function App() {
                         onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })}
                         className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                       >
-                        <option value="">Select undertone…</option>
+                        <option value="">Select undertone</option>
                         <option value="Cool">Cool</option>
                         <option value="Warm">Warm</option>
                         <option value="Neutral">Neutral</option>
@@ -3246,7 +3327,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Non-blocking amber duplicate warning */}
                   {duplicateMatch && !duplicateWarningDismissed && (
                     <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 flex items-center justify-between gap-3">
                       <div className="flex items-start gap-2">
@@ -3254,7 +3334,7 @@ export default function App() {
                         <span>
                           Possible {duplicateMatch.kind} duplicate:{" "}
                           <strong>"{duplicateMatch.matchName}"</strong> already in{" "}
-                          {duplicateMatch.source}.
+                          {duplicateMatch.source}
                         </span>
                       </div>
                       <button
@@ -3281,10 +3361,10 @@ export default function App() {
                     >
                       {savingItem
                         ? editingItemId
-                          ? "Saving changes..."
-                          : "Adding to closet..."
+                          ? "Saving changes"
+                          : "Adding to closet"
                         : uploading
-                        ? "Uploading photo..."
+                        ? "Uploading photo"
                         : editingItemId
                         ? "Save changes"
                         : "Add to closet"}
@@ -3335,7 +3415,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Search outfits by name, color, or aesthetic..."
+                  placeholder="Search outfits by name, color, or aesthetic"
                   value={outfitSearch}
                   onChange={(e) => setOutfitSearch(e.target.value)}
                   className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-9 py-2 text-sm focus:outline-none focus:border-stone-900"
@@ -3618,10 +3698,10 @@ export default function App() {
                     </h2>
                     <p className="text-sm text-stone-500 max-w-md mx-auto mb-4">
                       {outfitDeletedOnly
-                        ? "Deleted outfits stay here for 7 days before permanent removal."
+                        ? "Outfits you deleted are kept for 7 days before they're permanently removed"
                         : activeOutfitPool.length === 0
-                        ? "Save your first outfit to see it here."
-                        : "Try clearing a filter or searching a different name, color, or aesthetic."}
+                        ? "Save your first outfit to see it here"
+                        : "Try clearing a filter or searching a different name, color, or aesthetic"}
                     </p>
                     {outfits.length === 0 && (
                       <button
@@ -3812,7 +3892,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Add piece
+                      Add a piece
                     </button>
                   </div>
                 </div>
@@ -3881,7 +3961,7 @@ export default function App() {
                   {canvasItems.length === 0 ? (
                     <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
                       <p className="mb-3 max-w-xs">
-                        Add pieces as magazine cutouts, drag, resize, and rotate them to make it your own outfit.
+                        Add pieces as magazine cutouts, drag, resize, and rotate them to make it your own outfit
                       </p>
                       <button
                         onClick={(e) => {
@@ -4077,7 +4157,7 @@ export default function App() {
                       onClick={handleSaveOutfit}
                       className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
                     >
-                      {savingOutfit ? "Saving..." : "Save outfit"}
+                      {savingOutfit ? "Saving" : "Save outfit"}
                     </button>
                   </div>
                 </div>
@@ -4089,7 +4169,7 @@ export default function App() {
                   <h2 className="text-base font-medium">Complete this outfit</h2>
                 </div>
                 <p className="text-xs text-stone-500 mb-4">
-                  Suggests missing slots matching your selected aesthetic and undertone.
+                  Suggests missing slots matching your selected aesthetic and undertone
                 </p>
 
                 <label className="block text-left text-xs font-medium text-stone-600 mb-1">
@@ -4112,7 +4192,7 @@ export default function App() {
                 <div className="space-y-3 flex-1">
                   {suggestedPieces.length === 0 ? (
                     <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-xs text-stone-600">
-                      Add more pieces to your closet to see suggestions for missing slots.
+                      Add more pieces to your closet to see suggestions for missing slots
                     </div>
                   ) : (
                     suggestedPieces.map(({ slot, item }) => (
@@ -4152,7 +4232,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Search trips, cities, or dates..."
+                  placeholder="Search trips, cities, or dates"
                   value={tripSearch}
                   onChange={(e) => setTripSearch(e.target.value)}
                   className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-9 py-2 text-sm focus:outline-none focus:border-stone-900"
@@ -4182,7 +4262,7 @@ export default function App() {
                 <Luggage className="w-8 h-8 text-stone-300 mx-auto mb-3" />
                 <h3 className="text-base font-medium mb-1">No trips planned yet</h3>
                 <p className="text-sm text-stone-500 mb-4">
-                  Plan a trip to start organizing your destinations and packing list.
+                  Plan a trip to start organizing your destinations and packing list
                 </p>
                 <button
                   onClick={() => setIsPlanningTrip(true)}
@@ -4210,8 +4290,8 @@ export default function App() {
                   {upcomingTrips.length === 0 ? (
                     <p className="text-xs text-stone-400 py-3">
                       {tripSearch.trim()
-                        ? "No upcoming trips match your search."
-                        : "No upcoming trips scheduled."}
+                        ? "No upcoming trips match your search"
+                        : "No upcoming trips scheduled"}
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -4275,8 +4355,8 @@ export default function App() {
                   {pastTrips.length === 0 ? (
                     <p className="text-xs text-stone-400 py-3">
                       {tripSearch.trim()
-                        ? "No past trips match your search."
-                        : "Completed trips will appear here once their end date passes."}
+                        ? "No past trips match your search"
+                        : "Completed trips will appear here once their end date passes"}
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -4381,7 +4461,7 @@ export default function App() {
                 )}
                 <input
                   type="text"
-                  placeholder="Start typing a city (e.g., Miami, Orlando...)"
+                  placeholder="Start typing a city (e.g., Miami, Orlando)"
                   value={cityQuery}
                   onChange={(e) => {
                     setCityQuery(e.target.value);
@@ -4457,7 +4537,7 @@ export default function App() {
                 disabled={savingTrip || tripDestinations.length === 0}
                 className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
               >
-                {savingTrip ? "Saving trip..." : "Save trip"}
+                {savingTrip ? "Saving trip" : "Save trip"}
               </button>
             </form>
           </div>
@@ -4740,7 +4820,7 @@ export default function App() {
               disabled={savingEditedOutfit}
               className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
             >
-              {savingEditedOutfit ? "Saving changes..." : "Save changes"}
+              {savingEditedOutfit ? "Saving changes" : "Save changes"}
             </button>
           </form>
         </div>
@@ -4765,7 +4845,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Search pieces or colors..."
+                  placeholder="Search pieces or colors"
                   value={drawerSearch}
                   onChange={(e) => setDrawerSearch(e.target.value)}
                   className="w-full rounded-full border border-stone-300 bg-stone-50 pl-9 pr-4 py-1.5 text-xs focus:outline-none focus:border-stone-900"
@@ -4793,7 +4873,7 @@ export default function App() {
             <div className="space-y-2 overflow-y-auto flex-1">
               {filteredDrawerItems.length === 0 ? (
                 <p className="text-xs text-stone-400 text-center py-6">
-                  No matching pieces found.
+                  No matching pieces found
                 </p>
               ) : (
                 filteredDrawerItems.map((item) => {
