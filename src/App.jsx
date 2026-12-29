@@ -98,6 +98,10 @@ function withTransparentBg(url) {
   return `${url}${separator}tr=e-bgremove,f-png`;
 }
 
+function hasBgRemoved(url) {
+  return Boolean(url && (url.includes("bgremove") || url.includes("bg-remove")));
+}
+
 async function analyzeItemPhoto(imageUrl) {
   const res = await fetch("/api/analyze-photo", {
     method: "POST",
@@ -678,7 +682,6 @@ export default function App() {
 
   const [detailItem, setDetailItem] = useState(null);
 
-  // Grid density toggle (4 columns default on desktop, toggleable to 3) + infinite scroll
   const [gridCols, setGridCols] = useState(4);
   const [visibleCount, setVisibleCount] = useState(INFINITE_SCROLL_STEP);
   const loadMoreSentinelRef = useRef(null);
@@ -715,7 +718,6 @@ export default function App() {
       return {};
     }
   });
-  // Manual sets: { [setId]: { id, name, itemIds } }
   const [itemSets, setItemSets] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_item_sets");
@@ -778,14 +780,12 @@ export default function App() {
     return map;
   }, [itemSets]);
 
-  // Always-on top-left checkboxes
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const [selectedOutfitIds, setSelectedOutfitIds] = useState([]);
 
   const selectedItemSet = useMemo(() => new Set(selectedItemIds), [selectedItemIds]);
   const selectedOutfitSet = useMemo(() => new Set(selectedOutfitIds), [selectedOutfitIds]);
 
-  // Closet filters & sort
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilters, setCategoryFilters] = useState([]);
   const [colorFamilyFilters, setColorFamilyFilters] = useState([]);
@@ -798,7 +798,6 @@ export default function App() {
   const [closetSortBy, setClosetSortBy] = useState("recent");
   const [closetSortDir, setClosetSortDir] = useState("desc");
 
-  // Outfits filters & sort
   const [outfitSearch, setOutfitSearch] = useState("");
   const [outfitColorFilters, setOutfitColorFilters] = useState([]);
   const [outfitAestheticFilters, setOutfitAestheticFilters] = useState([]);
@@ -822,7 +821,6 @@ export default function App() {
     }
   };
 
-  // Edit Outfit modal state
   const [editingOutfit, setEditingOutfit] = useState(null);
   const [editOutfitForm, setEditOutfitForm] = useState({
     name: "",
@@ -832,7 +830,6 @@ export default function App() {
   const [editOutfitAestheticDraft, setEditOutfitAestheticDraft] = useState("");
   const [savingEditedOutfit, setSavingEditedOutfit] = useState(false);
 
-  // Trips state + search
   const [trips, setTrips] = useState(() => {
     try {
       const saved = localStorage.getItem("ffat_trips");
@@ -859,11 +856,9 @@ export default function App() {
     }
   }, [trips]);
 
-  // Add / Edit Piece form + Bulk Upload Queue state
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
   const [aestheticDraft, setAestheticDraft] = useState("");
-  const [removeBgOnUpload, setRemoveBgOnUpload] = useState(false);
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -871,7 +866,6 @@ export default function App() {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [duplicateWarningDismissed, setDuplicateWarningDismissed] = useState(false);
 
-  // Queue entries: { id, file, fileName, status: 'pending'|'saved'|'skipped', analysisState: 'idle'|'running'|'done'|'error', form, error }
   const [uploadQueue, setUploadQueue] = useState([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [showReviewSkippedPrompt, setShowReviewSkippedPrompt] = useState(false);
@@ -881,8 +875,9 @@ export default function App() {
   queueRef.current = uploadQueue;
   const queueIndexRef = useRef(0);
   queueIndexRef.current = queueIndex;
+  const editingItemIdRef = useRef(null);
+  editingItemIdRef.current = editingItemId;
 
-  // Freeform Magazine-Cutout Collage state
   const [canvasItems, setCanvasItems] = useState([]);
   const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -1163,7 +1158,6 @@ export default function App() {
     }
   };
 
-  // Manual set grouping (2+ selected items)
   const handleBulkGroupSet = async () => {
     if (selectedItemIds.length < 2) return;
     const defaultName = `Set · ${selectedItemIds.length} pieces`;
@@ -1185,7 +1179,6 @@ export default function App() {
     }
   };
 
-  // Bulk Closet actions
   const handleBulkFavoriteItems = async () => {
     const targets = items.filter((i) => selectedItemSet.has(i.id));
     if (!targets.length) return;
@@ -1354,11 +1347,12 @@ export default function App() {
   };
 
   const runAutoFill = async (imageUrl, queueEntryId = null) => {
-    if (!imageUrl) return;
+    if (!imageUrl || editingItemIdRef.current) return;
     setAutofillError("");
     try {
       setAnalyzing(true);
       const data = await analyzeItemPhoto(imageUrl);
+      if (editingItemIdRef.current) return;
       const validOccasions = Array.isArray(data.occasions)
         ? data.occasions.filter((tag) => OCCASION_TAGS.includes(tag))
         : [];
@@ -1409,84 +1403,109 @@ export default function App() {
     }
   };
 
-  // Rolling 3-photo lookahead window (kept in comments, not shown in UI)
-  const refillAnalysisWindow = useCallback(
-    async (anchorIndex = queueIndexRef.current) => {
-      const snapshot = queueRef.current;
-      if (!snapshot.length) return;
-
-      const activeCount = activeAnalysisIdsRef.current.size;
-      const doneOrActiveCount = snapshot.filter(
-        (q) =>
-          q.status === "saved" ||
-          q.analysisState === "done" ||
-          q.analysisState === "running" ||
-          activeAnalysisIdsRef.current.has(q.id)
-      ).length;
-
-      const targetAnalyzedPool = Math.min(
-        snapshot.length,
-        anchorIndex + ROLLING_ANALYSIS_WINDOW
+  const handleRemoveBackgroundNow = () => {
+    if (!itemForm.image_url || hasBgRemoved(itemForm.image_url)) return;
+    const cutoutUrl = withTransparentBg(itemForm.image_url);
+    setItemForm((prev) => ({ ...prev, image_url: cutoutUrl }));
+    if (uploadQueue.length > 0) {
+      const updated = uploadQueue.map((q, idx) =>
+        idx === queueIndex ? { ...q, form: { ...q.form, image_url: cutoutUrl } } : q
       );
-      const needed = Math.max(0, targetAnalyzedPool - doneOrActiveCount);
-      if (needed === 0 && activeCount > 0) return;
+      queueRef.current = updated;
+      setUploadQueue(updated);
+    }
+  };
 
-      const candidates = [];
-      for (let offset = 0; offset < snapshot.length; offset++) {
-        const idx = (anchorIndex + offset) % snapshot.length;
-        const entry = snapshot[idx];
-        if (
-          entry.status !== "saved" &&
-          entry.analysisState === "idle" &&
-          !activeAnalysisIdsRef.current.has(entry.id)
-        ) {
-          candidates.push(entry);
-          if (candidates.length >= Math.max(1, needed)) break;
-        }
+  const handleSingleFileReplace = async (file) => {
+    try {
+      setUploading(true);
+      const rawUrl = await uploadToImageKit(file);
+      setItemForm((prev) => ({ ...prev, image_url: rawUrl }));
+      setUploading(false);
+
+      // Never re-analyze or refresh form fields when editing an existing piece.
+      if (!editingItemIdRef.current) {
+        await runAutoFill(rawUrl);
       }
+    } catch (err) {
+      setUploading(false);
+      setAutofillError("Upload failed: " + err.message);
+    }
+  };
 
-      for (const entry of candidates) {
-        activeAnalysisIdsRef.current.add(entry.id);
+  const refillAnalysisWindow = useCallback(async (anchorIndex = queueIndexRef.current) => {
+    const snapshot = queueRef.current;
+    if (!snapshot.length) return;
+
+    const activeCount = activeAnalysisIdsRef.current.size;
+    const doneOrActiveCount = snapshot.filter(
+      (q) =>
+        q.status === "saved" ||
+        q.analysisState === "done" ||
+        q.analysisState === "running" ||
+        activeAnalysisIdsRef.current.has(q.id)
+    ).length;
+
+    const targetAnalyzedPool = Math.min(
+      snapshot.length,
+      anchorIndex + ROLLING_ANALYSIS_WINDOW
+    );
+    const needed = Math.max(0, targetAnalyzedPool - doneOrActiveCount);
+    if (needed === 0 && activeCount > 0) return;
+
+    const candidates = [];
+    for (let offset = 0; offset < snapshot.length; offset++) {
+      const idx = (anchorIndex + offset) % snapshot.length;
+      const entry = snapshot[idx];
+      if (
+        entry.status !== "saved" &&
+        entry.analysisState === "idle" &&
+        !activeAnalysisIdsRef.current.has(entry.id)
+      ) {
+        candidates.push(entry);
+        if (candidates.length >= Math.max(1, needed)) break;
+      }
+    }
+
+    for (const entry of candidates) {
+      activeAnalysisIdsRef.current.add(entry.id);
+      setUploadQueue((prev) =>
+        prev.map((q) => (q.id === entry.id ? { ...q, analysisState: "running" } : q))
+      );
+      try {
+        const rawUrl = await uploadToImageKit(entry.file);
         setUploadQueue((prev) =>
-          prev.map((q) => (q.id === entry.id ? { ...q, analysisState: "running" } : q))
+          prev.map((q) =>
+            q.id === entry.id ? { ...q, form: { ...q.form, image_url: rawUrl } } : q
+          )
         );
-        try {
-          const rawUrl = await uploadToImageKit(entry.file);
-          const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
-          setUploadQueue((prev) =>
-            prev.map((q) =>
-              q.id === entry.id ? { ...q, form: { ...q.form, image_url: finalUrl } } : q
-            )
-          );
-          if (queueRef.current[queueIndexRef.current]?.id === entry.id) {
-            setItemForm((prev) => ({ ...prev, image_url: finalUrl }));
-          }
-          await runAutoFill(finalUrl, entry.id);
-        } catch (err) {
-          activeAnalysisIdsRef.current.delete(entry.id);
-          setUploadQueue((prev) =>
-            prev.map((q) =>
-              q.id === entry.id
-                ? {
-                    ...q,
-                    analysisState: "error",
-                    error: "Upload failed: " + err.message,
-                  }
-                : q
-            )
-          );
+        if (queueRef.current[queueIndexRef.current]?.id === entry.id) {
+          setItemForm((prev) => ({ ...prev, image_url: rawUrl }));
         }
+        await runAutoFill(rawUrl, entry.id);
+      } catch (err) {
+        activeAnalysisIdsRef.current.delete(entry.id);
+        setUploadQueue((prev) =>
+          prev.map((q) =>
+            q.id === entry.id
+              ? {
+                  ...q,
+                  analysisState: "error",
+                  error: "Upload failed: " + err.message,
+                }
+              : q
+          )
+        );
       }
-    },
-    [removeBgOnUpload]
-  );
+    }
+  }, []);
 
   const processFilesIntoQueue = async (fileList) => {
     const allImages = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
     if (allImages.length === 0) return;
 
     let files = allImages;
-    if (files.length > BULK_MAX_FILES) {
+    if (!editingItemId && files.length > BULK_MAX_FILES) {
       const proceed = window.confirm(
         `You selected ${allImages.length} photos. Only the first ${BULK_MAX_FILES} can be queued at once—continue?`
       );
@@ -1498,19 +1517,8 @@ export default function App() {
     setAutofillError("");
     setDuplicateWarningDismissed(false);
 
-    if (files.length === 1 && uploadQueue.length === 0) {
-      const file = files[0];
-      try {
-        setUploading(true);
-        const rawUrl = await uploadToImageKit(file);
-        const finalUrl = removeBgOnUpload ? withTransparentBg(rawUrl) : rawUrl;
-        setItemForm((prev) => ({ ...prev, image_url: finalUrl }));
-        setUploading(false);
-        await runAutoFill(finalUrl);
-      } catch (err) {
-        setUploading(false);
-        setAutofillError("Upload failed: " + err.message);
-      }
+    if (editingItemId || (files.length === 1 && uploadQueue.length === 0)) {
+      await handleSingleFileReplace(files[0]);
       return;
     }
 
@@ -1621,7 +1629,6 @@ export default function App() {
     });
   };
 
-  // Only warn on items already in closet or already saved from this upload queue.
   const savedQueueForms = useMemo(() => {
     return uploadQueue
       .filter((q, idx) => idx !== queueIndex && q.status === "saved")
@@ -1644,6 +1651,7 @@ export default function App() {
     setUploadQueue([]);
     setQueueIndex(0);
     setIsAddingPiece(false);
+    setEditingItemId(null);
     setItemForm(EMPTY_PIECE);
   };
 
@@ -2141,7 +2149,6 @@ export default function App() {
     closetSortDir,
   ]);
 
-  // Reset infinite scroll window when filters/sort/search change
   useEffect(() => {
     setVisibleCount(INFINITE_SCROLL_STEP);
   }, [
@@ -2619,7 +2626,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Favorites -> Archived -> Deleted */}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -2934,7 +2940,6 @@ export default function App() {
                                 />
                               </div>
 
-                              {/* Option B: frosted top-right Set badge */}
                               {groupSet && (
                                 <span
                                   title={`Set: ${groupSet.name}`}
@@ -3259,22 +3264,11 @@ export default function App() {
                       : "border-stone-200 bg-stone-50"
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <label className="block text-left text-xs font-medium text-stone-700">
-                      Photo * (drag & drop up to {BULK_MAX_FILES})
-                    </label>
-                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
-                      <span className="text-[11px] font-medium text-stone-600">
-                        Remove Background
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={removeBgOnUpload}
-                        onChange={(e) => setRemoveBgOnUpload(e.target.checked)}
-                        className="h-4 w-4 accent-stone-900 rounded"
-                      />
-                    </label>
-                  </div>
+                  <label className="block text-left text-xs font-medium text-stone-700">
+                    {editingItemId
+                      ? "Photo * (upload or paste URL to replace without re-analyzing)"
+                      : `Photo * (drag & drop up to ${BULK_MAX_FILES})`}
+                  </label>
 
                   <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
                     <Upload className="w-4 h-4" />
@@ -3282,11 +3276,13 @@ export default function App() {
                       ? "Uploading photo"
                       : analyzing
                       ? "Autofilling details"
+                      : editingItemId
+                      ? "Replace photo"
                       : "Upload photo(s)"}
                     <input
                       type="file"
                       accept="image/*"
-                      multiple
+                      multiple={!editingItemId}
                       className="hidden"
                       disabled={uploading || analyzing}
                       onChange={(e) => processFilesIntoQueue(e.target.files)}
@@ -3324,13 +3320,24 @@ export default function App() {
                           className="max-h-60 w-auto object-contain"
                         />
 
-                        <div className="mt-3 w-full text-center space-y-2">
-                          {analyzing ? (
+                        <button
+                          type="button"
+                          onClick={handleRemoveBackgroundNow}
+                          disabled={uploading || analyzing || hasBgRemoved(itemForm.image_url)}
+                          className="mt-3 w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-50 transition"
+                        >
+                          {hasBgRemoved(itemForm.image_url)
+                            ? "Background removed"
+                            : "Remove background"}
+                        </button>
+
+                        <div className="mt-2.5 w-full text-center space-y-2">
+                          {analyzing && !editingItemId ? (
                             <span className="inline-flex items-center gap-1.5 text-xs text-stone-600 font-medium">
                               <Sparkles className="w-3.5 h-3.5 animate-pulse" />
                               Analyzing photo
                             </span>
-                          ) : autofillError ? (
+                          ) : autofillError && !editingItemId ? (
                             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-left space-y-2">
                               <p className="text-xs font-medium text-amber-900">
                                 Photo uploaded, but autofill couldn't finish
@@ -3381,7 +3388,6 @@ export default function App() {
                     />
                   </div>
 
-                  {/* One-tap Status selector pills */}
                   <div>
                     <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
                       Status *
@@ -3672,7 +3678,6 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Favorites -> Archived -> Deleted */}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
