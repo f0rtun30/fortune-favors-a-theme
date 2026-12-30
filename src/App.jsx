@@ -71,7 +71,6 @@ const OUTFIT_STATUS_HEX = {
   "On hold": BRAND_COLORS.warmAlert,
 };
 
-// Starter example sources only — custom Trend Bridge cards accept any URL & label.
 const STARTER_TREND_SOURCES = [
   { label: "Pinterest Trends", url: "http://trends.pinterest.com/" },
   { label: "Google Trends", url: "https://trends.google.com/home?hl=en-US" },
@@ -108,7 +107,6 @@ const STARTER_TREND_CARDS = [
   },
 ];
 
-// 10-trend weekly feed: 5 general (macro) + 5 specific (micro/viral).
 const DEFAULT_WEEKLY_TRENDS = [
   {
     id: "gen-1",
@@ -185,7 +183,7 @@ const DEFAULT_WEEKLY_TRENDS = [
     sourceUrl: "https://www.whowhatwear.com/fashion/trends",
     keywords: ["leopard", "tiger", "zebra", "cheetah", "animal", "print", "spotted"],
     colors: ["Brown", "Black", "Beige"],
-    categories: ["Tops", "Bags", "Shoes", "Accessories"],
+    categories: ["Tops", "Bags", "Shoes", "Earrings", "Jewelry", "Miscellaneous"],
   },
   {
     id: "spec-3",
@@ -308,6 +306,11 @@ async function analyzeItemPhoto(imageUrl, tasteProfile = null) {
     throw new Error((err.error || "Could not analyze photo") + detail);
   }
   return res.json();
+}
+
+function normalizePracticalityTag(tag) {
+  if (tag === "All-day walk") return "All day";
+  return tag;
 }
 
 function formatUsDate(dateStr) {
@@ -521,6 +524,51 @@ function toggleInArray(arr, value) {
   return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
 }
 
+function inferSeasons(canvasItems) {
+  if (!canvasItems.length) return [];
+  const text = canvasItems
+    .flatMap((i) => [
+      i.name,
+      i.category,
+      i.color_family,
+      i.color_name,
+      ...(Array.isArray(i.aesthetics) ? i.aesthetics : []),
+      ...(Array.isArray(i.occasions) ? i.occasions : []),
+    ])
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+
+  const scores = { Spring: 0, Summer: 0, Fall: 0, Winter: 0 };
+
+  if (/(coat|jacket|puffer|sweater|knit|wool|velvet|boots|tights|layer-friendly|scarf)/.test(text)) {
+    scores.Fall += 2;
+    scores.Winter += 2;
+  }
+  if (/(burgundy|brown|espresso|rust|terracotta|olive|plaid|suede|corduroy)/.test(text)) {
+    scores.Fall += 2;
+  }
+  if (/(black|charcoal|silver|metallic|obsidian|velvet)/.test(text)) {
+    scores.Winter += 1;
+  }
+  if (/(tank|mini|shorts|sandal|linen|silk|satin|vacation|halter|strapless|sheer)/.test(text)) {
+    scores.Summer += 2;
+    scores.Spring += 1;
+  }
+  if (/(pastel|floral|blush|pink|lavender|mint|butter|white|sage)/.test(text)) {
+    scores.Spring += 2;
+  }
+  if (/(cobalt|sky|yellow|orange|coral|beach|resort)/.test(text)) {
+    scores.Summer += 1;
+  }
+
+  const maxScore = Math.max(...Object.values(scores));
+  if (maxScore === 0) return ["Spring", "Summer", "Fall"];
+  return Object.entries(scores)
+    .filter(([, s]) => s >= Math.max(1, maxScore - 1))
+    .map(([season]) => season);
+}
+
 const COLOR_FAMILY_LUMINANCE = {
   White: 12,
   Beige: 32,
@@ -656,24 +704,23 @@ const CITY_SUGGESTIONS = [
   "Vancouver, Canada",
 ];
 
+// Intentional alternating tilts so adjacent items never lean the exact same way
+const INTENTIONAL_TILTS = [-9, 7, -4, 10, -6, 5, -11, 8, -3, 9];
+
 function getAutoLayout(category, existingCountForCat) {
   const stagger = existingCountForCat * 4.5;
   const presets = {
     Glasses: { x: 46 + stagger, y: 12, width: 22, rotation: -3, z: 40 },
-    Tops: { x: 50 + stagger, y: 31, width: 38, rotation: -2, z: 25 },
-    Outerwear: { x: 52 + stagger, y: 32, width: 42, rotation: 2, z: 30 },
-    Dresses: { x: 48 + stagger, y: 45, width: 38, rotation: -1, z: 22 },
-    Jumpsuits: { x: 48 + stagger, y: 47, width: 38, rotation: 1, z: 22 },
-    Bottoms: { x: 50 + stagger, y: 63, width: 38, rotation: 3, z: 18 },
-    Shoes: { x: 64 + stagger, y: 80, width: 26, rotation: -8, z: 28 },
-    Bags: { x: 24 + stagger, y: 62, width: 25, rotation: -6, z: 34 },
-    Accessories: {
-      x: existingCountForCat % 2 === 0 ? 74 + stagger : 24 + stagger,
-      y: 26 + (existingCountForCat % 3) * 14,
-      width: 17,
-      rotation: existingCountForCat % 2 === 0 ? 9 : -9,
-      z: 38,
-    },
+    Tops: { x: 50 + stagger, y: 31, width: 34, rotation: -2, z: 25 },
+    Outerwear: { x: 52 + stagger, y: 32, width: 44, rotation: 2, z: 18 },
+    Dresses: { x: 48 + stagger, y: 45, width: 35, rotation: -1, z: 22 },
+    Jumpsuits: { x: 48 + stagger, y: 47, width: 35, rotation: 1, z: 22 },
+    Bottoms: { x: 50 + stagger, y: 63, width: 34, rotation: 3, z: 18 },
+    Shoes: { x: 64 + stagger, y: 80, width: 24, rotation: -8, z: 28 },
+    Bags: { x: 24 + stagger, y: 62, width: 23, rotation: -6, z: 34 },
+    Earrings: { x: 72 + stagger, y: 16, width: 12, rotation: 6, z: 42 },
+    Jewelry: { x: 26 + stagger, y: 26, width: 14, rotation: -7, z: 40 },
+    Miscellaneous: { x: 74 + stagger, y: 34, width: 16, rotation: 8, z: 38 },
   };
   const base = presets[category] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
   return {
@@ -686,11 +733,7 @@ function getAutoLayout(category, existingCountForCat) {
 }
 
 function getMoodboardLayout(category, index = 0, options = {}) {
-  const { hasOuterwear = false, seed = Math.random() } = options;
-  const rand = (offset = 0) => {
-    const x = Math.sin((seed + index + 1) * 12.9898 + offset * 78.233) * 43758.5453;
-    return x - Math.floor(x);
-  };
+  const { hasOuterwear = false, preserveWidth = null, tiltOffset = 0 } = options;
   const stagger = index * 3.5;
 
   const presets = hasOuterwear
@@ -703,12 +746,9 @@ function getMoodboardLayout(category, index = 0, options = {}) {
         Glasses: { x: 30 + stagger, y: 12, width: 22, z: 40 },
         Bags: { x: 74 + stagger, y: 66, width: 23, z: 34 },
         Shoes: { x: 56 + stagger, y: 80, width: 24, z: 28 },
-        Accessories: {
-          x: index % 2 === 0 ? 68 + stagger : 24 + stagger,
-          y: 16 + (index % 3) * 12,
-          width: 14,
-          z: 38,
-        },
+        Earrings: { x: 70 + stagger, y: 14, width: 12, z: 42 },
+        Jewelry: { x: 24 + stagger, y: 26, width: 14, z: 40 },
+        Miscellaneous: { x: 76 + stagger, y: 36, width: 16, z: 38 },
       }
     : {
         Outerwear: { x: 48 + stagger, y: 34, width: 44, z: 18 },
@@ -719,21 +759,18 @@ function getMoodboardLayout(category, index = 0, options = {}) {
         Glasses: { x: 46 + stagger, y: 12, width: 22, z: 40 },
         Bags: { x: 24 + stagger, y: 64, width: 23, z: 34 },
         Shoes: { x: 66 + stagger, y: 80, width: 24, z: 28 },
-        Accessories: {
-          x: index % 2 === 0 ? 74 + stagger : 24 + stagger,
-          y: 24 + (index % 3) * 14,
-          width: 14,
-          z: 38,
-        },
+        Earrings: { x: 72 + stagger, y: 16, width: 12, z: 42 },
+        Jewelry: { x: 26 + stagger, y: 28, width: 14, z: 40 },
+        Miscellaneous: { x: 74 + stagger, y: 38, width: 16, z: 38 },
       };
 
   const base = presets[category] || { x: 50, y: 50, width: 28, z: 20 };
-  const tilt = Math.round((rand(1) * 2 - 1) * 11);
+  const tilt = INTENTIONAL_TILTS[(index + tiltOffset) % INTENTIONAL_TILTS.length];
 
   return {
     x: Math.min(82, Math.max(18, base.x)),
     y: Math.min(85, Math.max(12, base.y)),
-    width: base.width,
+    width: preserveWidth ?? base.width,
     rotation: tilt,
     z: base.z + index,
   };
@@ -828,19 +865,20 @@ function FabricSwatch({ shades, isMetallic = false, size = 22 }) {
   );
 }
 
-function ActionIcon({ label, onClick, className = "", children }) {
+function ActionIcon({ label, onClick, disabled = false, className = "", children }) {
   return (
     <div className="relative group/tip flex items-center justify-center">
       <button
         type="button"
+        disabled={disabled}
         onClick={onClick}
         title={label}
         aria-label={label}
-        className={`p-1.5 rounded-full transition ${className}`}
+        className={`p-1.5 rounded-full transition disabled:opacity-40 ${className}`}
       >
         {children}
       </button>
-      <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900 px-2 py-0.5 text-[10px] font-medium text-white shadow-sm z-20">
+      <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900 px-2 py-0.5 text-[10px] font-medium text-white shadow-sm z-50">
         {label}
       </span>
     </div>
@@ -960,7 +998,9 @@ const CATEGORIES = [
   { name: "Shoes", emoji: "👟" },
   { name: "Bags", emoji: "👜" },
   { name: "Glasses", emoji: "🕶️" },
-  { name: "Accessories", emoji: "💍" },
+  { name: "Earrings", emoji: "✨" },
+  { name: "Jewelry", emoji: "💍" },
+  { name: "Miscellaneous", emoji: "🧣" },
 ];
 
 const COLOR_FAMILY_DATA = [
@@ -997,10 +1037,19 @@ const OUTFIT_STATUS_OPTIONS = [
   { label: "On hold", hex: BRAND_COLORS.warmAlert },
 ];
 
-const OCCASION_OPTIONS = ["Casual", "Dressy", "Office", "Night out"];
+const OCCASION_OPTIONS = [
+  "Casual",
+  "Day-to-night",
+  "Dressy",
+  "Date night",
+  "Office",
+  "Night out",
+  "Vacation",
+  "Errands",
+];
 const PRACTICALITY_OPTIONS = [
   "Comfy",
-  "All-day walk",
+  "All day",
   "Layer-friendly",
   "Travel-friendly",
   "Compact-carry",
@@ -1010,7 +1059,7 @@ const ALL_OCCASION_AND_PRACTICALITY_TAGS = [
   ...PRACTICALITY_OPTIONS,
 ];
 
-const CORE_SLOTS = ["Tops", "Bottoms", "Shoes", "Bags", "Glasses", "Accessories"];
+const EXTRA_SUGGESTION_CATEGORIES = ["Earrings", "Jewelry", "Miscellaneous", "Outerwear"];
 
 const AESTHETIC_TITLE_POOLS = {
   Y2K: ["Chrome Dreams", "Silver Rush", "After Dark"],
@@ -1053,7 +1102,8 @@ function buildInsightSnapshot(activeItems, allOutfits) {
     if (item.color_family)
       colorCounts[item.color_family] = (colorCounts[item.color_family] || 0) + 1;
     if (item.undertone) undertoneCounts[item.undertone] = (undertoneCounts[item.undertone] || 0) + 1;
-    (Array.isArray(item.occasions) ? item.occasions : []).forEach((t) => {
+    (Array.isArray(item.occasions) ? item.occasions : []).forEach((rawTag) => {
+      const t = normalizePracticalityTag(rawTag);
       occasionCounts[t] = (occasionCounts[t] || 0) + 1;
     });
     (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((a) => {
@@ -1149,7 +1199,6 @@ export default function App() {
   const [trendSourceUrlDraft, setTrendSourceUrlDraft] = useState("");
   const [trendSourceLabelDraft, setTrendSourceLabelDraft] = useState("");
 
-  // 10-trend weekly feed state (5 general + 5 specific)
   const [weeklyTrends, setWeeklyTrends] = useState(DEFAULT_WEEKLY_TRENDS);
   const [weeklyTrendsUpdatedAt, setWeeklyTrendsUpdatedAt] = useState("");
   const [trendTierFilter, setTrendTierFilter] = useState("all");
@@ -1420,7 +1469,7 @@ export default function App() {
   const [unmatchedRefCues, setUnmatchedRefCues] = useState([]);
   const [draftConflict, setDraftConflict] = useState(null);
 
-  // Moodboard canvas state + undo/redo history
+  // Moodboard canvas state + undo/redo history + backdrop generator stub
   const [canvasItems, setCanvasItems] = useState([]);
   const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -1429,8 +1478,12 @@ export default function App() {
   const [stickerOutline, setStickerOutline] = useState(true);
   const [canvasBgUrl, setCanvasBgUrl] = useState("");
   const [canvasBgTone, setCanvasBgTone] = useState("paper");
+  const [generatingBackdrop, setGeneratingBackdrop] = useState(false);
+  const [backdropGenCount, setBackdropGenCount] = useState(0);
+  const [backdropGenNotice, setBackdropGenNotice] = useState("");
   const [outfitName, setOutfitName] = useState("");
   const [targetAesthetic, setTargetAesthetic] = useState("Y2K");
+  const [arrangeTiltOffset, setArrangeTiltOffset] = useState(0);
 
   const [canvasHistory, setCanvasHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
@@ -1540,7 +1593,12 @@ export default function App() {
           .order("created_at", { ascending: false });
         if (outfitsErr) throw outfitsErr;
 
-        const loadedItems = itemsData || [];
+        const loadedItems = (itemsData || []).map((it) => ({
+          ...it,
+          occasions: Array.isArray(it.occasions)
+            ? it.occasions.map(normalizePracticalityTag)
+            : [],
+        }));
         const loadedOutfits = outfitsData || [];
         await pruneExpiredSoftDeletes(loadedItems, loadedOutfits);
 
@@ -1930,6 +1988,7 @@ export default function App() {
     setSwapTargetId(null);
     setCanvasHistory([]);
     setHistoryIndex(-1);
+    setBackdropGenNotice("");
   };
 
   const handleBackFromStyling = () => {
@@ -1987,7 +2046,9 @@ export default function App() {
       source: item.source || "",
       is_thrifted: Boolean(item.is_thrifted),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
-      occasions: Array.isArray(item.occasions) ? item.occasions : [],
+      occasions: Array.isArray(item.occasions)
+        ? item.occasions.map(normalizePracticalityTag)
+        : [],
       image_url: item.image_url || "",
     });
     setAestheticDraft("");
@@ -2017,7 +2078,9 @@ export default function App() {
       source: item.source || "",
       is_thrifted: Boolean(item.is_thrifted),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
-      occasions: Array.isArray(item.occasions) ? item.occasions : [],
+      occasions: Array.isArray(item.occasions)
+        ? item.occasions.map(normalizePracticalityTag)
+        : [],
       image_url: "",
     });
     setAestheticDraft("");
@@ -2035,7 +2098,9 @@ export default function App() {
       const data = await analyzeItemPhoto(imageUrl, closetTasteProfile);
       if (editingItemIdRef.current) return;
       const validOccasions = Array.isArray(data.occasions)
-        ? data.occasions.filter((tag) => ALL_OCCASION_AND_PRACTICALITY_TAGS.includes(tag))
+        ? data.occasions
+            .map(normalizePracticalityTag)
+            .filter((tag) => ALL_OCCASION_AND_PRACTICALITY_TAGS.includes(tag))
         : [];
 
       const applyPatch = (prev) => ({
@@ -2284,6 +2349,7 @@ export default function App() {
       return { ...prev, aesthetics: [...prev.aesthetics, clean] };
     });
     setAestheticDraft("");
+    setFormError("");
   };
 
   const removeAestheticTag = (tag) => {
@@ -2351,6 +2417,10 @@ export default function App() {
       setFormError("Please fill out Name, Category, Status, and Color");
       return;
     }
+    if (!Array.isArray(itemForm.aesthetics) || itemForm.aesthetics.length === 0) {
+      setFormError("Please add at least one aesthetic tag before saving");
+      return;
+    }
 
     setSavingItem(true);
     const existing = editingItemId ? items.find((i) => i.id === editingItemId) : null;
@@ -2365,7 +2435,7 @@ export default function App() {
       source: (itemForm.source || "").trim() || null,
       is_thrifted: Boolean(itemForm.is_thrifted),
       aesthetics: itemForm.aesthetics,
-      occasions: itemForm.occasions,
+      occasions: itemForm.occasions.map(normalizePracticalityTag),
       image_url: itemForm.image_url.trim(),
       is_favorite: existing ? Boolean(existing.is_favorite) : favoriteSet.has(editingItemId),
       is_archived: existing ? Boolean(existing.is_archived) : archivedSet.has(editingItemId),
@@ -2464,7 +2534,7 @@ export default function App() {
         .insert([
           {
             name: outfitName.trim(),
-            aesthetics: targetAesthetic ? [targetAesthetic] : [],
+            aesthetics: inferredAesthetic ? [inferredAesthetic] : [],
             status: "Completed",
           },
         ])
@@ -2774,7 +2844,9 @@ export default function App() {
         undertoneFilters.length === 0 || undertoneFilters.includes(item.undertone);
       const matchesStatus =
         statusFilters.length === 0 || statusFilters.includes(item.status);
-      const itemOccasions = Array.isArray(item.occasions) ? item.occasions : [];
+      const itemOccasions = Array.isArray(item.occasions)
+        ? item.occasions.map(normalizePracticalityTag)
+        : [];
       const matchesOccasion =
         occasionFilters.length === 0 ||
         occasionFilters.some((tag) => itemOccasions.includes(tag));
@@ -2944,7 +3016,9 @@ export default function App() {
         linkedPieces.some(
           (p) =>
             Array.isArray(p.occasions) &&
-            outfitOccasionFilters.some((tag) => p.occasions.includes(tag))
+            outfitOccasionFilters.some((tag) =>
+              p.occasions.map(normalizePracticalityTag).includes(tag)
+            )
         );
 
       const matchesSearch =
@@ -3061,16 +3135,7 @@ export default function App() {
     [canvasItems]
   );
 
-  const dominantUndertone = useMemo(() => {
-    const counts = {};
-    canvasItems.forEach((i) => {
-      if (i.undertone && i.undertone !== "Neutral") {
-        counts[i.undertone] = (counts[i.undertone] || 0) + 1;
-      }
-    });
-    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    return sorted[0]?.[0] || "Neutral";
-  }, [canvasItems]);
+  const inferredSeasons = useMemo(() => inferSeasons(canvasItems), [canvasItems]);
 
   const inferredAesthetic = useMemo(() => {
     const counts = {};
@@ -3082,6 +3147,24 @@ export default function App() {
     const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
     return top || targetAesthetic || "";
   }, [canvasItems, targetAesthetic]);
+
+  // Required-items checklist in the exact CATEGORIES order
+  const missingOutfitChecklist = useMemo(() => {
+    const hasOnePiece =
+      filledCategories.has("Dresses") || filledCategories.has("Jumpsuits");
+    const missing = [];
+    if (!hasOnePiece) {
+      if (!filledCategories.has("Tops")) missing.push("Tops");
+      if (!filledCategories.has("Bottoms")) missing.push("Bottoms");
+    }
+    if (!filledCategories.has("Shoes")) missing.push("Shoes");
+    if (!filledCategories.has("Bags")) missing.push("Bags");
+    if (!filledCategories.has("Glasses")) missing.push("Glasses");
+    if (!filledCategories.has("Earrings") && !filledCategories.has("Jewelry")) {
+      missing.push("Earrings");
+    }
+    return CATEGORIES.map((c) => c.name).filter((name) => missing.includes(name));
+  }, [filledCategories]);
 
   const suggestedOutfitNames = useMemo(() => {
     if (canvasItems.length < 3) return [];
@@ -3102,16 +3185,21 @@ export default function App() {
     ];
   }, [inferredAesthetic, targetAesthetic, canvasItems]);
 
+  // Always-on suggestions (jewelry, earrings, misc, outerwear, or missing checklist items)
   const suggestedPieces = useMemo(() => {
-    if (canvasItems.length === 0 || !showSuggestions) return [];
-    const missingSlots = CORE_SLOTS.filter((slot) => !filledCategories.has(slot));
-    return missingSlots
-      .map((slot) => {
+    if (canvasItems.length === 0) return [];
+    const targetCats =
+      missingOutfitChecklist.length > 0
+        ? Array.from(new Set([...missingOutfitChecklist, ...EXTRA_SUGGESTION_CATEGORIES]))
+        : EXTRA_SUGGESTION_CATEGORIES;
+
+    return targetCats
+      .map((cat) => {
         const candidates = items.filter(
           (item) =>
             !archivedSet.has(item.id) &&
             !isItemDeleted(item) &&
-            item.category === slot &&
+            item.category === cat &&
             !canvasIds.has(item.id)
         );
         if (!candidates.length) return null;
@@ -3121,24 +3209,22 @@ export default function App() {
             let score = 0;
             const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
             if (inferredAesthetic && aes.includes(inferredAesthetic)) score += 3;
-            if (item.undertone === dominantUndertone || item.undertone === "Neutral") score += 2;
             return { item, score };
           })
           .sort((a, b) => b.score - a.score);
 
-        return { slot, ...scored[0] };
+        return { category: cat, item: scored[0].item };
       })
-      .filter(Boolean);
+      .filter(Boolean)
+      .slice(0, 6);
   }, [
     items,
     archivedSet,
     isItemDeleted,
     canvasIds,
-    filledCategories,
+    missingOutfitChecklist,
     inferredAesthetic,
-    dominantUndertone,
     canvasItems.length,
-    showSuggestions,
   ]);
 
   const addToCanvas = (item) => {
@@ -3147,11 +3233,15 @@ export default function App() {
       setSelectedCanvasIds([item.id]);
       return;
     }
-    const hasOuterwear = canvasItems.some((i) => i.category === "Outerwear") || item.category === "Outerwear";
+    const hasOuterwear =
+      canvasItems.some((i) => i.category === "Outerwear") || item.category === "Outerwear";
     const existingCountForCat = canvasItems.filter(
       (i) => i.category === item.category
     ).length;
-    const initialPos = getMoodboardLayout(item.category, existingCountForCat, { hasOuterwear });
+    const initialPos = getMoodboardLayout(item.category, existingCountForCat, {
+      hasOuterwear,
+      tiltOffset: arrangeTiltOffset,
+    });
     const nextItems = [...canvasItems, item];
     const nextLayouts = { ...layouts, [item.id]: initialPos };
     setCanvasItems(nextItems);
@@ -3163,12 +3253,14 @@ export default function App() {
 
   const loadItemsIntoMoodboard = (pieceList, suggestedTitle = "") => {
     const hasOuterwear = pieceList.some((i) => i.category === "Outerwear");
-    const seed = Math.random();
     const counts = {};
     const nextLayouts = {};
     pieceList.forEach((item) => {
       const c = counts[item.category] || 0;
-      nextLayouts[item.id] = getMoodboardLayout(item.category, c, { hasOuterwear, seed });
+      nextLayouts[item.id] = getMoodboardLayout(item.category, c, {
+        hasOuterwear,
+        tiltOffset: arrangeTiltOffset,
+      });
       counts[item.category] = c + 1;
     });
     setCanvasItems(pieceList);
@@ -3215,6 +3307,7 @@ export default function App() {
       additions.forEach((item, idx) => {
         nextLayouts[item.id] = getMoodboardLayout(item.category, canvasItems.length + idx, {
           hasOuterwear,
+          tiltOffset: arrangeTiltOffset,
         });
       });
       setCanvasItems(nextItems);
@@ -3245,11 +3338,56 @@ export default function App() {
     applyTranslatedLook(matched, closestMatches, unmatchedCues, backdrop, "replace");
   };
 
-  const openAddDrawer = () => {
+  const handleGenerateBackdrop = async () => {
+    if (canvasItems.length === 0 && !outfitName.trim()) {
+      setBackdropGenNotice("Add a piece or name the outfit first to generate a scene.");
+      return;
+    }
+    const nextVariation = backdropGenCount + 1;
+    setBackdropGenCount(nextVariation);
+    setGeneratingBackdrop(true);
+    setBackdropGenNotice("");
+    const colorSummary = Array.from(
+      new Set(canvasItems.map((i) => i.color_name || i.color_family).filter(Boolean))
+    ).join(", ");
+    const prompt = `Editorial fashion photography backdrop scene for an outfit titled "${
+      outfitName.trim() || "Styled Look"
+    }" (${inferredAesthetic || "eclectic"}), featuring mood colors ${
+      colorSummary || "neutral"
+    }. Real atmospheric setting (not a plain gradient). Variation #${nextVariation}.`;
+
+    try {
+      const res = await fetch("/api/generate-backdrop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, variation: nextVariation }),
+      });
+      if (!res.ok) {
+        setBackdropGenNotice(
+          "Backdrop endpoint (/api/generate-backdrop) isn't live yet—stubbed prompt ready."
+        );
+        return;
+      }
+      const data = await res.json();
+      if (data?.imageUrl) {
+        setCanvasBgUrl(data.imageUrl);
+      } else {
+        setBackdropGenNotice("No image URL returned from /api/generate-backdrop.");
+      }
+    } catch {
+      setBackdropGenNotice(
+        "Backdrop generator is stubbed right now. Deploy /api/generate-backdrop to fetch live scenes."
+      );
+    } finally {
+      setGeneratingBackdrop(false);
+    }
+  };
+
+  const openAddDrawer = (preselectCategory = "All") => {
     setDrawerMode("add");
     setSwapTargetId(null);
     setPreviewSwapItemId(null);
-    setDrawerCategory("All");
+    setDrawerCategory(preselectCategory);
     setDrawerColorFilter("All");
     setDrawerOpen(true);
   };
@@ -3359,13 +3497,14 @@ export default function App() {
     pushHistory(canvasItems, layouts);
   };
 
-  const handleResizePointerDown = (e, id) => {
+  const handleResizePointerDown = (e, id, corner) => {
     e.stopPropagation();
     if (!boardRef.current) return;
     const rect = boardRef.current.getBoundingClientRect();
     const pos = layouts[id] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
     resizeRef.current = {
       id,
+      corner,
       startX: e.clientX,
       originWidth: pos.width,
       boardW: rect.width,
@@ -3376,11 +3515,12 @@ export default function App() {
   const handleResizePointerMove = (e) => {
     if (!resizeRef.current) return;
     e.stopPropagation();
-    const { id, startX, originWidth, boardW } = resizeRef.current;
-    const dxPct = ((e.clientX - startX) / boardW) * 100;
+    const { id, corner, startX, originWidth, boardW } = resizeRef.current;
+    const rawDxPct = ((e.clientX - startX) / boardW) * 100;
+    const dir = corner === "tl" || corner === "bl" ? -1 : 1;
     updatePieceLayout(id, (cur) => ({
       ...cur,
-      width: Math.min(72, Math.max(10, originWidth + dxPct * 1.6)),
+      width: Math.min(72, Math.max(10, originWidth + rawDxPct * dir * 1.6)),
     }));
   };
 
@@ -3391,16 +3531,20 @@ export default function App() {
     pushHistory(canvasItems, layouts);
   };
 
+  // Auto-arrange preserves each piece's adjusted width and alternates tilts intentionally
   const autoRearrangeAll = () => {
     const hasOuterwear = canvasItems.some((i) => i.category === "Outerwear");
-    const seed = Math.random();
+    const nextOffset = arrangeTiltOffset + 1;
+    setArrangeTiltOffset(nextOffset);
     const counts = {};
     const nextLayouts = {};
     canvasItems.forEach((item) => {
       const c = counts[item.category] || 0;
+      const existingWidth = layouts[item.id]?.width ?? null;
       nextLayouts[item.id] = getMoodboardLayout(item.category, c, {
         hasOuterwear,
-        seed,
+        preserveWidth: existingWidth,
+        tiltOffset: nextOffset,
       });
       counts[item.category] = c + 1;
     });
@@ -3408,7 +3552,7 @@ export default function App() {
     pushHistory(canvasItems, nextLayouts);
   };
 
-  // Keyboard shortcuts for Style a look canvas
+  // Cross-platform keyboard shortcuts (Cmd/Ctrl + Z, Shift+Z/Y, [, ], Delete, Escape)
   useEffect(() => {
     if (activeTab !== "outfits" || outfitView !== "style") return;
     const onKeyDown = (e) => {
@@ -3425,6 +3569,28 @@ export default function App() {
       ) {
         e.preventDefault();
         handleRedo();
+      } else if (isMod && e.key === "]" && selectedId) {
+        e.preventDefault();
+        const nextLayouts = {
+          ...layouts,
+          [selectedId]: {
+            ...(layouts[selectedId] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 }),
+            z: (layouts[selectedId]?.z || 20) + 5,
+          },
+        };
+        setLayouts(nextLayouts);
+        pushHistory(canvasItems, nextLayouts);
+      } else if (isMod && e.key === "[" && selectedId) {
+        e.preventDefault();
+        const nextLayouts = {
+          ...layouts,
+          [selectedId]: {
+            ...(layouts[selectedId] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 }),
+            z: Math.max(1, (layouts[selectedId]?.z || 20) - 5),
+          },
+        };
+        setLayouts(nextLayouts);
+        pushHistory(canvasItems, nextLayouts);
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
         e.preventDefault();
         removeFromCanvas(selectedId);
@@ -3435,7 +3601,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeTab, outfitView, handleUndo, handleRedo, selectedId, removeFromCanvas]);
+  }, [activeTab, outfitView, handleUndo, handleRedo, selectedId, removeFromCanvas, canvasItems, layouts, pushHistory]);
 
   const selectedItem = selectedId ? canvasItems.find((i) => i.id === selectedId) : null;
   const filteredByPieceItem = outfitPieceFilterId ? itemsById[outfitPieceFilterId] : null;
@@ -3682,7 +3848,6 @@ export default function App() {
               </div>
             )}
 
-            {/* Weekly 10-Trend Feed (5 general + 5 specific) */}
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
@@ -3784,7 +3949,6 @@ export default function App() {
               </div>
             </section>
 
-            {/* Visual Trend Bridge (open to any external URL) */}
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
@@ -4576,7 +4740,8 @@ export default function App() {
                 </h2>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:items-stretch">
+                {/* Left photo card stretches to match right column height without exceeding it */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -4588,7 +4753,7 @@ export default function App() {
                     setIsDraggingFiles(false);
                     processFilesIntoQueue(e.dataTransfer.files);
                   }}
-                  className={`lg:col-span-5 space-y-3 rounded-xl border p-4 transition ${
+                  className={`lg:col-span-5 flex flex-col gap-3 rounded-xl border p-4 transition ${
                     isDraggingFiles
                       ? "border-stone-900 bg-stone-100"
                       : "border-stone-200 bg-stone-50"
@@ -4598,7 +4763,7 @@ export default function App() {
                     Photo *
                   </label>
 
-                  <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                  <div className="relative flex-1 rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
                     {itemForm.image_url ? (
                       <>
                         <button
@@ -4614,7 +4779,7 @@ export default function App() {
                         <img
                           src={itemForm.image_url}
                           alt="Preview"
-                          className="max-h-60 w-auto object-contain"
+                          className="max-h-72 w-auto object-contain"
                         />
 
                         <button
@@ -4698,7 +4863,7 @@ export default function App() {
                   />
                 </div>
 
-                {/* Reordered Add/Edit Piece Form Fields */}
+                {/* Right Form Section */}
                 <div className="lg:col-span-7 space-y-4">
                   {/* 1. Piece name */}
                   <div>
@@ -4718,7 +4883,7 @@ export default function App() {
                     />
                   </div>
 
-                  {/* 2. Category + Aesthetics (side-by-side) */}
+                  {/* 2. Category + Aesthetics (side-by-side, Aesthetics required) */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <div>
                       <label className="block text-left text-xs font-medium text-stone-600 mb-1">
@@ -4743,7 +4908,7 @@ export default function App() {
 
                     <div>
                       <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                        Aesthetics
+                        Aesthetics *
                       </label>
                       <input
                         type="text"
@@ -4893,7 +5058,7 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
                     <div>
                       <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                        Store / source
+                        Store
                       </label>
                       <input
                         list="closet-store-suggestions"
@@ -4995,6 +5160,8 @@ export default function App() {
                         ? "Uploading photo"
                         : editingItemId
                         ? "Save changes"
+                        : uploadQueue.length > 0
+                        ? "Save & next"
                         : "Add to closet"}
                     </button>
                   </div>
@@ -5608,7 +5775,7 @@ export default function App() {
             </div>
 
             <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
-              {/* Inline-editable headline (tap directly to edit) */}
+              {/* Inline-editable headline */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
                 {editingOutfitTitle ? (
                   <input
@@ -5679,6 +5846,43 @@ export default function App() {
                         : undefined
                     }
                   >
+                    {/* Top-right quick + button on the canvas */}
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="absolute top-3 right-3 z-40"
+                    >
+                      <ActionIcon
+                        label="Add piece"
+                        onClick={() => openAddDrawer("All")}
+                        className="bg-white/90 backdrop-blur border border-stone-200 text-stone-900 shadow hover:bg-white"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </ActionIcon>
+                    </div>
+
+                    {/* Bottom-right Undo / Redo controls on the canvas */}
+                    <div
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className="absolute bottom-3 right-3 z-40 flex items-center gap-1 rounded-full border border-white/80 bg-white/85 backdrop-blur-md p-1 shadow-md"
+                    >
+                      <ActionIcon
+                        label="Undo (Ctrl/Cmd+Z)"
+                        disabled={!canUndo}
+                        onClick={handleUndo}
+                        className="text-stone-800 hover:bg-stone-100"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                      </ActionIcon>
+                      <ActionIcon
+                        label="Redo (Ctrl/Cmd+Shift+Z)"
+                        disabled={!canRedo}
+                        onClick={handleRedo}
+                        className="text-stone-800 hover:bg-stone-100"
+                      >
+                        <Redo2 className="w-3.5 h-3.5" />
+                      </ActionIcon>
+                    </div>
+
                     {canvasItems.length === 0 ? (
                       <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
                         <p className="mb-3 max-w-xs">
@@ -5688,7 +5892,7 @@ export default function App() {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            openAddDrawer();
+                            openAddDrawer("All");
                           }}
                           className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
                         >
@@ -5745,41 +5949,49 @@ export default function App() {
                               </div>
                             )}
 
-                            {/* Corner drag-to-resize handle */}
+                            {/* All 4 corner drag-to-resize handles */}
                             {isSelected && (
-                              <button
-                                type="button"
-                                onPointerDown={(e) => handleResizePointerDown(e, item.id)}
-                                onPointerMove={handleResizePointerMove}
-                                onPointerUp={handleResizePointerUp}
-                                onPointerCancel={handleResizePointerUp}
-                                title="Drag to resize"
-                                aria-label="Drag to resize"
-                                className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full border-2 border-white bg-stone-900 shadow cursor-nwse-resize"
-                              />
+                              <>
+                                {[
+                                  { corner: "tl", cls: "-top-2 -left-2 cursor-nwse-resize" },
+                                  { corner: "tr", cls: "-top-2 -right-2 cursor-nesw-resize" },
+                                  { corner: "bl", cls: "-bottom-2 -left-2 cursor-nesw-resize" },
+                                  { corner: "br", cls: "-bottom-2 -right-2 cursor-nwse-resize" },
+                                ].map(({ corner, cls }) => (
+                                  <button
+                                    key={corner}
+                                    type="button"
+                                    onPointerDown={(e) => handleResizePointerDown(e, item.id, corner)}
+                                    onPointerMove={handleResizePointerMove}
+                                    onPointerUp={handleResizePointerUp}
+                                    onPointerCancel={handleResizePointerUp}
+                                    title="Drag to resize"
+                                    aria-label="Drag to resize"
+                                    className={`absolute h-3.5 w-3.5 rounded-full border-2 border-white bg-stone-900 shadow ${cls}`}
+                                  />
+                                ))}
+                              </>
                             )}
                           </div>
                         );
                       })
                     )}
 
-                    {/* Floating in-canvas toolbar */}
+                    {/* Floating in-canvas toolbar with hover labels */}
                     {selectedItem && (
                       <div
                         onPointerDown={(e) => e.stopPropagation()}
-                        className="absolute bottom-3 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/80 bg-white/90 backdrop-blur-md px-3 py-1.5 shadow-xl max-w-[95%]"
+                        className="absolute bottom-3 left-1/2 -translate-x-1/2 z-50 flex items-center gap-0.5 rounded-full border border-white/80 bg-white/90 backdrop-blur-md px-2.5 py-1 shadow-xl max-w-[78%]"
                       >
-                        <button
-                          type="button"
+                        <ActionIcon
+                          label="Swap piece"
                           onClick={() => openSwapDrawer(selectedItem)}
-                          className="rounded-full p-1.5 text-stone-800 hover:bg-stone-100"
-                          title="Swap piece"
-                          aria-label="Swap piece"
+                          className="text-stone-800 hover:bg-stone-100"
                         >
                           <ArrowLeftRight className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </ActionIcon>
+                        <ActionIcon
+                          label="Shrink"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -5787,13 +5999,12 @@ export default function App() {
                             }));
                             pushHistory(canvasItems, layouts);
                           }}
-                          className="rounded-full p-1.5 hover:bg-stone-100"
-                          title="Shrink"
+                          className="text-stone-800 hover:bg-stone-100"
                         >
                           <ZoomOut className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </ActionIcon>
+                        <ActionIcon
+                          label="Enlarge"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -5801,13 +6012,12 @@ export default function App() {
                             }));
                             pushHistory(canvasItems, layouts);
                           }}
-                          className="rounded-full p-1.5 hover:bg-stone-100"
-                          title="Enlarge"
+                          className="text-stone-800 hover:bg-stone-100"
                         >
                           <ZoomIn className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </ActionIcon>
+                        <ActionIcon
+                          label="Rotate left"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -5815,13 +6025,12 @@ export default function App() {
                             }));
                             pushHistory(canvasItems, layouts);
                           }}
-                          className="rounded-full p-1.5 hover:bg-stone-100"
-                          title="Rotate left"
+                          className="text-stone-800 hover:bg-stone-100"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </ActionIcon>
+                        <ActionIcon
+                          label="Rotate right"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -5829,13 +6038,12 @@ export default function App() {
                             }));
                             pushHistory(canvasItems, layouts);
                           }}
-                          className="rounded-full p-1.5 hover:bg-stone-100"
-                          title="Rotate right"
+                          className="text-stone-800 hover:bg-stone-100"
                         >
                           <RotateCw className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </ActionIcon>
+                        <ActionIcon
+                          label="Send back (Cmd/Ctrl+[)"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -5843,13 +6051,12 @@ export default function App() {
                             }));
                             pushHistory(canvasItems, layouts);
                           }}
-                          className="rounded-full p-1.5 hover:bg-stone-100"
-                          title="Send backward"
+                          className="text-stone-800 hover:bg-stone-100"
                         >
                           <ArrowDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </ActionIcon>
+                        <ActionIcon
+                          label="Bring front (Cmd/Ctrl+])"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -5857,19 +6064,17 @@ export default function App() {
                             }));
                             pushHistory(canvasItems, layouts);
                           }}
-                          className="rounded-full p-1.5 hover:bg-stone-100"
-                          title="Bring forward"
+                          className="text-stone-800 hover:bg-stone-100"
                         >
                           <ArrowUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
+                        </ActionIcon>
+                        <ActionIcon
+                          label="Remove"
                           onClick={() => removeFromCanvas(selectedItem.id)}
-                          className="rounded-full p-1.5 text-rose-600 hover:bg-rose-50"
-                          title="Remove from look"
+                          className="text-rose-600 hover:bg-rose-50"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </ActionIcon>
                       </div>
                     )}
                   </div>
@@ -5933,65 +6138,63 @@ export default function App() {
 
                 {/* RIGHT SECTION: Controls & Suggestions (4 cols) */}
                 <aside className="lg:col-span-4 rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4">
-                  <div className="flex items-center justify-between text-xs text-stone-600">
-                    <span>
-                      <strong>{canvasItems.length}</strong> piece
-                      {canvasItems.length === 1 ? "" : "s"} ·{" "}
-                      <strong>{dominantUndertone}</strong>
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={!canUndo}
-                        onClick={handleUndo}
-                        title="Undo (Ctrl/Cmd+Z)"
-                        className="rounded-full border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-100 disabled:opacity-40"
-                      >
-                        <Undo2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!canRedo}
-                        onClick={handleRedo}
-                        title="Redo (Ctrl/Cmd+Shift+Z)"
-                        className="rounded-full border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-100 disabled:opacity-40"
-                      >
-                        <Redo2 className="w-3.5 h-3.5" />
-                      </button>
-                      {canvasItems.length > 0 && (
+                  {/* Pieces count + inferred seasons */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>
+                        <strong>{canvasItems.length}</strong> piece
+                        {canvasItems.length === 1 ? "" : "s"}
+                      </span>
+                      {inferredSeasons.length > 0 && (
                         <>
-                          <button
-                            type="button"
-                            onClick={autoRearrangeAll}
-                            className="rounded-full border border-stone-200 bg-white px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-100"
-                          >
-                            Auto-arrange
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm("Clear all pieces from this draft?")) {
-                                clearDraft();
-                              }
-                            }}
-                            className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100"
-                          >
-                            Clear
-                          </button>
+                          <span aria-hidden="true">·</span>
+                          <div className="flex flex-wrap gap-1">
+                            {inferredSeasons.map((season) => (
+                              <span
+                                key={season}
+                                className="rounded-full bg-white border border-stone-200 px-2 py-0.5 text-[10.5px] font-medium text-stone-700"
+                              >
+                                {season}
+                              </span>
+                            ))}
+                          </div>
                         </>
                       )}
                     </div>
+                    {canvasItems.length > 0 && (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={autoRearrangeAll}
+                          className="rounded-full border border-stone-200 bg-white px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-100"
+                        >
+                          Auto-arrange
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (window.confirm("Clear all pieces from this draft?")) {
+                              clearDraft();
+                            }
+                          }}
+                          className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <button
                     type="button"
-                    onClick={openAddDrawer}
+                    onClick={() => openAddDrawer("All")}
                     className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 py-2 text-xs font-medium text-white hover:bg-stone-700"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Add a piece from closet
                   </button>
 
+                  {/* Backdrop + Generate scene button */}
                   <div className="space-y-2.5 pt-2 border-t border-stone-200 text-xs">
                     <p className="font-medium text-stone-700">Backdrop</p>
                     <div className="flex flex-wrap gap-1.5">
@@ -6006,6 +6209,7 @@ export default function App() {
                           onClick={() => {
                             setCanvasBgTone(opt.id);
                             setCanvasBgUrl("");
+                            setBackdropGenNotice("");
                           }}
                           className={`rounded-full px-2.5 py-1 font-medium border transition ${
                             canvasBgTone === opt.id && !canvasBgUrl
@@ -6016,7 +6220,19 @@ export default function App() {
                           {opt.label}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        disabled={generatingBackdrop}
+                        onClick={handleGenerateBackdrop}
+                        className="rounded-full px-2.5 py-1 font-medium border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50 inline-flex items-center gap-1"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        {generatingBackdrop ? "Generating…" : "Generate"}
+                      </button>
                     </div>
+                    {backdropGenNotice && (
+                      <p className="text-[11px] text-amber-800">{backdropGenNotice}</p>
+                    )}
                     <input
                       type="url"
                       placeholder="Optional backdrop URL"
@@ -6046,44 +6262,54 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Gated Complete this outfit panel (thumbnail grid, auto-inferred style) */}
-                  <div className="pt-2 border-t border-stone-200 space-y-2.5">
-                    <button
-                      type="button"
-                      disabled={canvasItems.length === 0}
-                      onClick={() => setShowSuggestions((v) => !v)}
-                      className="w-full rounded-lg border border-stone-300 bg-white py-2 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
-                    >
-                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                      {showSuggestions ? "Hide suggestions" : "Complete this outfit"}
-                    </button>
-
-                    {canvasItems.length > 0 && showSuggestions && (
-                      <div className="grid grid-cols-3 gap-2">
-                        {suggestedPieces.length === 0 ? (
-                          <p className="col-span-3 text-[11px] text-stone-500">
-                            No missing core slots found.
-                          </p>
-                        ) : (
-                          suggestedPieces.map(({ slot, item }) => (
-                            <button
-                              key={slot}
-                              type="button"
-                              onClick={() => addToCanvas(item)}
-                              title={`${slot}: ${item.name}`}
-                              className="aspect-square rounded-xl border border-stone-200 bg-white p-1.5 flex items-center justify-center hover:border-stone-900 transition"
-                            >
-                              <img
-                                src={item.image_url}
-                                alt={item.name}
-                                className="h-full w-full object-contain"
-                              />
-                            </button>
-                          ))
-                        )}
+                  {/* Missing-items checklist (only shown when incomplete, no "slots" copy) */}
+                  {canvasItems.length > 0 && missingOutfitChecklist.length > 0 && (
+                    <div className="pt-2 border-t border-stone-200 space-y-2">
+                      <p className="text-xs font-medium text-stone-700">
+                        Add the following to complete the outfit:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {missingOutfitChecklist.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => openAddDrawer(cat)}
+                            className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-800 hover:bg-stone-900 hover:text-white transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            {cat}
+                          </button>
+                        ))}
                       </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
+
+                  {/* Always-on thumbnail suggestions (jewelry, earrings, misc, outerwear) */}
+                  {canvasItems.length > 0 && suggestedPieces.length > 0 && (
+                    <div className="pt-2 border-t border-stone-200 space-y-2">
+                      <p className="text-xs font-medium text-stone-700 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                        Suggested finishing touches
+                      </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {suggestedPieces.map(({ category, item }) => (
+                          <button
+                            key={`${category}-${item.id}`}
+                            type="button"
+                            onClick={() => addToCanvas(item)}
+                            title={`${category}: ${item.name}`}
+                            className="aspect-square rounded-xl border border-stone-200 bg-white p-1.5 flex items-center justify-center hover:border-stone-900 transition"
+                          >
+                            <img
+                              src={item.image_url}
+                              alt={item.name}
+                              className="h-full w-full object-contain"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -6640,7 +6866,7 @@ export default function App() {
             {(detailItem.source || detailItem.is_thrifted) && (
               <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs flex items-center justify-between gap-2">
                 <span>
-                  Source: <strong>{detailItem.source || "Unspecified"}</strong>
+                  Store: <strong>{detailItem.source || "Unspecified"}</strong>
                 </span>
                 {detailItem.is_thrifted && (
                   <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[11px] font-medium">
@@ -6686,7 +6912,7 @@ export default function App() {
                       key={tag}
                       className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700"
                     >
-                      {tag}
+                      {normalizePracticalityTag(tag)}
                     </span>
                   ))}
                 </div>
@@ -6935,7 +7161,7 @@ export default function App() {
                         isPreviewing
                           ? "border-emerald-600 ring-2 ring-emerald-600 bg-emerald-50/40"
                           : onCanvas && drawerMode === "add"
-                          ? "border-stone-200 bg-stone-50 opacity-45 cursor-default"
+                          ? "border-stone-200 bg-stone-50 cursor-default"
                           : "border-stone-200 bg-white hover:border-stone-900"
                       }`}
                     >
@@ -6943,11 +7169,19 @@ export default function App() {
                         <img
                           src={item.image_url}
                           alt={item.name}
-                          className="h-full w-full object-contain"
+                          className={`h-full w-full object-contain ${
+                            onCanvas && drawerMode === "add" ? "opacity-45" : ""
+                          }`}
                         />
                       ) : (
                         <span className="text-[10px] text-stone-500 text-center leading-tight">
                           {item.name}
+                        </span>
+                      )}
+
+                      {onCanvas && drawerMode === "add" && (
+                        <span className="absolute bottom-1.5 right-1.5 rounded-full bg-emerald-600/85 backdrop-blur-sm px-2 py-0.5 text-[9.5px] font-semibold text-white shadow-sm">
+                          Added
                         </span>
                       )}
                     </button>
