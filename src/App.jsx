@@ -15,6 +15,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowLeftRight,
   SkipForward,
   ZoomIn,
   ZoomOut,
@@ -388,9 +389,45 @@ function normalizeNameForMatch(raw) {
     .trim();
 }
 
-function translateReferenceTextToCloset(refText, closetItems) {
+const DIY_FRIENDLY_TERMS = [
+  { terms: ["cropped", "crop"], note: "Could thrift a similar longer piece and crop/hem it." },
+  { terms: ["chain", "strap", "hardware", "buckle", "charm"], note: "Easy DIY: swap the strap or add vintage hardware/charms." },
+  { terms: ["fringe", "tassel", "trim"], note: "Good DIY candidate: add suede/ribbon fringe trim along the seam." },
+  { terms: ["distressed", "ripped", "raw hem"], note: "Could DIY with light distressing or a raw hem cut." },
+  { terms: ["lace", "mesh", "ribbon"], note: "Fun DIY: layer lace or ribbon trim onto a basic silhouette." },
+];
+
+function buildBuyDiyCue(label, targetAesthetic = "") {
+  const clean = (label || "").trim();
+  const lower = clean.toLowerCase();
+  const matchedColors = COLOR_FAMILY_DATA.map((c) => c.name).filter((name) =>
+    lower.includes(name.toLowerCase())
+  );
+  const matchedCat = CATEGORIES.find((c) =>
+    lower.includes(c.name.toLowerCase().replace(/s$/, ""))
+  )?.name;
+
+  const colorText = matchedColors.length ? `${matchedColors.join("/").toLowerCase()} ` : "";
+  const catText = matchedCat ? matchedCat.toLowerCase() : "piece";
+  const vibeText = targetAesthetic ? ` in a ${targetAesthetic} style` : "";
+
+  const buyCue = `Look for a ${colorText}${catText} similar to "${clean}"${vibeText} to match the vibe of this outfit.`;
+  const diyMatch = DIY_FRIENDLY_TERMS.find((entry) =>
+    entry.terms.some((t) => lower.includes(t))
+  );
+
+  return {
+    label: clean,
+    buyCue,
+    diyNote: diyMatch ? diyMatch.note : null,
+  };
+}
+
+function translateReferenceTextToCloset(refText, closetItems, targetAesthetic = "") {
   const cleaned = normalizeNameForMatch(refText);
-  if (!cleaned || !closetItems.length) return { matched: [], unmatchedLabels: [] };
+  if (!cleaned || !closetItems.length) {
+    return { matched: [], closestMatches: [], unmatchedCues: [] };
+  }
 
   const chunks = refText
     .split(/[,;\n•|]+/)
@@ -399,7 +436,8 @@ function translateReferenceTextToCloset(refText, closetItems) {
 
   const matchedIds = new Set();
   const matched = [];
-  const unmatchedLabels = [];
+  const closestMatches = [];
+  const unmatchedCues = [];
 
   chunks.forEach((chunk) => {
     const tokens = normalizeNameForMatch(chunk)
@@ -407,34 +445,35 @@ function translateReferenceTextToCloset(refText, closetItems) {
       .filter((t) => t.length > 1);
     if (!tokens.length) return;
 
-    let bestItem = null;
-    let bestScore = 0;
+    const scored = closetItems
+      .map((item) => {
+        const normItem = normalizeNameForMatch(
+          `${item.name || ""} ${item.color_name || ""} ${item.category || ""}`
+        );
+        let score = 0;
+        tokens.forEach((tok) => {
+          if (normItem.includes(tok)) score += 2;
+          if (item.category && tok === item.category.toLowerCase()) score += 2;
+          if (item.color_family && tok === item.color_family.toLowerCase()) score += 2;
+        });
+        return { item, score };
+      })
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score);
 
-    closetItems.forEach((item) => {
-      const normItem = normalizeNameForMatch(
-        `${item.name || ""} ${item.color_name || ""} ${item.category || ""}`
-      );
-      let score = 0;
-      tokens.forEach((tok) => {
-        if (normItem.includes(tok)) score += 2;
-        if (item.category && tok === item.category.toLowerCase()) score += 2;
-        if (item.color_family && tok === item.color_family.toLowerCase()) score += 2;
-      });
-      if (score > bestScore) {
-        bestScore = score;
-        bestItem = item;
-      }
-    });
-
-    if (bestItem && bestScore >= 3 && !matchedIds.has(bestItem.id)) {
-      matchedIds.add(bestItem.id);
-      matched.push(bestItem);
+    const best = scored[0];
+    if (best && best.score >= 3 && !matchedIds.has(best.item.id)) {
+      matchedIds.add(best.item.id);
+      matched.push(best.item);
+    } else if (best && best.score >= 1 && !matchedIds.has(best.item.id)) {
+      closestMatches.push({ label: chunk, item: best.item, score: best.score });
+      unmatchedCues.push(buildBuyDiyCue(chunk, targetAesthetic));
     } else {
-      unmatchedLabels.push(chunk);
+      unmatchedCues.push(buildBuyDiyCue(chunk, targetAesthetic));
     }
   });
 
-  return { matched, unmatchedLabels };
+  return { matched, closestMatches, unmatchedCues };
 }
 
 function findDuplicateMatch(candidate, existingItems, savedQueueEntries = []) {
@@ -640,6 +679,20 @@ function getAutoLayout(category, existingCountForCat) {
     width: base.width,
     rotation: base.rotation,
     z: base.z + existingCountForCat,
+  };
+}
+
+function getMoodboardLayout(category, index = 0) {
+  const base = getAutoLayout(category, index);
+  const jitterX = ((index % 3) - 1) * 5.5;
+  const jitterY = index % 2 === 0 ? -1 : 1 * 3.5;
+  const jitterRot = ((index % 4) - 1.5) * 3.2;
+  return {
+    ...base,
+    x: Math.min(82, Math.max(18, base.x + jitterX)),
+    y: Math.min(85, Math.max(12, base.y + jitterY)),
+    rotation: Math.round(base.rotation + jitterRot),
+    z: base.z + index,
   };
 }
 
@@ -1011,7 +1064,9 @@ function buildInsightSnapshot(activeItems, allOutfits) {
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
-  const [isStylingLook, setIsStylingLook] = useState(false);
+  const [outfitView, setOutfitView] = useState("list"); // "list" | "style" | "translate"
+  const isStylingLook = outfitView === "style";
+  const setIsStylingLook = (val) => setOutfitView(val ? "style" : "list");
   const [isPlanningTrip, setIsPlanningTrip] = useState(false);
 
   const [items, setItems] = useState([]);
@@ -1165,9 +1220,7 @@ export default function App() {
           setWeeklyTrendsUpdatedAt(updatedAt);
           await syncAppState("weekly_trend_feed", { updatedAt, trends: nextTrends });
         }
-      } catch {
-        // Keep cached or default 10-trend feed if endpoint isn't deployed yet.
-      } finally {
+      } catch {} finally {
         setRefreshingTrends(false);
       }
     },
@@ -1303,24 +1356,37 @@ export default function App() {
   const editingItemIdRef = useRef(null);
   editingItemIdRef.current = editingItemId;
 
-  // Outfit Translator state
-  const [translatorOpen, setTranslatorOpen] = useState(false);
+  // Outfit Translator & inline title state
+  const [editingOutfitTitle, setEditingOutfitTitle] = useState(false);
+  const [refQueue, setRefQueue] = useState([]);
+  const [refQueueIndex, setRefQueueIndex] = useState(0);
   const [refUrl, setRefUrl] = useState("");
   const [refPreviewUrl, setRefPreviewUrl] = useState("");
   const [refPiecesText, setRefPiecesText] = useState("");
-  const [unmatchedRefLabels, setUnmatchedRefLabels] = useState([]);
+  const [closestRefMatches, setClosestRefMatches] = useState([]);
+  const [unmatchedRefCues, setUnmatchedRefCues] = useState([]);
+  const [draftConflict, setDraftConflict] = useState(null);
 
+  // Moodboard canvas state
   const [canvasItems, setCanvasItems] = useState([]);
   const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
+  const [selectedCanvasIds, setSelectedCanvasIds] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [stickerOutline, setStickerOutline] = useState(true);
   const [canvasBgUrl, setCanvasBgUrl] = useState("");
   const [canvasBgTone, setCanvasBgTone] = useState("paper");
   const [outfitName, setOutfitName] = useState("");
   const [targetAesthetic, setTargetAesthetic] = useState("Y2K");
+
+  // Shared Add / Swap drawer state
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerMode, setDrawerMode] = useState("add"); // "add" | "swap"
+  const [swapTargetId, setSwapTargetId] = useState(null);
+  const [previewSwapItemId, setPreviewSwapItemId] = useState(null);
   const [drawerSearch, setDrawerSearch] = useState("");
   const [drawerCategory, setDrawerCategory] = useState("All");
+  const [drawerColorFilter, setDrawerColorFilter] = useState("All");
   const [savingOutfit, setSavingOutfit] = useState(false);
 
   const boardRef = useRef(null);
@@ -1764,8 +1830,14 @@ export default function App() {
     setCanvasItems([]);
     setLayouts({});
     setSelectedId(null);
+    setSelectedCanvasIds([]);
     setOutfitName("");
-    setUnmatchedRefLabels([]);
+    setEditingOutfitTitle(false);
+    setShowSuggestions(false);
+    setClosestRefMatches([]);
+    setUnmatchedRefCues([]);
+    setPreviewSwapItemId(null);
+    setSwapTargetId(null);
   };
 
   const handleBackFromStyling = () => {
@@ -1773,13 +1845,13 @@ export default function App() {
       if (!window.confirm("Discard this unsaved look?")) return;
       clearDraft();
     }
-    setIsStylingLook(false);
+    setOutfitView("list");
   };
 
   const switchTab = (tabId) => {
     setActiveTab(tabId);
     setIsAddingPiece(false);
-    setIsStylingLook(false);
+    setOutfitView("list");
     setIsPlanningTrip(false);
     setFormError("");
   };
@@ -2313,7 +2385,7 @@ export default function App() {
 
       await fetchCloset(false);
       clearDraft();
-      setIsStylingLook(false);
+      setOutfitView("list");
       setActiveTab("outfits");
     } catch (err) {
       setDbError(err.message || "Could not save outfit");
@@ -2706,14 +2778,17 @@ export default function App() {
     return items.filter((item) => {
       if (archivedSet.has(item.id) || isItemDeleted(item)) return false;
       const matchesCat = drawerCategory === "All" || item.category === drawerCategory;
+      const matchesColor =
+        drawerColorFilter === "All" ||
+        (item.color_family || "").toLowerCase() === drawerColorFilter.toLowerCase();
       const matchesSearch =
         !q ||
         (item.name || "").toLowerCase().includes(q) ||
         (item.color_name || "").toLowerCase().includes(q) ||
         (item.color_family || "").toLowerCase().includes(q);
-      return matchesCat && matchesSearch;
+      return matchesCat && matchesColor && matchesSearch;
     });
-  }, [items, archivedSet, isItemDeleted, drawerSearch, drawerCategory]);
+  }, [items, archivedSet, isItemDeleted, drawerSearch, drawerCategory, drawerColorFilter]);
 
   const activeOutfitPool = useMemo(() => {
     return outfits.filter((outfit) => {
@@ -2917,6 +2992,7 @@ export default function App() {
   }, [targetAesthetic, canvasItems]);
 
   const suggestedPieces = useMemo(() => {
+    if (canvasItems.length === 0 || !showSuggestions) return [];
     const missingSlots = CORE_SLOTS.filter((slot) => !filledCategories.has(slot));
     return missingSlots
       .map((slot) => {
@@ -2942,20 +3018,32 @@ export default function App() {
         return { slot, ...scored[0] };
       })
       .filter(Boolean);
-  }, [items, archivedSet, isItemDeleted, canvasIds, filledCategories, targetAesthetic, dominantUndertone]);
+  }, [
+    items,
+    archivedSet,
+    isItemDeleted,
+    canvasIds,
+    filledCategories,
+    targetAesthetic,
+    dominantUndertone,
+    canvasItems.length,
+    showSuggestions,
+  ]);
 
   const addToCanvas = (item) => {
     if (canvasIds.has(item.id)) {
       setSelectedId(item.id);
+      setSelectedCanvasIds([item.id]);
       return;
     }
     const existingCountForCat = canvasItems.filter(
       (i) => i.category === item.category
     ).length;
-    const initialPos = getAutoLayout(item.category, existingCountForCat);
+    const initialPos = getMoodboardLayout(item.category, existingCountForCat);
     setCanvasItems((prev) => [...prev, item]);
     setLayouts((prev) => ({ ...prev, [item.id]: initialPos }));
     setSelectedId(item.id);
+    setSelectedCanvasIds([item.id]);
   };
 
   const loadItemsIntoMoodboard = (pieceList, suggestedTitle = "") => {
@@ -2963,14 +3051,15 @@ export default function App() {
     const nextLayouts = {};
     pieceList.forEach((item) => {
       const c = counts[item.category] || 0;
-      nextLayouts[item.id] = getAutoLayout(item.category, c);
+      nextLayouts[item.id] = getMoodboardLayout(item.category, c);
       counts[item.category] = c + 1;
     });
     setCanvasItems(pieceList);
     setLayouts(nextLayouts);
     setSelectedId(pieceList[0]?.id || null);
+    setSelectedCanvasIds(pieceList[0] ? [pieceList[0].id] : []);
     if (suggestedTitle) setOutfitName(suggestedTitle);
-    setIsStylingLook(true);
+    setOutfitView("style");
     setActiveTab("outfits");
   };
 
@@ -2987,17 +3076,104 @@ export default function App() {
     } catch {}
   };
 
+  const applyTranslatedLook = (
+    matched,
+    closestMatches,
+    unmatchedCues,
+    backdrop,
+    mode = "replace"
+  ) => {
+    if (backdrop) setCanvasBgUrl(backdrop);
+    setClosestRefMatches(closestMatches || []);
+    setUnmatchedRefCues(unmatchedCues || []);
+
+    if (mode === "append" && canvasItems.length > 0) {
+      const existingIds = new Set(canvasItems.map((i) => i.id));
+      const additions = matched.filter((m) => !existingIds.has(m.id));
+      const nextItems = [...canvasItems, ...additions];
+      const nextLayouts = { ...layouts };
+      additions.forEach((item, idx) => {
+        nextLayouts[item.id] = getMoodboardLayout(item.category, canvasItems.length + idx);
+      });
+      setCanvasItems(nextItems);
+      setLayouts(nextLayouts);
+      setSelectedId(additions[0]?.id || selectedId);
+      setSelectedCanvasIds(additions[0] ? [additions[0].id] : selectedCanvasIds);
+    } else {
+      loadItemsIntoMoodboard(matched, outfitName || "Translated look");
+    }
+    setDraftConflict(null);
+    setOutfitView("style");
+  };
+
   const handleTranslateReferenceLook = () => {
     const pool = items.filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i));
-    const { matched, unmatchedLabels } = translateReferenceTextToCloset(refPiecesText, pool);
-    setUnmatchedRefLabels(unmatchedLabels);
-    if (refUrl.trim()) setCanvasBgUrl(normalizeExternalUrl(refUrl));
-    if (matched.length > 0) {
-      loadItemsIntoMoodboard(matched, outfitName || "Translated look");
-    } else {
-      setIsStylingLook(true);
+    const { matched, closestMatches, unmatchedCues } = translateReferenceTextToCloset(
+      refPiecesText,
+      pool,
+      targetAesthetic
+    );
+    const backdrop = normalizeExternalUrl(refUrl) || refPreviewUrl || "";
+
+    if (canvasItems.length > 0) {
+      setDraftConflict({ matched, closestMatches, unmatchedCues, backdrop });
+      return;
     }
-    setTranslatorOpen(false);
+    applyTranslatedLook(matched, closestMatches, unmatchedCues, backdrop, "replace");
+  };
+
+  const openAddDrawer = () => {
+    setDrawerMode("add");
+    setSwapTargetId(null);
+    setPreviewSwapItemId(null);
+    setDrawerCategory("All");
+    setDrawerColorFilter("All");
+    setDrawerOpen(true);
+  };
+
+  const openSwapDrawer = (targetItem) => {
+    setDrawerMode("swap");
+    setSwapTargetId(targetItem.id);
+    setPreviewSwapItemId(null);
+    setDrawerCategory(targetItem.category || "All");
+
+    const outfitColorCounts = {};
+    canvasItems.forEach((ci) => {
+      if (ci.color_family) {
+        outfitColorCounts[ci.color_family] = (outfitColorCounts[ci.color_family] || 0) + 1;
+      }
+    });
+    const topOutfitColor = Object.entries(outfitColorCounts).sort(
+      (a, b) => b[1] - a[1]
+    )[0]?.[0];
+    setDrawerColorFilter(topOutfitColor || "All");
+    setDrawerOpen(true);
+  };
+
+  const confirmSwapItem = () => {
+    if (!swapTargetId || !previewSwapItemId) return;
+    const replacement = itemsById[previewSwapItemId];
+    if (!replacement) return;
+    setCanvasItems((prev) => prev.map((i) => (i.id === swapTargetId ? replacement : i)));
+    setLayouts((prev) => {
+      const next = { ...prev };
+      next[replacement.id] =
+        prev[swapTargetId] || getMoodboardLayout(replacement.category, 0);
+      if (replacement.id !== swapTargetId) delete next[swapTargetId];
+      return next;
+    });
+    setSelectedId(replacement.id);
+    setSelectedCanvasIds([replacement.id]);
+    setPreviewSwapItemId(null);
+    setSwapTargetId(null);
+    setDrawerOpen(false);
+  };
+
+  const cancelSwapDrawer = () => {
+    setPreviewSwapItemId(null);
+    setSwapTargetId(null);
+    setDrawerMode("add");
+    setDrawerOpen(false);
   };
 
   const removeFromCanvas = (id) => {
@@ -3008,6 +3184,7 @@ export default function App() {
       return next;
     });
     if (selectedId === id) setSelectedId(null);
+    setSelectedCanvasIds((prev) => prev.filter((x) => x !== id));
   };
 
   const updatePieceLayout = (id, updater) => {
@@ -3021,6 +3198,7 @@ export default function App() {
   const handlePiecePointerDown = (e, id) => {
     e.stopPropagation();
     setSelectedId(id);
+    setSelectedCanvasIds([id]);
     if (!boardRef.current) return;
     const rect = boardRef.current.getBoundingClientRect();
     const pos = layouts[id] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
@@ -3057,7 +3235,7 @@ export default function App() {
     const nextLayouts = {};
     canvasItems.forEach((item) => {
       const c = counts[item.category] || 0;
-      nextLayouts[item.id] = getAutoLayout(item.category, c);
+      nextLayouts[item.id] = getMoodboardLayout(item.category, c);
       counts[item.category] = c + 1;
     });
     setLayouts(nextLayouts);
@@ -3956,7 +4134,7 @@ export default function App() {
                                     type="button"
                                     onClick={() => {
                                       setOutfitPieceFilterId(item.id);
-                                      setIsStylingLook(false);
+                                      setOutfitView("list");
                                       setActiveTab("outfits");
                                     }}
                                     className="font-medium text-stone-700 hover:text-stone-900 underline underline-offset-2 transition"
@@ -3986,7 +4164,7 @@ export default function App() {
                                   onClick={() => {
                                     addToCanvas(item);
                                     setActiveTab("outfits");
-                                    setIsStylingLook(true);
+                                    setOutfitView("style");
                                   }}
                                   className={`w-full rounded-lg py-1.5 text-xs font-medium transition ${
                                     onCanvas
@@ -4583,8 +4761,8 @@ export default function App() {
           </div>
         )}
 
-        {/* OUTFITS TAB */}
-        {activeTab === "outfits" && !isStylingLook && (
+        {/* OUTFITS TAB — LIST */}
+        {activeTab === "outfits" && outfitView === "list" && (
           <div className="w-full">
             <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
               <div className="relative flex-1 min-w-0">
@@ -4609,66 +4787,22 @@ export default function App() {
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
-                  type="button"
-                  onClick={() => setTranslatorOpen((v) => !v)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-900 hover:bg-stone-100"
-                >
-                  <Upload className="w-4 h-4" />
-                  Translate look
-                </button>
-                <button
-                  onClick={() => setIsStylingLook(true)}
+                  onClick={() => setOutfitView("style")}
                   className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-700"
                 >
                   <Sparkles className="w-4 h-4" />
                   Style a look
                 </button>
-              </div>
-            </div>
-
-            {translatorOpen && (
-              <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3 text-left">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold">Translate a reference look</h3>
-                  <button type="button" onClick={() => setTranslatorOpen(false)}>
-                    <X className="w-4 h-4 text-stone-400" />
-                  </button>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <label className="rounded-xl border border-dashed border-stone-300 bg-stone-50 p-3 flex flex-col items-center justify-center text-xs text-stone-600 cursor-pointer">
-                    <Upload className="w-4 h-4 mb-1" />
-                    {refPreviewUrl ? "Reference image loaded" : "Upload reference screenshot"}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => handleRefFileUpload(e.target.files?.[0])}
-                    />
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="Or paste backdrop URL"
-                    value={refUrl}
-                    onChange={(e) => setRefUrl(e.target.value)}
-                    className="rounded-xl border border-stone-300 px-3 py-2 text-xs"
-                  />
-                  <textarea
-                    rows={2}
-                    placeholder="Paste piece names (e.g., leopard top, suede bralette, black boots)"
-                    value={refPiecesText}
-                    onChange={(e) => setRefPiecesText(e.target.value)}
-                    className="rounded-xl border border-stone-300 px-3 py-2 text-xs"
-                  />
-                </div>
                 <button
                   type="button"
-                  onClick={handleTranslateReferenceLook}
-                  className="rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-700"
+                  onClick={() => setOutfitView("translate")}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-900 hover:bg-stone-100"
                 >
-                  Match to my closet & open board
+                  <Upload className="w-4 h-4" />
+                  Translate look
                 </button>
               </div>
-            )}
+            </div>
 
             {filteredByPieceItem && (
               <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-white px-4 py-2.5 text-xs">
@@ -4958,7 +5092,7 @@ export default function App() {
                     </p>
                     {outfits.length === 0 && (
                       <button
-                        onClick={() => setIsStylingLook(true)}
+                        onClick={() => setOutfitView("style")}
                         className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white hover:bg-stone-700"
                       >
                         <Sparkles className="w-4 h-4" />
@@ -5094,9 +5228,159 @@ export default function App() {
           </div>
         )}
 
-        {/* STYLE A LOOK BOARD */}
-        {activeTab === "outfits" && isStylingLook && (
-          <div className="w-full">
+        {/* OUTFITS TAB — TRANSLATE LOOK SWAP-IN VIEW */}
+        {activeTab === "outfits" && outfitView === "translate" && (
+          <div className="text-left w-full space-y-4">
+            <button
+              type="button"
+              onClick={() => setOutfitView("list")}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              Back to outfits
+            </button>
+
+            {refQueue.length > 0 && (
+              <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-stone-700 tabular-nums">
+                  Reference queue · {refQueueIndex + 1} of {refQueue.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={refQueueIndex === 0}
+                    onClick={() => setRefQueueIndex((i) => Math.max(0, i - 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRefQueueIndex((i) => Math.min(refQueue.length - 1, i + 1))
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-stone-50 px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-100"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    disabled={refQueueIndex >= refQueue.length - 1}
+                    onClick={() =>
+                      setRefQueueIndex((i) => Math.min(refQueue.length - 1, i + 1))
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+                  >
+                    Next
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm">
+              <h2 className="text-xl font-semibold text-stone-900 mb-5">Translate a look</h2>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                <div className="lg:col-span-6 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
+                  <label className="block text-xs font-medium text-stone-700">
+                    Reference outfit photo
+                  </label>
+                  <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                    {refPreviewUrl || refUrl ? (
+                      <img
+                        src={refPreviewUrl || refUrl}
+                        alt="Reference outfit"
+                        className="max-h-60 w-auto object-contain rounded-lg"
+                      />
+                    ) : (
+                      <div className="text-center text-xs text-stone-400 space-y-1">
+                        <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
+                        <p>Upload reference outfit screenshot(s) — never creates closet items</p>
+                      </div>
+                    )}
+                  </div>
+                  <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
+                    <Upload className="w-4 h-4" />
+                    Upload outfit photo(s)
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files || []).filter((f) =>
+                          f.type.startsWith("image/")
+                        );
+                        if (!files.length) return;
+                        setRefQueue(
+                          files.map((f, idx) => ({
+                            id: `ref-${Date.now()}-${idx}`,
+                            fileName: f.name,
+                          }))
+                        );
+                        setRefQueueIndex(0);
+                        handleRefFileUpload(files[0]);
+                      }}
+                    />
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="Or paste photo URL from the web"
+                    value={refUrl}
+                    onChange={(e) => setRefUrl(e.target.value)}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+
+                <div className="lg:col-span-6 space-y-4">
+                  <div>
+                    <label className="block text-xs font-medium text-stone-600 mb-1">
+                      Pieces in the reference look
+                    </label>
+                    <textarea
+                      rows={5}
+                      placeholder="e.g., black purse with gold accents, cropped leather jacket, silver boots"
+                      value={refPiecesText}
+                      onChange={(e) => setRefPiecesText(e.target.value)}
+                      className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-stone-600 mb-1">
+                      Target vibe / aesthetic
+                    </label>
+                    <select
+                      value={targetAesthetic}
+                      onChange={(e) => setTargetAesthetic(e.target.value)}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                    >
+                      {["Y2K", "Cybergrime", "Western", "Preppy", "Mod", "Whimsigoth", "Moto"].map(
+                        (aes) => (
+                          <option key={aes} value={aes}>
+                            {aes}
+                          </option>
+                        )
+                      )}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleTranslateReferenceLook}
+                    className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700"
+                  >
+                    Match to my closet & open board
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* OUTFITS TAB — TWO-SECTION STYLE A LOOK BOARD */}
+        {activeTab === "outfits" && outfitView === "style" && (
+          <div className="w-full text-left">
             <div className="flex justify-start mb-4">
               <button
                 type="button"
@@ -5108,379 +5392,474 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 rounded-2xl border border-stone-200 bg-white p-4 sm:p-5 shadow-sm flex flex-col">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-stone-500" />
-                    <h2 className="text-base font-medium">Style a look</h2>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs text-stone-500">
-                      {canvasItems.length} piece{canvasItems.length === 1 ? "" : "s"} ·{" "}
-                      <strong>{dominantUndertone}</strong>
-                    </span>
-                    {canvasItems.length > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={autoRearrangeAll}
-                          className="rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
-                        >
-                          Auto-arrange
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (window.confirm("Clear all pieces from this draft?")) {
-                              clearDraft();
-                            }
-                          }}
-                          className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                        >
-                          Clear draft
-                        </button>
-                      </>
-                    )}
-                    <button
-                      onClick={() => setDrawerOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Add a piece
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5 mb-3 pb-3 border-b border-stone-100 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-stone-500 mr-1">Backdrop:</span>
-                    {[
-                      { id: "paper", label: "Warm paper" },
-                      { id: "white", label: "Studio white" },
-                      { id: "charcoal", label: "Moody dark" },
-                    ].map((opt) => (
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
+              {/* Inline-editable headline (tap directly to edit) */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
+                {editingOutfitTitle ? (
+                  <input
+                    autoFocus
+                    type="text"
+                    value={outfitName}
+                    onChange={(e) => setOutfitName(e.target.value)}
+                    onBlur={() => setEditingOutfitTitle(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === "Escape") {
+                        setEditingOutfitTitle(false);
+                      }
+                    }}
+                    placeholder="Untitled look"
+                    className="text-xl sm:text-2xl font-semibold text-stone-900 bg-stone-50 rounded-lg px-2 py-1 border border-stone-300 focus:outline-none focus:border-stone-900 w-full max-w-md"
+                  />
+                ) : (
+                  <h2
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setEditingOutfitTitle(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") setEditingOutfitTitle(true);
+                    }}
+                    title="Tap to rename"
+                    className="text-xl sm:text-2xl font-semibold text-stone-900 cursor-text hover:text-stone-600 transition"
+                  >
+                    {outfitName.trim() || "Untitled look"}
+                  </h2>
+                )}
+                {suggestedOutfitNames.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {suggestedOutfitNames.map((suggestion) => (
                       <button
-                        key={opt.id}
+                        key={suggestion}
                         type="button"
-                        onClick={() => {
-                          setCanvasBgTone(opt.id);
-                          setCanvasBgUrl("");
-                        }}
-                        className={`rounded-full px-2.5 py-0.5 font-medium border transition ${
-                          canvasBgTone === opt.id && !canvasBgUrl
+                        onClick={() => setOutfitName(suggestion)}
+                        className={`rounded-full px-2.5 py-1 text-[11px] font-medium border transition ${
+                          outfitName === suggestion
                             ? "border-stone-900 bg-stone-900 text-white"
-                            : "border-stone-200 bg-white text-stone-600 hover:bg-stone-50"
+                            : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
                         }`}
                       >
-                        {opt.label}
+                        {suggestion}
                       </button>
                     ))}
-                    <label className="inline-flex items-center gap-1.5 ml-2 cursor-pointer select-none text-stone-600">
-                      <input
-                        type="checkbox"
-                        checked={stickerOutline}
-                        onChange={(e) => setStickerOutline(e.target.checked)}
-                        className="h-3.5 w-3.5 accent-stone-900 rounded"
-                      />
-                      White sticker edge
-                    </label>
                   </div>
+                )}
+              </div>
 
-                  <div className="relative w-full">
-                    <ImageIcon className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="url"
-                      placeholder="Mood backdrop URL (optional)"
-                      value={canvasBgUrl}
-                      onChange={(e) => setCanvasBgUrl(e.target.value)}
-                      className="w-full rounded-full border border-stone-200 bg-stone-50 pl-8 pr-4 py-1.5 text-xs focus:outline-none focus:border-stone-900"
-                    />
-                  </div>
-                </div>
-
-                <div
-                  ref={boardRef}
-                  onPointerDown={() => setSelectedId(null)}
-                  className={`relative w-full aspect-[4/5] max-h-[640px] mx-auto rounded-2xl overflow-hidden border border-stone-200 select-none touch-none transition ${canvasToneClass}`}
-                  style={
-                    canvasBgUrl
-                      ? {
-                          backgroundImage: `url(${canvasBgUrl})`,
-                          backgroundSize: "cover",
-                          backgroundPosition: "center",
-                        }
-                      : undefined
-                  }
-                >
-                  {canvasItems.length === 0 ? (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
-                      <p className="mb-3 max-w-xs">
-                        Add pieces as magazine cutouts, drag, resize, and rotate them to make it your own outfit
-                      </p>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDrawerOpen(true);
-                        }}
-                        className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
-                      >
-                        + Add pieces from closet
-                      </button>
-                    </div>
-                  ) : (
-                    canvasItems.map((item) => {
-                      const pos = layouts[item.id] || getAutoLayout(item.category, 0);
-                      const isSelected = selectedId === item.id;
-                      return (
-                        <div
-                          key={item.id}
-                          onPointerDown={(e) => handlePiecePointerDown(e, item.id)}
-                          onPointerMove={handlePiecePointerMove}
-                          onPointerUp={handlePiecePointerUp}
-                          onPointerCancel={handlePiecePointerUp}
-                          style={{
-                            left: `${pos.x}%`,
-                            top: `${pos.y}%`,
-                            width: `${pos.width}%`,
-                            zIndex: pos.z,
-                            transform: `translate(-50%, -50%) rotate(${pos.rotation}deg)`,
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* LEFT SECTION: Visual Canvas (8 cols) */}
+                <section className="lg:col-span-8 space-y-3">
+                  <div
+                    ref={boardRef}
+                    onPointerDown={() => {
+                      setSelectedId(null);
+                      setSelectedCanvasIds([]);
+                    }}
+                    className={`relative w-full aspect-[4/5] max-h-[680px] mx-auto rounded-2xl overflow-hidden border border-stone-200 select-none touch-none transition ${canvasToneClass}`}
+                    style={
+                      canvasBgUrl
+                        ? {
+                            backgroundImage: `url(${canvasBgUrl})`,
+                            backgroundSize: "cover",
+                            backgroundPosition: "center",
+                          }
+                        : undefined
+                    }
+                  >
+                    {canvasItems.length === 0 ? (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
+                        <p className="mb-3 max-w-xs">
+                          Add pieces from your closet or translate a reference look to start styling
+                        </p>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openAddDrawer();
                           }}
-                          className={`absolute cursor-grab active:cursor-grabbing transition-shadow ${
-                            isSelected
-                              ? "ring-2 ring-stone-900 ring-offset-2 ring-offset-transparent rounded-xl"
-                              : ""
-                          }`}
+                          className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
                         >
-                          {item.image_url ? (
-                            <img
-                              src={item.image_url}
-                              alt={item.name}
-                              draggable={false}
-                              style={
-                                stickerOutline ? { filter: STICKER_FILTER } : undefined
-                              }
-                              className="w-full h-auto object-contain pointer-events-none"
-                            />
-                          ) : (
-                            <div className="rounded-xl border border-stone-300 bg-white/95 px-3 py-2 text-center shadow-sm">
-                              <p className="text-[9px] uppercase tracking-wider text-stone-500">
-                                {item.category}
-                              </p>
-                              <p className="text-xs font-medium leading-tight">{item.name}</p>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-
-                {selectedItem && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs">
-                    <span className="font-medium text-stone-800 truncate max-w-[180px]">
-                      {selectedItem.name}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePieceLayout(selectedItem.id, (cur) => ({
-                            ...cur,
-                            width: Math.max(10, cur.width - 4),
-                          }))
-                        }
-                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                        title="Shrink"
-                      >
-                        <ZoomOut className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePieceLayout(selectedItem.id, (cur) => ({
-                            ...cur,
-                            width: Math.min(72, cur.width + 4),
-                          }))
-                        }
-                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                        title="Enlarge"
-                      >
-                        <ZoomIn className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePieceLayout(selectedItem.id, (cur) => ({
-                            ...cur,
-                            rotation: cur.rotation - 6,
-                          }))
-                        }
-                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                        title="Rotate left"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePieceLayout(selectedItem.id, (cur) => ({
-                            ...cur,
-                            rotation: cur.rotation + 6,
-                          }))
-                        }
-                        className="rounded-lg border border-stone-200 bg-white p-1.5 hover:bg-stone-100"
-                        title="Rotate right"
-                      >
-                        <RotateCw className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePieceLayout(selectedItem.id, (cur) => ({
-                            ...cur,
-                            z: Math.max(1, cur.z - 5),
-                          }))
-                        }
-                        className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
-                        title="Send backward"
-                      >
-                        <ArrowDown className="w-3 h-3" />
-                        Back
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updatePieceLayout(selectedItem.id, (cur) => ({
-                            ...cur,
-                            z: cur.z + 5,
-                          }))
-                        }
-                        className="rounded-lg border border-stone-200 bg-white px-2 py-1 inline-flex items-center gap-1 hover:bg-stone-100"
-                        title="Bring forward"
-                      >
-                        <ArrowUp className="w-3 h-3" />
-                        Front
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeFromCanvas(selectedItem.id)}
-                        className="rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
-                        title="Remove from look"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {unmatchedRefLabels.length > 0 && (
-                  <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 text-left">
-                    Unmatched from reference: <strong>{unmatchedRefLabels.join(", ")}</strong>
-                  </div>
-                )}
-
-                <div className="mt-4 pt-4 border-t border-stone-200 space-y-2.5 text-left">
-                  {suggestedOutfitNames.length > 0 && (
-                    <div>
-                      <p className="text-[11px] font-medium text-stone-500 mb-1.5">
-                        Suggested names (tap to use, or type your own)
-                      </p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {suggestedOutfitNames.map((suggestion) => (
-                          <button
-                            key={suggestion}
-                            type="button"
-                            onClick={() => setOutfitName(suggestion)}
-                            className={`rounded-full px-3 py-1 text-xs font-medium border transition ${
-                              outfitName === suggestion
-                                ? "border-stone-900 bg-stone-900 text-white"
-                                : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                          + Add pieces from closet
+                        </button>
+                      </div>
+                    ) : (
+                      canvasItems.map((item) => {
+                        const isSwapTarget = drawerMode === "swap" && swapTargetId === item.id;
+                        const previewItem =
+                          isSwapTarget && previewSwapItemId ? itemsById[previewSwapItemId] : null;
+                        const renderItem = previewItem || item;
+                        const pos = layouts[item.id] || getMoodboardLayout(item.category, 0);
+                        const isSelected =
+                          selectedId === item.id || selectedCanvasIds.includes(item.id);
+                        return (
+                          <div
+                            key={item.id}
+                            onPointerDown={(e) => handlePiecePointerDown(e, item.id)}
+                            onPointerMove={handlePiecePointerMove}
+                            onPointerUp={handlePiecePointerUp}
+                            onPointerCancel={handlePiecePointerUp}
+                            style={{
+                              left: `${pos.x}%`,
+                              top: `${pos.y}%`,
+                              width: `${pos.width}%`,
+                              zIndex: pos.z,
+                              transform: `translate(-50%, -50%) rotate(${pos.rotation}deg)`,
+                            }}
+                            className={`absolute cursor-grab active:cursor-grabbing transition-shadow ${
+                              previewItem
+                                ? "ring-2 ring-dashed ring-emerald-600 rounded-xl opacity-90"
+                                : isSelected
+                                ? "ring-2 ring-stone-900 ring-offset-2 ring-offset-transparent rounded-xl"
+                                : ""
                             }`}
                           >
-                            {suggestion}
+                            {renderItem.image_url ? (
+                              <img
+                                src={renderItem.image_url}
+                                alt={renderItem.name}
+                                draggable={false}
+                                style={stickerOutline ? { filter: STICKER_FILTER } : undefined}
+                                className="w-full h-auto object-contain pointer-events-none"
+                              />
+                            ) : (
+                              <div className="rounded-xl border border-stone-300 bg-white/95 px-3 py-2 text-center shadow-sm">
+                                <p className="text-[9px] uppercase tracking-wider text-stone-500">
+                                  {renderItem.category}
+                                </p>
+                                <p className="text-xs font-medium leading-tight">
+                                  {renderItem.name}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+
+                    {/* Floating in-canvas toolbar */}
+                    {selectedItem && (
+                      <div
+                        onPointerDown={(e) => e.stopPropagation()}
+                        className="absolute bottom-3 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/80 bg-white/90 backdrop-blur-md px-3 py-1.5 shadow-xl max-w-[95%]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openSwapDrawer(selectedItem)}
+                          className="rounded-full bg-stone-900 text-white px-2.5 py-1 text-[11px] font-medium inline-flex items-center gap-1 hover:bg-stone-700"
+                          title="Swap piece"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" />
+                          Swap
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePieceLayout(selectedItem.id, (cur) => ({
+                              ...cur,
+                              width: Math.max(10, cur.width - 4),
+                            }))
+                          }
+                          className="rounded-full p-1.5 hover:bg-stone-100"
+                          title="Shrink"
+                        >
+                          <ZoomOut className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePieceLayout(selectedItem.id, (cur) => ({
+                              ...cur,
+                              width: Math.min(72, cur.width + 4),
+                            }))
+                          }
+                          className="rounded-full p-1.5 hover:bg-stone-100"
+                          title="Enlarge"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePieceLayout(selectedItem.id, (cur) => ({
+                              ...cur,
+                              rotation: cur.rotation - 6,
+                            }))
+                          }
+                          className="rounded-full p-1.5 hover:bg-stone-100"
+                          title="Rotate left"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePieceLayout(selectedItem.id, (cur) => ({
+                              ...cur,
+                              rotation: cur.rotation + 6,
+                            }))
+                          }
+                          className="rounded-full p-1.5 hover:bg-stone-100"
+                          title="Rotate right"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePieceLayout(selectedItem.id, (cur) => ({
+                              ...cur,
+                              z: Math.max(1, cur.z - 5),
+                            }))
+                          }
+                          className="rounded-full p-1.5 hover:bg-stone-100"
+                          title="Send backward"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updatePieceLayout(selectedItem.id, (cur) => ({
+                              ...cur,
+                              z: cur.z + 5,
+                            }))
+                          }
+                          className="rounded-full p-1.5 hover:bg-stone-100"
+                          title="Bring forward"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeFromCanvas(selectedItem.id)}
+                          className="rounded-full p-1.5 text-rose-600 hover:bg-rose-50"
+                          title="Remove from look"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Closest-match pills & Buy/DIY cues */}
+                  {closestRefMatches.length > 0 && (
+                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3 space-y-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">
+                        Closest closet matches
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {closestRefMatches.map(({ label, item }) => (
+                          <button
+                            key={`${label}-${item.id}`}
+                            type="button"
+                            onClick={() => addToCanvas(item)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-800 hover:bg-stone-100"
+                          >
+                            + Add closest: {item.name}
                           </button>
                         ))}
                       </div>
                     </div>
                   )}
 
-                  <div className="flex flex-col sm:flex-row gap-2">
+                  {unmatchedRefCues.length > 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 space-y-2 text-xs text-amber-950">
+                      <p className="font-semibold">Missing from closet · Buy / DIY cues</p>
+                      {unmatchedRefCues.map((cue, idx) => (
+                        <div key={`${cue.label}-${idx}`} className="space-y-0.5">
+                          <p>{cue.buyCue}</p>
+                          {cue.diyNote && (
+                            <p className="text-[11px] text-amber-800">
+                              <strong>DIY idea:</strong> {cue.diyNote}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setOutfitView("translate")}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-stone-300 bg-white py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-50"
+                  >
+                    <Upload className="w-4 h-4" />
+                    Upload reference outfit photo(s)
+                  </button>
+                  <input
+                    type="url"
+                    placeholder="Or paste photo URL from the web"
+                    value={refUrl}
+                    onChange={(e) => {
+                      setRefUrl(e.target.value);
+                      setCanvasBgUrl(e.target.value);
+                    }}
+                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                  />
+                </section>
+
+                {/* RIGHT SECTION: Controls & Suggestions (4 cols) */}
+                <aside className="lg:col-span-4 rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4">
+                  <div className="flex items-center justify-between text-xs text-stone-600">
+                    <span>
+                      <strong>{canvasItems.length}</strong> piece
+                      {canvasItems.length === 1 ? "" : "s"} ·{" "}
+                      <strong>{dominantUndertone}</strong>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {canvasItems.length > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={autoRearrangeAll}
+                            className="rounded-full border border-stone-200 bg-white px-2.5 py-1 font-medium text-stone-700 hover:bg-stone-100"
+                          >
+                            Auto-arrange
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (window.confirm("Clear all pieces from this draft?")) {
+                                clearDraft();
+                              }
+                            }}
+                            className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 font-medium text-rose-700 hover:bg-rose-100"
+                          >
+                            Clear
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={openAddDrawer}
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 py-2 text-xs font-medium text-white hover:bg-stone-700"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Add a piece from closet
+                  </button>
+
+                  <div className="space-y-2.5 pt-2 border-t border-stone-200 text-xs">
+                    <p className="font-medium text-stone-700">Backdrop</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { id: "paper", label: "Warm paper" },
+                        { id: "white", label: "Studio white" },
+                        { id: "charcoal", label: "Moody dark" },
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setCanvasBgTone(opt.id);
+                            setCanvasBgUrl("");
+                          }}
+                          className={`rounded-full px-2.5 py-1 font-medium border transition ${
+                            canvasBgTone === opt.id && !canvasBgUrl
+                              ? "border-stone-900 bg-stone-900 text-white"
+                              : "border-stone-200 bg-white text-stone-600 hover:bg-stone-100"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                     <input
-                      type="text"
-                      placeholder="e.g., Y2K: Chrome dreams"
-                      value={outfitName}
-                      onChange={(e) => setOutfitName(e.target.value)}
-                      className="flex-1 rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                      type="url"
+                      placeholder="Optional backdrop URL"
+                      value={canvasBgUrl}
+                      onChange={(e) => setCanvasBgUrl(e.target.value)}
+                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
                     />
+                  </div>
+
+                  {/* On/off pill switch for White sticker edge */}
+                  <div className="flex items-center justify-between pt-2 border-t border-stone-200">
+                    <span className="text-xs font-medium text-stone-700">White sticker edge</span>
                     <button
-                      disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
-                      onClick={handleSaveOutfit}
-                      className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
+                      type="button"
+                      role="switch"
+                      aria-checked={stickerOutline}
+                      onClick={() => setStickerOutline((v) => !v)}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition ${
+                        stickerOutline ? "bg-stone-900" : "bg-stone-300"
+                      }`}
                     >
-                      {savingOutfit ? "Saving" : "Save outfit"}
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${
+                          stickerOutline ? "translate-x-6" : "translate-x-1"
+                        }`}
+                      />
                     </button>
                   </div>
-                </div>
-              </div>
 
-              <aside className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col text-left">
-                <div className="flex items-center gap-2 mb-1">
-                  <Sparkles className="w-4 h-4 text-amber-600" />
-                  <h2 className="text-base font-medium">Complete this outfit</h2>
-                </div>
-                <p className="text-xs text-stone-500 mb-4">
-                  Suggests missing slots matching your selected aesthetic and undertone
-                </p>
+                  {/* Gated Complete this outfit panel */}
+                  <div className="pt-2 border-t border-stone-200 space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={canvasItems.length === 0}
+                      onClick={() => setShowSuggestions((v) => !v)}
+                      className="w-full rounded-lg border border-stone-300 bg-white py-2 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      {showSuggestions ? "Hide suggestions" : "Complete this outfit"}
+                    </button>
 
-                <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                  Target aesthetic
-                </label>
-                <select
-                  value={targetAesthetic}
-                  onChange={(e) => setTargetAesthetic(e.target.value)}
-                  className="mb-4 w-full rounded-lg border border-stone-300 bg-stone-50 px-3 py-2 text-sm"
-                >
-                  {["Y2K", "Cybergrime", "Western", "Preppy", "Mod", "Whimsigoth", "Moto"].map(
-                    (aes) => (
-                      <option key={aes} value={aes}>
-                        {aes}
-                      </option>
-                    )
-                  )}
-                </select>
-
-                <div className="space-y-3 flex-1">
-                  {suggestedPieces.length === 0 ? (
-                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 text-xs text-stone-600">
-                      Add more pieces to your closet to see suggestions for missing slots
-                    </div>
-                  ) : (
-                    suggestedPieces.map(({ slot, item }) => (
-                      <div
-                        key={slot}
-                        className="rounded-xl border border-stone-200 bg-stone-50 p-3 flex items-center justify-between gap-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-[10px] uppercase tracking-wider text-stone-500">
-                            Missing: {slot}
-                          </p>
-                          <p className="text-sm font-medium truncate">{item.name}</p>
-                          <p className="text-xs text-stone-500">
-                            {item.color_name || item.color_family}
-                          </p>
-                        </div>
-                        <button
-                          onClick={() => addToCanvas(item)}
-                          className="shrink-0 rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
+                    {canvasItems.length > 0 && showSuggestions && (
+                      <div className="space-y-2.5">
+                        <select
+                          value={targetAesthetic}
+                          onChange={(e) => setTargetAesthetic(e.target.value)}
+                          className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
                         >
-                          + Add
-                        </button>
+                          {["Y2K", "Cybergrime", "Western", "Preppy", "Mod", "Whimsigoth", "Moto"].map(
+                            (aes) => (
+                              <option key={aes} value={aes}>
+                                {aes}
+                              </option>
+                            )
+                          )}
+                        </select>
+                        {suggestedPieces.length === 0 ? (
+                          <p className="text-[11px] text-stone-500">
+                            No missing core slots found for this vibe.
+                          </p>
+                        ) : (
+                          suggestedPieces.map(({ slot, item }) => (
+                            <div
+                              key={slot}
+                              className="rounded-xl border border-stone-200 bg-white p-2.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-[10px] uppercase tracking-wider text-stone-500">
+                                  Missing: {slot}
+                                </p>
+                                <p className="text-xs font-medium truncate">{item.name}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => addToCanvas(item)}
+                                className="shrink-0 rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-stone-700"
+                              >
+                                + Add
+                              </button>
+                            </div>
+                          ))
+                        )}
                       </div>
-                    ))
-                  )}
-                </div>
-              </aside>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
+                    onClick={handleSaveOutfit}
+                    className="w-full rounded-lg bg-emerald-700 py-2.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
+                  >
+                    {savingOutfit ? "Saving" : "Save outfit"}
+                  </button>
+                </aside>
+              </div>
             </div>
           </div>
         )}
@@ -5842,7 +6221,7 @@ export default function App() {
         </div>
       )}
 
-      {activeTab === "outfits" && !isStylingLook && selectedOutfitIds.length > 0 && (
+      {activeTab === "outfits" && outfitView === "list" && selectedOutfitIds.length > 0 && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-white/80 bg-white/70 backdrop-blur-xl px-4 py-2 shadow-2xl">
           <span className="text-xs font-semibold text-stone-900 pr-1 tabular-nums">
             {selectedOutfitIds.length} selected
@@ -5861,6 +6240,66 @@ export default function App() {
           <GlassToolbarButton label="Clear selection" onClick={() => setSelectedOutfitIds([])}>
             <X className="w-4 h-4 text-stone-900" />
           </GlassToolbarButton>
+        </div>
+      )}
+
+      {/* DRAFT CONFLICT MODAL */}
+      {draftConflict && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setDraftConflict(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl text-left space-y-4"
+          >
+            <h3 className="text-base font-semibold text-stone-900">
+              You already have a draft look open
+            </h3>
+            <p className="text-sm text-stone-600">
+              Do you want to replace your current {canvasItems.length} piece
+              {canvasItems.length === 1 ? "" : "s"} or add the matched pieces to it?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDraftConflict(null)}
+                className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-medium text-stone-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  applyTranslatedLook(
+                    draftConflict.matched,
+                    draftConflict.closestMatches,
+                    draftConflict.unmatchedCues,
+                    draftConflict.backdrop,
+                    "append"
+                  )
+                }
+                className="rounded-lg border border-stone-900 bg-white px-3 py-2 text-xs font-medium text-stone-900"
+              >
+                Add to draft
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  applyTranslatedLook(
+                    draftConflict.matched,
+                    draftConflict.closestMatches,
+                    draftConflict.unmatchedCues,
+                    draftConflict.backdrop,
+                    "replace"
+                  )
+                }
+                className="rounded-lg bg-stone-900 px-3 py-2 text-xs font-medium text-white"
+              >
+                Replace draft
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -6144,14 +6583,17 @@ export default function App() {
         </div>
       )}
 
-      {/* DRAWER FOR ADDING PIECES IN STYLE A LOOK */}
+      {/* SHARED DRAWER FOR ADDING / SWAPPING PIECES IN STYLE A LOOK */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
           <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
             <div className="flex items-center justify-between border-b border-stone-200 pb-3 mb-3">
-              <h3 className="text-base font-medium">Add pieces from closet</h3>
+              <h3 className="text-base font-medium">
+                {drawerMode === "swap" ? "Swap piece" : "Add pieces from closet"}
+              </h3>
               <button
-                onClick={() => setDrawerOpen(false)}
+                type="button"
+                onClick={cancelSwapDrawer}
                 className="rounded-full p-1 hover:bg-stone-100"
               >
                 <X className="w-5 h-5" />
@@ -6169,6 +6611,8 @@ export default function App() {
                   className="w-full rounded-full border border-stone-300 bg-stone-50 pl-9 pr-4 py-1.5 text-xs focus:outline-none focus:border-stone-900"
                 />
               </div>
+
+              {/* Category pills */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {[{ name: "All", emoji: "✨" }, ...CATEGORIES].map(({ name, emoji }) => (
                   <button
@@ -6186,6 +6630,36 @@ export default function App() {
                   </button>
                 ))}
               </div>
+
+              {/* Color family pill row (under category row) */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setDrawerColorFilter("All")}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                    drawerColorFilter === "All"
+                      ? "bg-stone-900 text-white"
+                      : "bg-stone-50 border border-stone-200 text-stone-600 hover:bg-stone-100"
+                  }`}
+                >
+                  All colors
+                </button>
+                {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
+                  <button
+                    key={name}
+                    type="button"
+                    onClick={() => setDrawerColorFilter(name)}
+                    className={`shrink-0 inline-flex items-center gap-1 rounded-full pl-1.5 pr-2.5 py-1 text-[11px] font-medium border transition ${
+                      drawerColorFilter === name
+                        ? "border-stone-900 bg-stone-900 text-white"
+                        : "border-stone-200 bg-white text-stone-700 hover:bg-stone-50"
+                    }`}
+                  >
+                    <FabricSwatch shades={shades} isMetallic={isMetallic} size={12} />
+                    <span>{name}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-2 overflow-y-auto flex-1">
@@ -6196,17 +6670,23 @@ export default function App() {
               ) : (
                 filteredDrawerItems.map((item) => {
                   const onCanvas = canvasIds.has(item.id);
+                  const isPreviewing =
+                    drawerMode === "swap" && previewSwapItemId === item.id;
                   return (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 p-3"
+                      className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
+                        isPreviewing
+                          ? "border-emerald-600 bg-emerald-50/50"
+                          : "border-stone-200"
+                      }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         {item.image_url && (
                           <img
                             src={item.image_url}
                             alt={item.name}
-                            className="h-10 w-10 rounded-md object-contain bg-stone-50 border border-stone-100 shrink-0"
+                            className="h-12 w-12 rounded-md object-contain bg-stone-50 border border-stone-100 shrink-0"
                           />
                         )}
                         <div className="min-w-0">
@@ -6219,22 +6699,56 @@ export default function App() {
                           </p>
                         </div>
                       </div>
-                      <button
-                        disabled={onCanvas}
-                        onClick={() => addToCanvas(item)}
-                        className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                          onCanvas
-                            ? "bg-stone-100 text-stone-400 cursor-default"
-                            : "bg-stone-900 text-white hover:bg-stone-700"
-                        }`}
-                      >
-                        {onCanvas ? "Added" : "+ Add"}
-                      </button>
+                      {drawerMode === "swap" ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewSwapItemId(item.id)}
+                          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                            isPreviewing
+                              ? "bg-emerald-700 text-white"
+                              : "bg-stone-900 text-white hover:bg-stone-700"
+                          }`}
+                        >
+                          {isPreviewing ? "Previewing" : "Preview"}
+                        </button>
+                      ) : (
+                        <button
+                          disabled={onCanvas}
+                          onClick={() => addToCanvas(item)}
+                          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium ${
+                            onCanvas
+                              ? "bg-stone-100 text-stone-400 cursor-default"
+                              : "bg-stone-900 text-white hover:bg-stone-700"
+                          }`}
+                        >
+                          {onCanvas ? "Added" : "+ Add"}
+                        </button>
+                      )}
                     </div>
                   );
                 })
               )}
             </div>
+
+            {drawerMode === "swap" && (
+              <div className="pt-3 mt-3 border-t border-stone-200 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={cancelSwapDrawer}
+                  className="flex-1 rounded-lg border border-stone-300 bg-white py-2 text-xs font-medium text-stone-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!previewSwapItemId}
+                  onClick={confirmSwapItem}
+                  className="flex-1 rounded-lg bg-emerald-700 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
+                >
+                  Confirm swap
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
