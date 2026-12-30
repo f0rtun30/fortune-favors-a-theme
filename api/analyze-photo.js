@@ -78,3 +78,25 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: err.message || "Unexpected server error" });
   }
 }
+const OUTFIT_REFERENCE_PROMPT = `
+You are a fashion editor decomposing a reference outfit or collage photo for closet matching.
+Return ONLY valid JSON with this exact shape:
+{
+  "styleSummary": "One concise sentence describing the overall vibe, era, and styling.",
+  "aesthetics": ["1 to 3 specific aesthetic or era tags, e.g. Paperboy, 1930s, Vintage, Indie sleaze, Whimsigoth"],
+  "seasons": ["Inferred seasons from Fall, Winter, Spring, Summer"],
+  "pieces": [
+    {
+      "category": "Tops | Bottoms | Dresses | Jumpsuits | Outerwear | Shoes | Bags | Glasses | Earrings | Jewelry | Miscellaneous",
+      "colorFamily": "Black | White | Gray | Beige | Brown | Red | Pink | Orange | Yellow | Green | Blue | Purple | Metallic",
+      "colorName": "short shade description",
+      "query": "concise garment description"
+    }
+  ]
+}
+Rules:
+- List every distinct garment or accessory visible in the photo as its own entry in "pieces".
+- Do NOT collapse the whole look into one jacket or item.
+- Prefer era/decade and subculture tags (e.g., Ancient Egypt, 1910s, Edwardian, 1920s, 1930s, 1940s, WWII, Heritage, Vintage, Paperboy, Indie sleaze, Whimsigoth) over generic defaults when visual cues support them.
+- Never invent items or categories that are not visible in the photo.
+`;
