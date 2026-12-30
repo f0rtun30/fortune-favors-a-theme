@@ -112,7 +112,7 @@ const DEFAULT_WEEKLY_TRENDS = [
     id: "gen-1",
     tier: "general",
     name: "Royalberry & Rich Clashes",
-    summary: "Deep berry, plum, and statement red paired with grounded neutrals.",
+    summary: "Deep berry, plum & statement red paired with grounded neutrals.",
     sourceLabel: "Pinterest Predicts",
     sourceUrl: "https://business.pinterest.com/pinterest-predicts/",
     keywords: ["berry", "plum", "burgundy", "wine", "red", "purple", "velvet"],
@@ -134,7 +134,7 @@ const DEFAULT_WEEKLY_TRENDS = [
     id: "gen-3",
     tier: "general",
     name: "Tactile & Romantic Mix",
-    summary: "Sheer mesh, lace, satin, and fringe layered for contrast.",
+    summary: "Sheer mesh, lace, satin & fringe layered for contrast.",
     sourceLabel: "InStyle",
     sourceUrl: "https://www.instyle.com/fashion-5341673",
     keywords: ["mesh", "lace", "satin", "silk", "suede", "fringe", "sheer", "ruffle"],
@@ -145,7 +145,7 @@ const DEFAULT_WEEKLY_TRENDS = [
     id: "gen-4",
     tier: "general",
     name: "Cyber Grime & Hardware",
-    summary: "Utility zips, metallic finishes, and moody street textures.",
+    summary: "Utility zips, metallic finishes & moody street textures.",
     sourceLabel: "WWD Trends",
     sourceUrl: "https://wwd.com/fashion-news/fashion-trends/",
     keywords: ["utility", "zip", "metallic", "silver", "chrome", "leather", "moto", "cargo"],
@@ -156,7 +156,7 @@ const DEFAULT_WEEKLY_TRENDS = [
     id: "gen-5",
     tier: "general",
     name: "Softened Heritage Prep",
-    summary: "Crisp collars, collegiate knits, and relaxed loafers.",
+    summary: "Crisp collars, collegiate knits & relaxed loafers.",
     sourceLabel: "Who What Wear",
     sourceUrl: "https://www.whowhatwear.com/fashion/trends",
     keywords: ["preppy", "polo", "stripe", "loafers", "cardigan", "plaid", "collar"],
@@ -189,7 +189,7 @@ const DEFAULT_WEEKLY_TRENDS = [
     id: "spec-3",
     tier: "specific",
     name: "Zip-Up Utility Corsets",
-    summary: "Structured bustiers and corsets finished with exposed zippers or cargo pockets.",
+    summary: "Structured bustiers & corsets finished with exposed zippers or cargo pockets.",
     sourceLabel: "WWD Trends",
     sourceUrl: "https://wwd.com/fashion-news/fashion-trends/",
     keywords: ["corset", "bustier", "zip", "utility", "cargo"],
@@ -396,7 +396,7 @@ function normalizeNameForMatch(raw) {
 }
 
 const DIY_FRIENDLY_TERMS = [
-  { terms: ["cropped", "crop"], note: "Could thrift a similar longer piece and crop/hem it." },
+  { terms: ["cropped", "crop"], note: "Could thrift a similar longer piece & crop/hem it." },
   { terms: ["chain", "strap", "hardware", "buckle", "charm"], note: "Easy DIY: swap the strap or add vintage hardware/charms." },
   { terms: ["fringe", "tassel", "trim"], note: "Good DIY candidate: add suede/ribbon fringe trim along the seam." },
   { terms: ["distressed", "ripped", "raw hem"], note: "Could DIY with light distressing or a raw hem cut." },
@@ -704,36 +704,25 @@ const CITY_SUGGESTIONS = [
   "Vancouver, Canada",
 ];
 
-// Intentional alternating tilts so adjacent items never lean the exact same way
+// Intentional alternating tilts hashed by item id + offset
 const INTENTIONAL_TILTS = [-9, 7, -4, 10, -6, 5, -11, 8, -3, 9];
 
-function getAutoLayout(category, existingCountForCat) {
-  const stagger = existingCountForCat * 4.5;
-  const presets = {
-    Glasses: { x: 46 + stagger, y: 12, width: 22, rotation: -3, z: 40 },
-    Tops: { x: 50 + stagger, y: 31, width: 34, rotation: -2, z: 25 },
-    Outerwear: { x: 52 + stagger, y: 32, width: 44, rotation: 2, z: 18 },
-    Dresses: { x: 48 + stagger, y: 45, width: 35, rotation: -1, z: 22 },
-    Jumpsuits: { x: 48 + stagger, y: 47, width: 35, rotation: 1, z: 22 },
-    Bottoms: { x: 50 + stagger, y: 63, width: 34, rotation: 3, z: 18 },
-    Shoes: { x: 64 + stagger, y: 80, width: 24, rotation: -8, z: 28 },
-    Bags: { x: 24 + stagger, y: 62, width: 23, rotation: -6, z: 34 },
-    Earrings: { x: 72 + stagger, y: 16, width: 12, rotation: 6, z: 42 },
-    Jewelry: { x: 26 + stagger, y: 26, width: 14, rotation: -7, z: 40 },
-    Miscellaneous: { x: 74 + stagger, y: 34, width: 16, rotation: 8, z: 38 },
-  };
-  const base = presets[category] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
-  return {
-    x: Math.min(82, Math.max(18, base.x)),
-    y: Math.min(85, Math.max(12, base.y)),
-    width: base.width,
-    rotation: base.rotation,
-    z: base.z + existingCountForCat,
-  };
+function hashString(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
 function getMoodboardLayout(category, index = 0, options = {}) {
-  const { hasOuterwear = false, preserveWidth = null, tiltOffset = 0 } = options;
+  const {
+    hasOuterwear = false,
+    preserveWidth = null,
+    tiltOffset = 0,
+    itemId = "",
+  } = options;
   const stagger = index * 3.5;
 
   const presets = hasOuterwear
@@ -765,7 +754,10 @@ function getMoodboardLayout(category, index = 0, options = {}) {
       };
 
   const base = presets[category] || { x: 50, y: 50, width: 28, z: 20 };
-  const tilt = INTENTIONAL_TILTS[(index + tiltOffset) % INTENTIONAL_TILTS.length];
+  const idHash = itemId ? hashString(String(itemId)) % INTENTIONAL_TILTS.length : 0;
+  const rawTilt =
+    INTENTIONAL_TILTS[(index + idHash + tiltOffset) % INTENTIONAL_TILTS.length];
+  const tilt = index % 2 === 1 ? -Math.abs(rawTilt) : Math.abs(rawTilt);
 
   return {
     x: Math.min(82, Math.max(18, base.x)),
@@ -998,10 +990,12 @@ const CATEGORIES = [
   { name: "Shoes", emoji: "👟" },
   { name: "Bags", emoji: "👜" },
   { name: "Glasses", emoji: "🕶️" },
-  { name: "Earrings", emoji: "✨" },
+  { name: "Earrings", emoji: "👂🏾" },
   { name: "Jewelry", emoji: "💍" },
   { name: "Miscellaneous", emoji: "🧣" },
 ];
+
+const MULTI_SUGGEST_CATEGORIES = new Set(["Jewelry", "Miscellaneous"]);
 
 const COLOR_FAMILY_DATA = [
   { name: "White", shades: ["#ffffff", "#f5f5f4", "#e7e5e4"] },
@@ -1358,7 +1352,7 @@ export default function App() {
       topAesthetics,
       avoidDefaultBias: ["Y2K", "Indie sleaze"],
       guidance:
-        "Prioritize grounded aesthetics matching the garment construction and closet history before defaulting to Y2K or Indie sleaze.",
+        "Prioritize grounded aesthetics matching the garment construction & closet history before defaulting to Y2K or Indie sleaze.",
     };
   }, [items]);
 
@@ -1464,17 +1458,18 @@ export default function App() {
   const [refQueueIndex, setRefQueueIndex] = useState(0);
   const [refUrl, setRefUrl] = useState("");
   const [refPreviewUrl, setRefPreviewUrl] = useState("");
-  const [refPiecesText, setRefPiecesText] = useState("");
+  const [translatingRef, setTranslatingRef] = useState(false);
+  const [translateError, setTranslateError] = useState("");
+  const [compareInspoOpen, setCompareInspoOpen] = useState(false);
   const [closestRefMatches, setClosestRefMatches] = useState([]);
   const [unmatchedRefCues, setUnmatchedRefCues] = useState([]);
   const [draftConflict, setDraftConflict] = useState(null);
 
-  // Moodboard canvas state + undo/redo history + backdrop generator stub
+  // Moodboard canvas state + undo/redo history + backdrop generator
   const [canvasItems, setCanvasItems] = useState([]);
   const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
   const [selectedCanvasIds, setSelectedCanvasIds] = useState([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
   const [stickerOutline, setStickerOutline] = useState(true);
   const [canvasBgUrl, setCanvasBgUrl] = useState("");
   const [canvasBgTone, setCanvasBgTone] = useState("paper");
@@ -1769,7 +1764,7 @@ export default function App() {
   const toggleArchive = async (item) => {
     const isCurrentlyArchived = archivedSet.has(item.id);
     const promptMsg = isCurrentlyArchived
-      ? `Unarchive "${item.name}" and bring it back into your active closet?`
+      ? `Unarchive "${item.name}" & bring it back into your active closet?`
       : `Archive "${item.name}"? It will be moved out of your active closet.`;
     if (!window.confirm(promptMsg)) return;
 
@@ -1974,6 +1969,19 @@ export default function App() {
     await restoreOutfits(targets);
   };
 
+  const clearReferenceImage = useCallback(() => {
+    if (refPreviewUrl?.startsWith("blob:")) {
+      URL.revokeObjectURL(refPreviewUrl);
+    }
+    setRefPreviewUrl("");
+    setRefUrl("");
+    setCanvasBgUrl("");
+    setRefQueue([]);
+    setRefQueueIndex(0);
+    setTranslateError("");
+    setCompareInspoOpen(false);
+  }, [refPreviewUrl]);
+
   const clearDraft = () => {
     setCanvasItems([]);
     setLayouts({});
@@ -1981,7 +1989,6 @@ export default function App() {
     setSelectedCanvasIds([]);
     setOutfitName("");
     setEditingOutfitTitle(false);
-    setShowSuggestions(false);
     setClosestRefMatches([]);
     setUnmatchedRefCues([]);
     setPreviewSwapItemId(null);
@@ -1989,6 +1996,7 @@ export default function App() {
     setCanvasHistory([]);
     setHistoryIndex(-1);
     setBackdropGenNotice("");
+    setCompareInspoOpen(false);
   };
 
   const handleBackFromStyling = () => {
@@ -2414,7 +2422,7 @@ export default function App() {
       !itemForm.status ||
       !itemForm.color_family
     ) {
-      setFormError("Please fill out Name, Category, Status, and Color");
+      setFormError("Please fill out Name, Category, Status & Color");
       return;
     }
     if (!Array.isArray(itemForm.aesthetics) || itemForm.aesthetics.length === 0) {
@@ -3185,15 +3193,14 @@ export default function App() {
     ];
   }, [inferredAesthetic, targetAesthetic, canvasItems]);
 
-  // Always-on suggestions (jewelry, earrings, misc, outerwear, or missing checklist items)
+  // Cap suggestions to 1 per category EXCEPT Jewelry & Miscellaneous (Earrings capped at 1)
   const suggestedPieces = useMemo(() => {
     if (canvasItems.length === 0) return [];
-    const targetCats =
-      missingOutfitChecklist.length > 0
-        ? Array.from(new Set([...missingOutfitChecklist, ...EXTRA_SUGGESTION_CATEGORIES]))
-        : EXTRA_SUGGESTION_CATEGORIES;
+    const candidateCats = Array.from(
+      new Set([...missingOutfitChecklist, ...EXTRA_SUGGESTION_CATEGORIES])
+    ).filter((cat) => MULTI_SUGGEST_CATEGORIES.has(cat) || !filledCategories.has(cat));
 
-    return targetCats
+    return candidateCats
       .map((cat) => {
         const candidates = items.filter(
           (item) =>
@@ -3222,6 +3229,7 @@ export default function App() {
     archivedSet,
     isItemDeleted,
     canvasIds,
+    filledCategories,
     missingOutfitChecklist,
     inferredAesthetic,
     canvasItems.length,
@@ -3235,12 +3243,10 @@ export default function App() {
     }
     const hasOuterwear =
       canvasItems.some((i) => i.category === "Outerwear") || item.category === "Outerwear";
-    const existingCountForCat = canvasItems.filter(
-      (i) => i.category === item.category
-    ).length;
-    const initialPos = getMoodboardLayout(item.category, existingCountForCat, {
+    const initialPos = getMoodboardLayout(item.category, canvasItems.length, {
       hasOuterwear,
       tiltOffset: arrangeTiltOffset,
+      itemId: item.id,
     });
     const nextItems = [...canvasItems, item];
     const nextLayouts = { ...layouts, [item.id]: initialPos };
@@ -3253,15 +3259,15 @@ export default function App() {
 
   const loadItemsIntoMoodboard = (pieceList, suggestedTitle = "") => {
     const hasOuterwear = pieceList.some((i) => i.category === "Outerwear");
-    const counts = {};
+    const loadTiltOffset = Math.floor(Math.random() * INTENTIONAL_TILTS.length);
+    setArrangeTiltOffset(loadTiltOffset);
     const nextLayouts = {};
-    pieceList.forEach((item) => {
-      const c = counts[item.category] || 0;
-      nextLayouts[item.id] = getMoodboardLayout(item.category, c, {
+    pieceList.forEach((item, idx) => {
+      nextLayouts[item.id] = getMoodboardLayout(item.category, idx, {
         hasOuterwear,
-        tiltOffset: arrangeTiltOffset,
+        tiltOffset: loadTiltOffset,
+        itemId: item.id,
       });
-      counts[item.category] = c + 1;
     });
     setCanvasItems(pieceList);
     setLayouts(nextLayouts);
@@ -3281,6 +3287,7 @@ export default function App() {
     }
     const localUrl = URL.createObjectURL(file);
     setRefPreviewUrl(localUrl);
+    setTranslateError("");
     try {
       const uploadedUrl = await uploadToImageKit(file);
       setRefUrl(uploadedUrl);
@@ -3291,10 +3298,9 @@ export default function App() {
     matched,
     closestMatches,
     unmatchedCues,
-    backdrop,
     mode = "replace"
   ) => {
-    if (backdrop) setCanvasBgUrl(backdrop);
+    // Do NOT set the reference image as canvasBgUrl
     setClosestRefMatches(closestMatches || []);
     setUnmatchedRefCues(unmatchedCues || []);
 
@@ -3308,6 +3314,7 @@ export default function App() {
         nextLayouts[item.id] = getMoodboardLayout(item.category, canvasItems.length + idx, {
           hasOuterwear,
           tiltOffset: arrangeTiltOffset,
+          itemId: item.id,
         });
       });
       setCanvasItems(nextItems);
@@ -3322,20 +3329,44 @@ export default function App() {
     setOutfitView("style");
   };
 
-  const handleTranslateReferenceLook = () => {
-    const pool = items.filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i));
-    const { matched, closestMatches, unmatchedCues } = translateReferenceTextToCloset(
-      refPiecesText,
-      pool,
-      inferredAesthetic || targetAesthetic
-    );
-    const backdrop = normalizeExternalUrl(refUrl) || refPreviewUrl || "";
-
-    if (canvasItems.length > 0) {
-      setDraftConflict({ matched, closestMatches, unmatchedCues, backdrop });
+  const handleTranslateReferenceLook = async () => {
+    const activeRefImage = normalizeExternalUrl(refUrl) || refPreviewUrl;
+    if (!activeRefImage) {
+      setTranslateError("Upload a reference outfit or paste a photo URL first.");
       return;
     }
-    applyTranslatedLook(matched, closestMatches, unmatchedCues, backdrop, "replace");
+
+    setTranslatingRef(true);
+    setTranslateError("");
+    try {
+      const data = await analyzeItemPhoto(activeRefImage, closetTasteProfile);
+      const inferredParts = [
+        data?.name,
+        data?.color_name || data?.color_family,
+        data?.category,
+        ...(Array.isArray(data?.pieces) ? data.pieces : []),
+        ...(Array.isArray(data?.detected_pieces) ? data.detected_pieces : []),
+      ]
+        .filter(Boolean)
+        .join(", ");
+
+      const pool = items.filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i));
+      const { matched, closestMatches, unmatchedCues } = translateReferenceTextToCloset(
+        inferredParts,
+        pool,
+        inferredAesthetic || targetAesthetic
+      );
+
+      if (canvasItems.length > 0) {
+        setDraftConflict({ matched, closestMatches, unmatchedCues });
+        return;
+      }
+      applyTranslatedLook(matched, closestMatches, unmatchedCues, "replace");
+    } catch (err) {
+      setTranslateError(err.message || "Could not analyze reference outfit.");
+    } finally {
+      setTranslatingRef(false);
+    }
   };
 
   const handleGenerateBackdrop = async () => {
@@ -3362,22 +3393,20 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prompt, variation: nextVariation }),
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setBackdropGenNotice(
-          "Backdrop endpoint (/api/generate-backdrop) isn't live yet—stubbed prompt ready."
-        );
+        const msg = data?.error || `Request failed (${res.status})`;
+        const detail = data?.details ? ` — ${data.details}` : "";
+        setBackdropGenNotice(`${msg}${detail}`);
         return;
       }
-      const data = await res.json();
       if (data?.imageUrl) {
         setCanvasBgUrl(data.imageUrl);
       } else {
         setBackdropGenNotice("No image URL returned from /api/generate-backdrop.");
       }
-    } catch {
-      setBackdropGenNotice(
-        "Backdrop generator is stubbed right now. Deploy /api/generate-backdrop to fetch live scenes."
-      );
+    } catch (err) {
+      setBackdropGenNotice(err?.message || "Could not reach /api/generate-backdrop.");
     } finally {
       setGeneratingBackdrop(false);
     }
@@ -3418,7 +3447,11 @@ export default function App() {
     const nextItems = canvasItems.map((i) => (i.id === swapTargetId ? replacement : i));
     const nextLayouts = { ...layouts };
     nextLayouts[replacement.id] =
-      layouts[swapTargetId] || getMoodboardLayout(replacement.category, 0);
+      layouts[swapTargetId] ||
+      getMoodboardLayout(replacement.category, 0, {
+        tiltOffset: arrangeTiltOffset,
+        itemId: replacement.id,
+      });
     if (replacement.id !== swapTargetId) delete nextLayouts[swapTargetId];
 
     setCanvasItems(nextItems);
@@ -3531,28 +3564,25 @@ export default function App() {
     pushHistory(canvasItems, layouts);
   };
 
-  // Auto-arrange preserves each piece's adjusted width and alternates tilts intentionally
+  // Auto-arrange preserves adjusted widths & steps tiltOffset by +3 for clear variation
   const autoRearrangeAll = () => {
     const hasOuterwear = canvasItems.some((i) => i.category === "Outerwear");
-    const nextOffset = arrangeTiltOffset + 1;
+    const nextOffset = arrangeTiltOffset + 3;
     setArrangeTiltOffset(nextOffset);
-    const counts = {};
     const nextLayouts = {};
-    canvasItems.forEach((item) => {
-      const c = counts[item.category] || 0;
+    canvasItems.forEach((item, idx) => {
       const existingWidth = layouts[item.id]?.width ?? null;
-      nextLayouts[item.id] = getMoodboardLayout(item.category, c, {
+      nextLayouts[item.id] = getMoodboardLayout(item.category, idx, {
         hasOuterwear,
         preserveWidth: existingWidth,
         tiltOffset: nextOffset,
+        itemId: item.id,
       });
-      counts[item.category] = c + 1;
     });
     setLayouts(nextLayouts);
     pushHistory(canvasItems, nextLayouts);
   };
 
-  // Cross-platform keyboard shortcuts (Cmd/Ctrl + Z, Shift+Z/Y, [, ], Delete, Escape)
   useEffect(() => {
     if (activeTab !== "outfits" || outfitView !== "style") return;
     const onKeyDown = (e) => {
@@ -3597,6 +3627,7 @@ export default function App() {
       } else if (e.key === "Escape") {
         setSelectedId(null);
         setSelectedCanvasIds([]);
+        setCompareInspoOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -3605,6 +3636,7 @@ export default function App() {
 
   const selectedItem = selectedId ? canvasItems.find((i) => i.id === selectedId) : null;
   const filteredByPieceItem = outfitPieceFilterId ? itemsById[outfitPieceFilterId] : null;
+  const activeRefImage = refPreviewUrl || refUrl;
 
   const canvasToneClass =
     canvasBgTone === "white"
@@ -3702,7 +3734,7 @@ export default function App() {
               <div>
                 <h2 className="text-lg font-semibold">Style insights</h2>
                 <p className="text-xs text-stone-500 mt-0.5">
-                  On-demand closet snapshots, gap checks, weekly 10-trend matches, and open trend links
+                  On-demand closet snapshots, gap checks, weekly 10-trend matches & open trend links
                 </p>
               </div>
               <button
@@ -3954,7 +3986,7 @@ export default function App() {
                 <div>
                   <h3 className="text-base font-semibold">Trend bridge</h3>
                   <p className="text-xs text-stone-500">
-                    Starter examples below—add cards with any reference URL and label
+                    Starter examples below—add cards with any reference URL & label
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -4741,7 +4773,6 @@ export default function App() {
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:items-stretch">
-                {/* Left photo card stretches to match right column height without exceeding it */}
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -4826,7 +4857,7 @@ export default function App() {
                     ) : (
                       <div className="text-center text-xs text-stone-400 space-y-1">
                         <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
-                        <p>Drag and drop up to 30 photos here</p>
+                        <p>Drag & drop up to 30 photos here</p>
                       </div>
                     )}
                   </div>
@@ -4912,7 +4943,7 @@ export default function App() {
                       </label>
                       <input
                         type="text"
-                        placeholder="Type an aesthetic and press enter"
+                        placeholder="Type an aesthetic & press enter"
                         value={aestheticDraft}
                         onChange={(e) => setAestheticDraft(e.target.value)}
                         onKeyDown={(e) => {
@@ -5640,7 +5671,7 @@ export default function App() {
               Back to style a look
             </button>
 
-            {refQueue.length > 0 && (
+            {refQueue.length > 1 && (
               <div className="rounded-2xl border border-stone-200 bg-white p-3 shadow-sm flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-medium text-stone-700 tabular-nums">
                   Reference queue · {refQueueIndex + 1} of {refQueue.length}
@@ -5680,81 +5711,87 @@ export default function App() {
               </div>
             )}
 
-            <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm">
-              <h2 className="text-xl font-semibold text-stone-900 mb-5">Translate a look</h2>
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                <div className="lg:col-span-6 space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
-                  <label className="block text-xs font-medium text-stone-700">
-                    Reference outfit photo
-                  </label>
-                  <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
-                    {refPreviewUrl || refUrl ? (
+            <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+              <h2 className="text-xl font-semibold text-stone-900">Translate a look</h2>
+              <div className="max-w-xl space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
+                <label className="block text-xs font-medium text-stone-700">
+                  Reference outfit
+                </label>
+                <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                  {activeRefImage ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={clearReferenceImage}
+                        title="Remove reference outfit"
+                        aria-label="Remove reference outfit"
+                        className="absolute top-2.5 right-2.5 rounded-full bg-white/95 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-rose-600 hover:border-rose-200 transition"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                       <img
-                        src={refPreviewUrl || refUrl}
+                        src={activeRefImage}
                         alt="Reference outfit"
                         className="max-h-60 w-auto object-contain rounded-lg"
                       />
-                    ) : (
-                      <div className="text-center text-xs text-stone-400 space-y-1">
-                        <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
-                        <p>Upload reference outfit screenshot(s) — never creates closet items</p>
-                      </div>
-                    )}
-                  </div>
-                  <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
-                    <Upload className="w-4 h-4" />
-                    Upload outfit photo(s)
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(e) => {
-                        const files = Array.from(e.target.files || []).filter((f) =>
-                          f.type.startsWith("image/")
-                        );
-                        if (!files.length) return;
-                        setRefQueue(
-                          files.map((f, idx) => ({
-                            id: `ref-${Date.now()}-${idx}`,
-                            fileName: f.name,
-                          }))
-                        );
-                        setRefQueueIndex(0);
-                        handleRefFileUpload(files[0]);
-                      }}
-                    />
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="Or paste photo URL from the web"
-                    value={refUrl}
-                    onChange={(e) => setRefUrl(e.target.value)}
-                    className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
-                  />
+                    </>
+                  ) : (
+                    <div className="text-center text-xs text-stone-400 space-y-1">
+                      <ImageIcon className="w-7 h-7 mx-auto text-stone-300" />
+                      <p>Upload reference outfit screenshot(s) — auto-matched to your closet</p>
+                    </div>
+                  )}
                 </div>
 
-                <div className="lg:col-span-6 space-y-4">
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 mb-1">
-                      Pieces in the reference look
-                    </label>
-                    <textarea
-                      rows={6}
-                      placeholder="e.g., black purse with gold accents, cropped leather jacket, silver boots"
-                      value={refPiecesText}
-                      onChange={(e) => setRefPiecesText(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleTranslateReferenceLook}
-                    className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700"
-                  >
-                    Match to my closet & open board
-                  </button>
-                </div>
+                <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 hover:bg-stone-100 transition">
+                  <Upload className="w-4 h-4" />
+                  Upload outfit photo(s)
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []).filter((f) =>
+                        f.type.startsWith("image/")
+                      );
+                      if (!files.length) return;
+                      setRefQueue(
+                        files.map((f, idx) => ({
+                          id: `ref-${Date.now()}-${idx}`,
+                          fileName: f.name,
+                        }))
+                      );
+                      setRefQueueIndex(0);
+                      handleRefFileUpload(files[0]);
+                    }}
+                  />
+                </label>
+
+                <input
+                  type="url"
+                  placeholder="Or paste photo URL from the web"
+                  value={refUrl}
+                  onChange={(e) => setRefUrl(e.target.value)}
+                  className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                />
+
+                {translateError && (
+                  <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                    {translateError}
+                  </p>
+                )}
+
+                <button
+                  type="button"
+                  disabled={translatingRef || !activeRefImage}
+                  onClick={handleTranslateReferenceLook}
+                  className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                >
+                  {translatingRef
+                    ? "Analyzing reference outfit…"
+                    : "Match to my closet & open board"}
+                </button>
               </div>
             </div>
           </div>
@@ -5763,7 +5800,7 @@ export default function App() {
         {/* OUTFITS TAB — TWO-SECTION STYLE A LOOK BOARD */}
         {activeTab === "outfits" && outfitView === "style" && (
           <div className="w-full text-left">
-            <div className="flex justify-start mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <button
                 type="button"
                 onClick={handleBackFromStyling}
@@ -5772,6 +5809,17 @@ export default function App() {
                 <ArrowLeft className="w-4 h-4" />
                 Back to outfits
               </button>
+
+              {activeRefImage && (
+                <button
+                  type="button"
+                  onClick={() => setCompareInspoOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-100 transition"
+                >
+                  <Columns3 className="w-3.5 h-3.5" />
+                  Compare inspo
+                </button>
+              )}
             </div>
 
             <div className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
@@ -5866,7 +5914,7 @@ export default function App() {
                       className="absolute bottom-3 right-3 z-40 flex items-center gap-1 rounded-full border border-white/80 bg-white/85 backdrop-blur-md p-1 shadow-md"
                     >
                       <ActionIcon
-                        label="Undo (Ctrl/Cmd+Z)"
+                        label="Undo"
                         disabled={!canUndo}
                         onClick={handleUndo}
                         className="text-stone-800 hover:bg-stone-100"
@@ -5874,7 +5922,7 @@ export default function App() {
                         <Undo2 className="w-3.5 h-3.5" />
                       </ActionIcon>
                       <ActionIcon
-                        label="Redo (Ctrl/Cmd+Shift+Z)"
+                        label="Redo"
                         disabled={!canRedo}
                         onClick={handleRedo}
                         className="text-stone-800 hover:bg-stone-100"
@@ -5905,7 +5953,7 @@ export default function App() {
                         const previewItem =
                           isSwapTarget && previewSwapItemId ? itemsById[previewSwapItemId] : null;
                         const renderItem = previewItem || item;
-                        const pos = layouts[item.id] || getMoodboardLayout(item.category, 0);
+                        const pos = layouts[item.id] || getMoodboardLayout(item.category, 0, { itemId: item.id });
                         const isSelected =
                           selectedId === item.id || selectedCanvasIds.includes(item.id);
                         return (
@@ -5977,7 +6025,7 @@ export default function App() {
                       })
                     )}
 
-                    {/* Floating in-canvas toolbar with hover labels */}
+                    {/* Floating in-canvas toolbar with sentence-case hover labels */}
                     {selectedItem && (
                       <div
                         onPointerDown={(e) => e.stopPropagation()}
@@ -6043,7 +6091,7 @@ export default function App() {
                           <RotateCw className="w-3.5 h-3.5" />
                         </ActionIcon>
                         <ActionIcon
-                          label="Send back (Cmd/Ctrl+[)"
+                          label="Send back"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -6056,7 +6104,7 @@ export default function App() {
                           <ArrowDown className="w-3.5 h-3.5" />
                         </ActionIcon>
                         <ActionIcon
-                          label="Bring front (Cmd/Ctrl+])"
+                          label="Bring forward"
                           onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
@@ -6116,6 +6164,49 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* Reference outfit thumbnail + × clear button (also clears backdrop) */}
+                  {activeRefImage && (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50 p-2.5">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="relative h-12 w-12 shrink-0 rounded-lg border border-stone-200 bg-white overflow-hidden">
+                          <img
+                            src={activeRefImage}
+                            alt="Reference outfit"
+                            className="h-full w-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={clearReferenceImage}
+                            title="Clear reference outfit & backdrop"
+                            aria-label="Clear reference outfit & backdrop"
+                            className="absolute top-0.5 right-0.5 rounded-full bg-white/95 border border-stone-200 p-0.5 text-stone-600 hover:text-rose-600 shadow-sm"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium text-stone-800 truncate">
+                            Reference outfit
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setCompareInspoOpen(true)}
+                            className="text-[11px] text-stone-500 hover:text-stone-900 underline"
+                          >
+                            Compare side by side
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={clearReferenceImage}
+                        className="shrink-0 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-600 hover:text-rose-600 hover:border-rose-200"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => setOutfitView("translate")}
@@ -6128,17 +6219,13 @@ export default function App() {
                     type="url"
                     placeholder="Or paste photo URL from the web"
                     value={refUrl}
-                    onChange={(e) => {
-                      setRefUrl(e.target.value);
-                      setCanvasBgUrl(e.target.value);
-                    }}
+                    onChange={(e) => setRefUrl(e.target.value)}
                     className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                   />
                 </section>
 
                 {/* RIGHT SECTION: Controls & Suggestions (4 cols) */}
                 <aside className="lg:col-span-4 rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4">
-                  {/* Pieces count + inferred seasons */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span>
@@ -6231,7 +6318,9 @@ export default function App() {
                       </button>
                     </div>
                     {backdropGenNotice && (
-                      <p className="text-[11px] text-amber-800">{backdropGenNotice}</p>
+                      <p className="text-[11px] text-amber-800 break-words">
+                        {backdropGenNotice}
+                      </p>
                     )}
                     <input
                       type="url"
@@ -6262,7 +6351,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Missing-items checklist (only shown when incomplete, no "slots" copy) */}
+                  {/* Missing-items checklist */}
                   {canvasItems.length > 0 && missingOutfitChecklist.length > 0 && (
                     <div className="pt-2 border-t border-stone-200 space-y-2">
                       <p className="text-xs font-medium text-stone-700">
@@ -6284,7 +6373,7 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Always-on thumbnail suggestions (jewelry, earrings, misc, outerwear) */}
+                  {/* Suggestions (1 per category except Jewelry & Miscellaneous) */}
                   {canvasItems.length > 0 && suggestedPieces.length > 0 && (
                     <div className="pt-2 border-t border-stone-200 space-y-2">
                       <p className="text-xs font-medium text-stone-700 flex items-center gap-1.5">
@@ -6363,7 +6452,7 @@ export default function App() {
                 <Luggage className="w-8 h-8 text-stone-300 mx-auto mb-3" />
                 <h3 className="text-base font-medium mb-1">No trips planned yet</h3>
                 <p className="text-sm text-stone-500 mb-4">
-                  Plan a trip to start organizing your destinations and packing list
+                  Plan a trip to start organizing your destinations & packing list
                 </p>
                 <button
                   onClick={() => setIsPlanningTrip(true)}
@@ -6645,6 +6734,98 @@ export default function App() {
         )}
       </main>
 
+      {/* COMPARE INSPO SIDE-BY-SIDE MODAL */}
+      {compareInspoOpen && activeRefImage && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setCompareInspoOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-4xl rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4 text-left max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-stone-900">
+                Compare inspo & your outfit
+              </h3>
+              <button
+                type="button"
+                onClick={() => setCompareInspoOpen(false)}
+                className="rounded-full p-1 hover:bg-stone-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs font-medium text-stone-600">
+                  <span>Reference outfit</span>
+                  <button
+                    type="button"
+                    onClick={clearReferenceImage}
+                    className="text-rose-600 hover:underline"
+                  >
+                    Clear
+                  </button>
+                </div>
+                <div className="aspect-[4/5] rounded-xl border border-stone-200 bg-stone-50 overflow-hidden flex items-center justify-center p-2">
+                  <img
+                    src={activeRefImage}
+                    alt="Reference outfit"
+                    className="h-full w-full object-contain"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-stone-600">
+                  {outfitName.trim() || "Your outfit"}
+                </p>
+                <div
+                  className={`relative aspect-[4/5] rounded-xl border border-stone-200 overflow-hidden ${canvasToneClass}`}
+                  style={
+                    canvasBgUrl
+                      ? {
+                          backgroundImage: `url(${canvasBgUrl})`,
+                          backgroundSize: "cover",
+                          backgroundPosition: "center",
+                        }
+                      : undefined
+                  }
+                >
+                  {canvasItems.map((item) => {
+                    const pos = layouts[item.id] || getMoodboardLayout(item.category, 0, { itemId: item.id });
+                    return (
+                      <div
+                        key={item.id}
+                        style={{
+                          left: `${pos.x}%`,
+                          top: `${pos.y}%`,
+                          width: `${pos.width}%`,
+                          zIndex: pos.z,
+                          transform: `translate(-50%, -50%) rotate(${pos.rotation}deg)`,
+                        }}
+                        className="absolute pointer-events-none"
+                      >
+                        {item.image_url && (
+                          <img
+                            src={item.image_url}
+                            alt={item.name}
+                            style={stickerOutline ? { filter: STICKER_FILTER } : undefined}
+                            className="w-full h-auto object-contain"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* FLOATING TRANSLUCENT GLASS BULK TOOLBAR */}
       {activeTab === "closet" && !isAddingPiece && selectedItemIds.length > 0 && (
         <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border border-white/80 bg-white/70 backdrop-blur-xl px-4 py-2 shadow-2xl">
@@ -6736,7 +6917,6 @@ export default function App() {
                     draftConflict.matched,
                     draftConflict.closestMatches,
                     draftConflict.unmatchedCues,
-                    draftConflict.backdrop,
                     "append"
                   )
                 }
@@ -6751,7 +6931,6 @@ export default function App() {
                     draftConflict.matched,
                     draftConflict.closestMatches,
                     draftConflict.unmatchedCues,
-                    draftConflict.backdrop,
                     "replace"
                   )
                 }
@@ -6855,7 +7034,7 @@ export default function App() {
                 </span>
               </div>
               <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
-                <p className="text-stone-500 mb-1">Color & Undertone</p>
+                <p className="text-stone-500 mb-1">Color & undertone</p>
                 <p className="font-medium text-stone-900">
                   {detailItem.color_name || detailItem.color_family}
                   {detailItem.undertone ? ` · ${detailItem.undertone}` : ""}
@@ -6997,7 +7176,7 @@ export default function App() {
               </label>
               <input
                 type="text"
-                placeholder="Type an aesthetic and press enter"
+                placeholder="Type an aesthetic & press enter"
                 value={editOutfitAestheticDraft}
                 onChange={(e) => setEditOutfitAestheticDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -7086,7 +7265,6 @@ export default function App() {
                 />
               </div>
 
-              {/* Category pills */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 {[{ name: "All", emoji: "✨" }, ...CATEGORIES].map(({ name, emoji }) => (
                   <button
@@ -7105,7 +7283,6 @@ export default function App() {
                 ))}
               </div>
 
-              {/* Color family pill row (under category row) */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 <button
                   type="button"
