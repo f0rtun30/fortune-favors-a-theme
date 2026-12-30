@@ -11,6 +11,8 @@ import {
   Upload,
   RotateCcw,
   RotateCw,
+  Undo2,
+  Redo2,
   ArrowUp,
   ArrowDown,
   ArrowLeft,
@@ -226,6 +228,7 @@ function scoreItemForTrend(item, trend) {
     item.category,
     item.color_name,
     item.color_family,
+    item.source,
     ...(Array.isArray(item.aesthetics) ? item.aesthetics : []),
     ...(Array.isArray(item.occasions) ? item.occasions : []),
   ]
@@ -682,16 +685,56 @@ function getAutoLayout(category, existingCountForCat) {
   };
 }
 
-function getMoodboardLayout(category, index = 0) {
-  const base = getAutoLayout(category, index);
-  const jitterX = ((index % 3) - 1) * 5.5;
-  const jitterY = index % 2 === 0 ? -1 : 1 * 3.5;
-  const jitterRot = ((index % 4) - 1.5) * 3.2;
+function getMoodboardLayout(category, index = 0, options = {}) {
+  const { hasOuterwear = false, seed = Math.random() } = options;
+  const rand = (offset = 0) => {
+    const x = Math.sin((seed + index + 1) * 12.9898 + offset * 78.233) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const stagger = index * 3.5;
+
+  const presets = hasOuterwear
+    ? {
+        Outerwear: { x: 28 + stagger, y: 44, width: 46, z: 16 },
+        Tops: { x: 64 + stagger, y: 31, width: 32, z: 24 },
+        Dresses: { x: 68 + stagger, y: 46, width: 34, z: 22 },
+        Jumpsuits: { x: 68 + stagger, y: 47, width: 34, z: 22 },
+        Bottoms: { x: 64 + stagger, y: 63, width: 33, z: 20 },
+        Glasses: { x: 30 + stagger, y: 12, width: 22, z: 40 },
+        Bags: { x: 74 + stagger, y: 66, width: 23, z: 34 },
+        Shoes: { x: 56 + stagger, y: 80, width: 24, z: 28 },
+        Accessories: {
+          x: index % 2 === 0 ? 68 + stagger : 24 + stagger,
+          y: 16 + (index % 3) * 12,
+          width: 14,
+          z: 38,
+        },
+      }
+    : {
+        Outerwear: { x: 48 + stagger, y: 34, width: 44, z: 18 },
+        Tops: { x: 50 + stagger, y: 31, width: 34, z: 24 },
+        Dresses: { x: 50 + stagger, y: 46, width: 35, z: 22 },
+        Jumpsuits: { x: 50 + stagger, y: 47, width: 35, z: 22 },
+        Bottoms: { x: 50 + stagger, y: 63, width: 34, z: 20 },
+        Glasses: { x: 46 + stagger, y: 12, width: 22, z: 40 },
+        Bags: { x: 24 + stagger, y: 64, width: 23, z: 34 },
+        Shoes: { x: 66 + stagger, y: 80, width: 24, z: 28 },
+        Accessories: {
+          x: index % 2 === 0 ? 74 + stagger : 24 + stagger,
+          y: 24 + (index % 3) * 14,
+          width: 14,
+          z: 38,
+        },
+      };
+
+  const base = presets[category] || { x: 50, y: 50, width: 28, z: 20 };
+  const tilt = Math.round((rand(1) * 2 - 1) * 11);
+
   return {
-    ...base,
-    x: Math.min(82, Math.max(18, base.x + jitterX)),
-    y: Math.min(85, Math.max(12, base.y + jitterY)),
-    rotation: Math.round(base.rotation + jitterRot),
+    x: Math.min(82, Math.max(18, base.x)),
+    y: Math.min(85, Math.max(12, base.y)),
+    width: base.width,
+    rotation: tilt,
     z: base.z + index,
   };
 }
@@ -986,6 +1029,8 @@ const EMPTY_PIECE = {
   color_family: "",
   color_name: "",
   undertone: "",
+  source: "",
+  is_thrifted: false,
   aesthetics: [],
   occasions: [],
   image_url: "",
@@ -1065,8 +1110,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
   const [outfitView, setOutfitView] = useState("list"); // "list" | "style" | "translate"
-  const isStylingLook = outfitView === "style";
-  const setIsStylingLook = (val) => setOutfitView(val ? "style" : "list");
   const [isPlanningTrip, setIsPlanningTrip] = useState(false);
 
   const [items, setItems] = useState([]);
@@ -1240,6 +1283,16 @@ export default function App() {
     return map;
   }, [itemSets]);
 
+  const existingStoreSuggestions = useMemo(() => {
+    const set = new Set();
+    items.forEach((item) => {
+      if (item.source && String(item.source).trim()) {
+        set.add(String(item.source).trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [items]);
+
   const closetTasteProfile = useMemo(() => {
     const counts = {};
     items.forEach((item) => {
@@ -1367,7 +1420,7 @@ export default function App() {
   const [unmatchedRefCues, setUnmatchedRefCues] = useState([]);
   const [draftConflict, setDraftConflict] = useState(null);
 
-  // Moodboard canvas state
+  // Moodboard canvas state + undo/redo history
   const [canvasItems, setCanvasItems] = useState([]);
   const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -1378,6 +1431,9 @@ export default function App() {
   const [canvasBgTone, setCanvasBgTone] = useState("paper");
   const [outfitName, setOutfitName] = useState("");
   const [targetAesthetic, setTargetAesthetic] = useState("Y2K");
+
+  const [canvasHistory, setCanvasHistory] = useState([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
 
   // Shared Add / Swap drawer state
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -1391,6 +1447,40 @@ export default function App() {
 
   const boardRef = useRef(null);
   const dragRef = useRef(null);
+  const resizeRef = useRef(null);
+
+  const pushHistory = useCallback(
+    (nextItems, nextLayouts) => {
+      setCanvasHistory((prev) => {
+        const sliced = prev.slice(0, historyIndex + 1);
+        const updated = [...sliced, { canvasItems: nextItems, layouts: nextLayouts }].slice(-30);
+        setHistoryIndex(updated.length - 1);
+        return updated;
+      });
+    },
+    [historyIndex]
+  );
+
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex >= 0 && historyIndex < canvasHistory.length - 1;
+
+  const handleUndo = useCallback(() => {
+    if (!canUndo) return;
+    const prevIdx = historyIndex - 1;
+    const snap = canvasHistory[prevIdx];
+    setCanvasItems(snap.canvasItems);
+    setLayouts(snap.layouts);
+    setHistoryIndex(prevIdx);
+  }, [canUndo, historyIndex, canvasHistory]);
+
+  const handleRedo = useCallback(() => {
+    if (!canRedo) return;
+    const nextIdx = historyIndex + 1;
+    const snap = canvasHistory[nextIdx];
+    setCanvasItems(snap.canvasItems);
+    setLayouts(snap.layouts);
+    setHistoryIndex(nextIdx);
+  }, [canRedo, historyIndex, canvasHistory]);
 
   const pruneExpiredSoftDeletes = useCallback(async (loadedItems, loadedOutfits) => {
     const expiredItemIds = [];
@@ -1838,6 +1928,8 @@ export default function App() {
     setUnmatchedRefCues([]);
     setPreviewSwapItemId(null);
     setSwapTargetId(null);
+    setCanvasHistory([]);
+    setHistoryIndex(-1);
   };
 
   const handleBackFromStyling = () => {
@@ -1892,6 +1984,8 @@ export default function App() {
       color_family: item.color_family || "",
       color_name: item.color_name || "",
       undertone: item.undertone || "",
+      source: item.source || "",
+      is_thrifted: Boolean(item.is_thrifted),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
       occasions: Array.isArray(item.occasions) ? item.occasions : [],
       image_url: item.image_url || "",
@@ -1920,6 +2014,8 @@ export default function App() {
       color_family: item.color_family || "",
       color_name: item.color_name || "",
       undertone: item.undertone || "",
+      source: item.source || "",
+      is_thrifted: Boolean(item.is_thrifted),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
       occasions: Array.isArray(item.occasions) ? item.occasions : [],
       image_url: "",
@@ -2266,6 +2362,8 @@ export default function App() {
       color_family: itemForm.color_family,
       color_name: itemForm.color_name.trim() || itemForm.color_family,
       undertone: itemForm.undertone || null,
+      source: (itemForm.source || "").trim() || null,
+      is_thrifted: Boolean(itemForm.is_thrifted),
       aesthetics: itemForm.aesthetics,
       occasions: itemForm.occasions,
       image_url: itemForm.image_url.trim(),
@@ -2687,6 +2785,7 @@ export default function App() {
         (item.name || "").toLowerCase().includes(q) ||
         (item.color_name || "").toLowerCase().includes(q) ||
         (item.color_family || "").toLowerCase().includes(q) ||
+        (item.source || "").toLowerCase().includes(q) ||
         (groupSet?.name || "").toLowerCase().includes(q) ||
         aes.some((a) => a.toLowerCase().includes(q));
 
@@ -2973,23 +3072,35 @@ export default function App() {
     return sorted[0]?.[0] || "Neutral";
   }, [canvasItems]);
 
+  const inferredAesthetic = useMemo(() => {
+    const counts = {};
+    canvasItems.forEach((item) => {
+      (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((tag) => {
+        counts[tag] = (counts[tag] || 0) + 1;
+      });
+    });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
+    return top || targetAesthetic || "";
+  }, [canvasItems, targetAesthetic]);
+
   const suggestedOutfitNames = useMemo(() => {
     if (canvasItems.length < 3) return [];
-    const pool = AESTHETIC_TITLE_POOLS[targetAesthetic] || [
+    const activeVibe = inferredAesthetic || targetAesthetic;
+    const pool = AESTHETIC_TITLE_POOLS[activeVibe] || [
       "Main Event",
       "Clean Edit",
       "After Hours",
     ];
     const firstColor = canvasItems[0]?.color_name;
     const dynamicThird = firstColor
-      ? `${targetAesthetic}: ${firstColor} Edit`
-      : `${targetAesthetic}: ${pool[2]}`;
+      ? `${activeVibe}: ${firstColor} Edit`
+      : `${activeVibe}: ${pool[2]}`;
     return [
-      `${targetAesthetic}: ${pool[0]}`,
-      `${targetAesthetic}: ${pool[1]}`,
+      `${activeVibe}: ${pool[0]}`,
+      `${activeVibe}: ${pool[1]}`,
       dynamicThird,
     ];
-  }, [targetAesthetic, canvasItems]);
+  }, [inferredAesthetic, targetAesthetic, canvasItems]);
 
   const suggestedPieces = useMemo(() => {
     if (canvasItems.length === 0 || !showSuggestions) return [];
@@ -3009,7 +3120,7 @@ export default function App() {
           .map((item) => {
             let score = 0;
             const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
-            if (targetAesthetic && aes.includes(targetAesthetic)) score += 3;
+            if (inferredAesthetic && aes.includes(inferredAesthetic)) score += 3;
             if (item.undertone === dominantUndertone || item.undertone === "Neutral") score += 2;
             return { item, score };
           })
@@ -3024,7 +3135,7 @@ export default function App() {
     isItemDeleted,
     canvasIds,
     filledCategories,
-    targetAesthetic,
+    inferredAesthetic,
     dominantUndertone,
     canvasItems.length,
     showSuggestions,
@@ -3036,22 +3147,28 @@ export default function App() {
       setSelectedCanvasIds([item.id]);
       return;
     }
+    const hasOuterwear = canvasItems.some((i) => i.category === "Outerwear") || item.category === "Outerwear";
     const existingCountForCat = canvasItems.filter(
       (i) => i.category === item.category
     ).length;
-    const initialPos = getMoodboardLayout(item.category, existingCountForCat);
-    setCanvasItems((prev) => [...prev, item]);
-    setLayouts((prev) => ({ ...prev, [item.id]: initialPos }));
+    const initialPos = getMoodboardLayout(item.category, existingCountForCat, { hasOuterwear });
+    const nextItems = [...canvasItems, item];
+    const nextLayouts = { ...layouts, [item.id]: initialPos };
+    setCanvasItems(nextItems);
+    setLayouts(nextLayouts);
     setSelectedId(item.id);
     setSelectedCanvasIds([item.id]);
+    pushHistory(nextItems, nextLayouts);
   };
 
   const loadItemsIntoMoodboard = (pieceList, suggestedTitle = "") => {
+    const hasOuterwear = pieceList.some((i) => i.category === "Outerwear");
+    const seed = Math.random();
     const counts = {};
     const nextLayouts = {};
     pieceList.forEach((item) => {
       const c = counts[item.category] || 0;
-      nextLayouts[item.id] = getMoodboardLayout(item.category, c);
+      nextLayouts[item.id] = getMoodboardLayout(item.category, c, { hasOuterwear, seed });
       counts[item.category] = c + 1;
     });
     setCanvasItems(pieceList);
@@ -3059,6 +3176,8 @@ export default function App() {
     setSelectedId(pieceList[0]?.id || null);
     setSelectedCanvasIds(pieceList[0] ? [pieceList[0].id] : []);
     if (suggestedTitle) setOutfitName(suggestedTitle);
+    setCanvasHistory([{ canvasItems: pieceList, layouts: nextLayouts }]);
+    setHistoryIndex(0);
     setOutfitView("style");
     setActiveTab("outfits");
   };
@@ -3091,14 +3210,18 @@ export default function App() {
       const existingIds = new Set(canvasItems.map((i) => i.id));
       const additions = matched.filter((m) => !existingIds.has(m.id));
       const nextItems = [...canvasItems, ...additions];
+      const hasOuterwear = nextItems.some((i) => i.category === "Outerwear");
       const nextLayouts = { ...layouts };
       additions.forEach((item, idx) => {
-        nextLayouts[item.id] = getMoodboardLayout(item.category, canvasItems.length + idx);
+        nextLayouts[item.id] = getMoodboardLayout(item.category, canvasItems.length + idx, {
+          hasOuterwear,
+        });
       });
       setCanvasItems(nextItems);
       setLayouts(nextLayouts);
       setSelectedId(additions[0]?.id || selectedId);
       setSelectedCanvasIds(additions[0] ? [additions[0].id] : selectedCanvasIds);
+      pushHistory(nextItems, nextLayouts);
     } else {
       loadItemsIntoMoodboard(matched, outfitName || "Translated look");
     }
@@ -3111,7 +3234,7 @@ export default function App() {
     const { matched, closestMatches, unmatchedCues } = translateReferenceTextToCloset(
       refPiecesText,
       pool,
-      targetAesthetic
+      inferredAesthetic || targetAesthetic
     );
     const backdrop = normalizeExternalUrl(refUrl) || refPreviewUrl || "";
 
@@ -3154,19 +3277,20 @@ export default function App() {
     if (!swapTargetId || !previewSwapItemId) return;
     const replacement = itemsById[previewSwapItemId];
     if (!replacement) return;
-    setCanvasItems((prev) => prev.map((i) => (i.id === swapTargetId ? replacement : i)));
-    setLayouts((prev) => {
-      const next = { ...prev };
-      next[replacement.id] =
-        prev[swapTargetId] || getMoodboardLayout(replacement.category, 0);
-      if (replacement.id !== swapTargetId) delete next[swapTargetId];
-      return next;
-    });
+    const nextItems = canvasItems.map((i) => (i.id === swapTargetId ? replacement : i));
+    const nextLayouts = { ...layouts };
+    nextLayouts[replacement.id] =
+      layouts[swapTargetId] || getMoodboardLayout(replacement.category, 0);
+    if (replacement.id !== swapTargetId) delete nextLayouts[swapTargetId];
+
+    setCanvasItems(nextItems);
+    setLayouts(nextLayouts);
     setSelectedId(replacement.id);
     setSelectedCanvasIds([replacement.id]);
     setPreviewSwapItemId(null);
     setSwapTargetId(null);
     setDrawerOpen(false);
+    pushHistory(nextItems, nextLayouts);
   };
 
   const cancelSwapDrawer = () => {
@@ -3176,16 +3300,19 @@ export default function App() {
     setDrawerOpen(false);
   };
 
-  const removeFromCanvas = (id) => {
-    setCanvasItems((prev) => prev.filter((i) => i.id !== id));
-    setLayouts((prev) => {
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    if (selectedId === id) setSelectedId(null);
-    setSelectedCanvasIds((prev) => prev.filter((x) => x !== id));
-  };
+  const removeFromCanvas = useCallback(
+    (id) => {
+      const nextItems = canvasItems.filter((i) => i.id !== id);
+      const nextLayouts = { ...layouts };
+      delete nextLayouts[id];
+      setCanvasItems(nextItems);
+      setLayouts(nextLayouts);
+      if (selectedId === id) setSelectedId(null);
+      setSelectedCanvasIds((prev) => prev.filter((x) => x !== id));
+      pushHistory(nextItems, nextLayouts);
+    },
+    [canvasItems, layouts, selectedId, pushHistory]
+  );
 
   const updatePieceLayout = (id, updater) => {
     setLayouts((prev) => {
@@ -3227,19 +3354,88 @@ export default function App() {
   };
 
   const handlePiecePointerUp = () => {
+    if (!dragRef.current) return;
     dragRef.current = null;
+    pushHistory(canvasItems, layouts);
+  };
+
+  const handleResizePointerDown = (e, id) => {
+    e.stopPropagation();
+    if (!boardRef.current) return;
+    const rect = boardRef.current.getBoundingClientRect();
+    const pos = layouts[id] || { x: 50, y: 50, width: 28, rotation: 0, z: 20 };
+    resizeRef.current = {
+      id,
+      startX: e.clientX,
+      originWidth: pos.width,
+      boardW: rect.width,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handleResizePointerMove = (e) => {
+    if (!resizeRef.current) return;
+    e.stopPropagation();
+    const { id, startX, originWidth, boardW } = resizeRef.current;
+    const dxPct = ((e.clientX - startX) / boardW) * 100;
+    updatePieceLayout(id, (cur) => ({
+      ...cur,
+      width: Math.min(72, Math.max(10, originWidth + dxPct * 1.6)),
+    }));
+  };
+
+  const handleResizePointerUp = (e) => {
+    if (!resizeRef.current) return;
+    e.stopPropagation();
+    resizeRef.current = null;
+    pushHistory(canvasItems, layouts);
   };
 
   const autoRearrangeAll = () => {
+    const hasOuterwear = canvasItems.some((i) => i.category === "Outerwear");
+    const seed = Math.random();
     const counts = {};
     const nextLayouts = {};
     canvasItems.forEach((item) => {
       const c = counts[item.category] || 0;
-      nextLayouts[item.id] = getMoodboardLayout(item.category, c);
+      nextLayouts[item.id] = getMoodboardLayout(item.category, c, {
+        hasOuterwear,
+        seed,
+      });
       counts[item.category] = c + 1;
     });
     setLayouts(nextLayouts);
+    pushHistory(canvasItems, nextLayouts);
   };
+
+  // Keyboard shortcuts for Style a look canvas
+  useEffect(() => {
+    if (activeTab !== "outfits" || outfitView !== "style") return;
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      const isMod = e.metaKey || e.ctrlKey;
+      if (isMod && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if (
+        (isMod && e.key.toLowerCase() === "z" && e.shiftKey) ||
+        (isMod && e.key.toLowerCase() === "y")
+      ) {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
+        e.preventDefault();
+        removeFromCanvas(selectedId);
+      } else if (e.key === "Escape") {
+        setSelectedId(null);
+        setSelectedCanvasIds([]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTab, outfitView, handleUndo, handleRedo, selectedId, removeFromCanvas]);
 
   const selectedItem = selectedId ? canvasItems.find((i) => i.id === selectedId) : null;
   const filteredByPieceItem = outfitPieceFilterId ? itemsById[outfitPieceFilterId] : null;
@@ -3693,7 +3889,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  placeholder="Search pieces, colors, aesthetics, or sets"
+                  placeholder="Search pieces, colors, aesthetics, stores, or sets"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-9 py-2 text-sm focus:outline-none focus:border-stone-900"
@@ -3719,7 +3915,7 @@ export default function App() {
             </div>
 
             <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
-              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto space-y-5">
+              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto no-scrollbar space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
                     Filters
@@ -4323,7 +4519,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                   {uploadQueue.map((entry, idx) => {
                     const active = idx === queueIndex;
                     return (
@@ -4373,7 +4569,8 @@ export default function App() {
               onSubmit={handleSaveItem}
               className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm"
             >
-              <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-2 mb-5">
+                <Plus className="w-5 h-5 text-stone-500" />
                 <h2 className="text-lg font-semibold">
                   {editingItemId ? "Edit piece" : "Add a piece"}
                 </h2>
@@ -4501,7 +4698,9 @@ export default function App() {
                   />
                 </div>
 
+                {/* Reordered Add/Edit Piece Form Fields */}
                 <div className="lg:col-span-7 space-y-4">
+                  {/* 1. Piece name */}
                   <div>
                     <label className="block text-left text-xs font-medium text-stone-600 mb-1">
                       Piece name *
@@ -4519,51 +4718,70 @@ export default function App() {
                     />
                   </div>
 
-                  <div>
-                    <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
-                      Status *
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {ITEM_STATUS_OPTIONS.map(({ label, emoji }) => {
-                        const active = itemForm.status === label;
-                        return (
-                          <button
-                            key={label}
-                            type="button"
-                            onClick={() => setItemForm({ ...itemForm, status: label })}
-                            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
-                              active
-                                ? "border-stone-900 bg-stone-900 text-white shadow-sm"
-                                : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
-                            }`}
-                          >
-                            <span>{emoji}</span>
-                            <span>{label}</span>
-                          </button>
-                        );
-                      })}
+                  {/* 2. Category + Aesthetics (side-by-side) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Category *
+                      </label>
+                      <select
+                        required
+                        value={itemForm.category}
+                        onChange={(e) =>
+                          setItemForm({ ...itemForm, category: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Select category</option>
+                        {CATEGORIES.map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.emoji} {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Aesthetics
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Type an aesthetic and press enter"
+                        value={aestheticDraft}
+                        onChange={(e) => setAestheticDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addAestheticTag(aestheticDraft);
+                          }
+                        }}
+                        className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                      />
+                      {itemForm.aesthetics.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-2">
+                          {itemForm.aesthetics.map((tag) => (
+                            <span
+                              key={tag}
+                              className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
+                            >
+                              {tag}
+                              <button
+                                type="button"
+                                onClick={() => removeAestheticTag(tag)}
+                                className="text-stone-400 hover:text-stone-700"
+                                aria-label={`Remove ${tag}`}
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                      Category *
-                    </label>
-                    <select
-                      required
-                      value={itemForm.category}
-                      onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
-                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                    >
-                      <option value="">Select category</option>
-                      {CATEGORIES.map((c) => (
-                        <option key={c.name} value={c.name}>
-                          {c.emoji} {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
+                  {/* 3. Color / Color name / Undertone */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-left text-xs font-medium text-stone-600 mb-1">
@@ -4618,46 +4836,8 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div>
-                    <label className="block text-left text-xs font-medium text-stone-600 mb-1">
-                      Aesthetics
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Type an aesthetic and press enter"
-                      value={aestheticDraft}
-                      onChange={(e) => setAestheticDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          addAestheticTag(aestheticDraft);
-                        }
-                      }}
-                      className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
-                    />
-                    {itemForm.aesthetics.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mt-2">
-                        {itemForm.aesthetics.map((tag) => (
-                          <span
-                            key={tag}
-                            className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700"
-                          >
-                            {tag}
-                            <button
-                              type="button"
-                              onClick={() => removeAestheticTag(tag)}
-                              className="text-stone-400 hover:text-stone-700"
-                              aria-label={`Remove ${tag}`}
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-3">
+                  {/* 4. Occasion + Practicality (side-by-side) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                     <div>
                       <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
                         Occasion
@@ -4706,6 +4886,69 @@ export default function App() {
                           );
                         })}
                       </div>
+                    </div>
+                  </div>
+
+                  {/* 5. Store + Thrifted (side-by-side) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
+                    <div>
+                      <label className="block text-left text-xs font-medium text-stone-600 mb-1">
+                        Store / source
+                      </label>
+                      <input
+                        list="closet-store-suggestions"
+                        type="text"
+                        placeholder="e.g., Goodwill, Depop, Zara"
+                        value={itemForm.source || ""}
+                        onChange={(e) =>
+                          setItemForm({ ...itemForm, source: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
+                      />
+                      <datalist id="closet-store-suggestions">
+                        {existingStoreSuggestions.map((store) => (
+                          <option key={store} value={store} />
+                        ))}
+                      </datalist>
+                    </div>
+
+                    <label className="inline-flex items-center gap-2 rounded-lg border border-stone-200 bg-stone-50 px-3.5 py-2 text-xs font-medium text-stone-800 cursor-pointer select-none h-[38px]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(itemForm.is_thrifted)}
+                        onChange={(e) =>
+                          setItemForm({ ...itemForm, is_thrifted: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-stone-900 rounded"
+                      />
+                      Thrifted
+                    </label>
+                  </div>
+
+                  {/* 6. Status */}
+                  <div>
+                    <label className="block text-left text-xs font-medium text-stone-600 mb-1.5">
+                      Status *
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {ITEM_STATUS_OPTIONS.map(({ label, emoji }) => {
+                        const active = itemForm.status === label;
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            onClick={() => setItemForm({ ...itemForm, status: label })}
+                            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition ${
+                              active
+                                ? "border-stone-900 bg-stone-900 text-white shadow-sm"
+                                : "border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100"
+                            }`}
+                          >
+                            <span>{emoji}</span>
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -4785,23 +5028,13 @@ export default function App() {
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => setOutfitView("style")}
-                  className="inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-700"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  Style a look
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOutfitView("translate")}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-900 hover:bg-stone-100"
-                >
-                  <Upload className="w-4 h-4" />
-                  Translate look
-                </button>
-              </div>
+              <button
+                onClick={() => setOutfitView("style")}
+                className="shrink-0 inline-flex items-center justify-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-700"
+              >
+                <Sparkles className="w-4 h-4" />
+                Style a look
+              </button>
             </div>
 
             {filteredByPieceItem && (
@@ -4829,7 +5062,7 @@ export default function App() {
             )}
 
             <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
-              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto space-y-5">
+              <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto no-scrollbar space-y-5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-semibold uppercase tracking-wider text-stone-500">
                     Filters
@@ -5196,7 +5429,7 @@ export default function App() {
                           </div>
 
                           {linkedPieces.length > 0 && (
-                            <div className="mt-auto flex items-center gap-2 overflow-x-auto pt-2 border-t border-stone-100">
+                            <div className="mt-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-stone-100">
                               {linkedPieces.map((piece) => (
                                 <div
                                   key={piece.id}
@@ -5233,11 +5466,11 @@ export default function App() {
           <div className="text-left w-full space-y-4">
             <button
               type="button"
-              onClick={() => setOutfitView("list")}
+              onClick={() => setOutfitView("style")}
               className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900 transition"
             >
               <ArrowLeft className="w-4 h-4" />
-              Back to outfits
+              Back to style a look
             </button>
 
             {refQueue.length > 0 && (
@@ -5340,30 +5573,12 @@ export default function App() {
                       Pieces in the reference look
                     </label>
                     <textarea
-                      rows={5}
+                      rows={6}
                       placeholder="e.g., black purse with gold accents, cropped leather jacket, silver boots"
                       value={refPiecesText}
                       onChange={(e) => setRefPiecesText(e.target.value)}
                       className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm focus:outline-none focus:border-stone-900"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-stone-600 mb-1">
-                      Target vibe / aesthetic
-                    </label>
-                    <select
-                      value={targetAesthetic}
-                      onChange={(e) => setTargetAesthetic(e.target.value)}
-                      className="w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
-                    >
-                      {["Y2K", "Cybergrime", "Western", "Preppy", "Mod", "Whimsigoth", "Moto"].map(
-                        (aes) => (
-                          <option key={aes} value={aes}>
-                            {aes}
-                          </option>
-                        )
-                      )}
-                    </select>
                   </div>
                   <button
                     type="button"
@@ -5529,6 +5744,20 @@ export default function App() {
                                 </p>
                               </div>
                             )}
+
+                            {/* Corner drag-to-resize handle */}
+                            {isSelected && (
+                              <button
+                                type="button"
+                                onPointerDown={(e) => handleResizePointerDown(e, item.id)}
+                                onPointerMove={handleResizePointerMove}
+                                onPointerUp={handleResizePointerUp}
+                                onPointerCancel={handleResizePointerUp}
+                                title="Drag to resize"
+                                aria-label="Drag to resize"
+                                className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full border-2 border-white bg-stone-900 shadow cursor-nwse-resize"
+                              />
+                            )}
                           </div>
                         );
                       })
@@ -5543,20 +5772,21 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => openSwapDrawer(selectedItem)}
-                          className="rounded-full bg-stone-900 text-white px-2.5 py-1 text-[11px] font-medium inline-flex items-center gap-1 hover:bg-stone-700"
+                          className="rounded-full p-1.5 text-stone-800 hover:bg-stone-100"
                           title="Swap piece"
+                          aria-label="Swap piece"
                         >
-                          <ArrowLeftRight className="w-3 h-3" />
-                          Swap
+                          <ArrowLeftRight className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
                               width: Math.max(10, cur.width - 4),
-                            }))
-                          }
+                            }));
+                            pushHistory(canvasItems, layouts);
+                          }}
                           className="rounded-full p-1.5 hover:bg-stone-100"
                           title="Shrink"
                         >
@@ -5564,12 +5794,13 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
                               width: Math.min(72, cur.width + 4),
-                            }))
-                          }
+                            }));
+                            pushHistory(canvasItems, layouts);
+                          }}
                           className="rounded-full p-1.5 hover:bg-stone-100"
                           title="Enlarge"
                         >
@@ -5577,12 +5808,13 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
                               rotation: cur.rotation - 6,
-                            }))
-                          }
+                            }));
+                            pushHistory(canvasItems, layouts);
+                          }}
                           className="rounded-full p-1.5 hover:bg-stone-100"
                           title="Rotate left"
                         >
@@ -5590,12 +5822,13 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
                               rotation: cur.rotation + 6,
-                            }))
-                          }
+                            }));
+                            pushHistory(canvasItems, layouts);
+                          }}
                           className="rounded-full p-1.5 hover:bg-stone-100"
                           title="Rotate right"
                         >
@@ -5603,12 +5836,13 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
                               z: Math.max(1, cur.z - 5),
-                            }))
-                          }
+                            }));
+                            pushHistory(canvasItems, layouts);
+                          }}
                           className="rounded-full p-1.5 hover:bg-stone-100"
                           title="Send backward"
                         >
@@ -5616,12 +5850,13 @@ export default function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
                             updatePieceLayout(selectedItem.id, (cur) => ({
                               ...cur,
                               z: cur.z + 5,
-                            }))
-                          }
+                            }));
+                            pushHistory(canvasItems, layouts);
+                          }}
                           className="rounded-full p-1.5 hover:bg-stone-100"
                           title="Bring forward"
                         >
@@ -5704,7 +5939,25 @@ export default function App() {
                       {canvasItems.length === 1 ? "" : "s"} ·{" "}
                       <strong>{dominantUndertone}</strong>
                     </span>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={!canUndo}
+                        onClick={handleUndo}
+                        title="Undo (Ctrl/Cmd+Z)"
+                        className="rounded-full border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-100 disabled:opacity-40"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canRedo}
+                        onClick={handleRedo}
+                        title="Redo (Ctrl/Cmd+Shift+Z)"
+                        className="rounded-full border border-stone-200 bg-white p-1.5 text-stone-700 hover:bg-stone-100 disabled:opacity-40"
+                      >
+                        <Redo2 className="w-3.5 h-3.5" />
+                      </button>
                       {canvasItems.length > 0 && (
                         <>
                           <button
@@ -5793,7 +6046,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Gated Complete this outfit panel */}
+                  {/* Gated Complete this outfit panel (thumbnail grid, auto-inferred style) */}
                   <div className="pt-2 border-t border-stone-200 space-y-2.5">
                     <button
                       type="button"
@@ -5806,44 +6059,26 @@ export default function App() {
                     </button>
 
                     {canvasItems.length > 0 && showSuggestions && (
-                      <div className="space-y-2.5">
-                        <select
-                          value={targetAesthetic}
-                          onChange={(e) => setTargetAesthetic(e.target.value)}
-                          className="w-full rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs"
-                        >
-                          {["Y2K", "Cybergrime", "Western", "Preppy", "Mod", "Whimsigoth", "Moto"].map(
-                            (aes) => (
-                              <option key={aes} value={aes}>
-                                {aes}
-                              </option>
-                            )
-                          )}
-                        </select>
+                      <div className="grid grid-cols-3 gap-2">
                         {suggestedPieces.length === 0 ? (
-                          <p className="text-[11px] text-stone-500">
-                            No missing core slots found for this vibe.
+                          <p className="col-span-3 text-[11px] text-stone-500">
+                            No missing core slots found.
                           </p>
                         ) : (
                           suggestedPieces.map(({ slot, item }) => (
-                            <div
+                            <button
                               key={slot}
-                              className="rounded-xl border border-stone-200 bg-white p-2.5 flex items-center justify-between gap-2"
+                              type="button"
+                              onClick={() => addToCanvas(item)}
+                              title={`${slot}: ${item.name}`}
+                              className="aspect-square rounded-xl border border-stone-200 bg-white p-1.5 flex items-center justify-center hover:border-stone-900 transition"
                             >
-                              <div className="min-w-0">
-                                <p className="text-[10px] uppercase tracking-wider text-stone-500">
-                                  Missing: {slot}
-                                </p>
-                                <p className="text-xs font-medium truncate">{item.name}</p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => addToCanvas(item)}
-                                className="shrink-0 rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-stone-700"
-                              >
-                                + Add
-                              </button>
-                            </div>
+                              <img
+                                src={item.image_url}
+                                alt={item.name}
+                                className="h-full w-full object-contain"
+                              />
+                            </button>
                           ))
                         )}
                       </div>
@@ -6402,6 +6637,19 @@ export default function App() {
               </div>
             </div>
 
+            {(detailItem.source || detailItem.is_thrifted) && (
+              <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                <span>
+                  Source: <strong>{detailItem.source || "Unspecified"}</strong>
+                </span>
+                {detailItem.is_thrifted && (
+                  <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-[11px] font-medium">
+                    Thrifted
+                  </span>
+                )}
+              </div>
+            )}
+
             {setByItemId[detailItem.id] && (
               <div className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-2 text-xs flex items-center gap-2">
                 <Layers className="w-4 h-4 text-stone-600" />
@@ -6613,7 +6861,7 @@ export default function App() {
               </div>
 
               {/* Category pills */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 {[{ name: "All", emoji: "✨" }, ...CATEGORIES].map(({ name, emoji }) => (
                   <button
                     key={name}
@@ -6632,7 +6880,7 @@ export default function App() {
               </div>
 
               {/* Color family pill row (under category row) */}
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 <button
                   type="button"
                   onClick={() => setDrawerColorFilter("All")}
@@ -6662,9 +6910,9 @@ export default function App() {
               </div>
             </div>
 
-            <div className="space-y-2 overflow-y-auto flex-1">
+            <div className="grid grid-cols-3 gap-2 overflow-y-auto no-scrollbar flex-1 content-start">
               {filteredDrawerItems.length === 0 ? (
-                <p className="text-xs text-stone-400 text-center py-6">
+                <p className="col-span-3 text-xs text-stone-400 text-center py-6">
                   No matching pieces found
                 </p>
               ) : (
@@ -6673,58 +6921,36 @@ export default function App() {
                   const isPreviewing =
                     drawerMode === "swap" && previewSwapItemId === item.id;
                   return (
-                    <div
+                    <button
                       key={item.id}
-                      className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
+                      type="button"
+                      disabled={drawerMode === "add" && onCanvas}
+                      onClick={() =>
+                        drawerMode === "swap"
+                          ? setPreviewSwapItemId(item.id)
+                          : addToCanvas(item)
+                      }
+                      title={item.name}
+                      className={`relative aspect-square rounded-xl border p-1.5 flex items-center justify-center transition ${
                         isPreviewing
-                          ? "border-emerald-600 bg-emerald-50/50"
-                          : "border-stone-200"
+                          ? "border-emerald-600 ring-2 ring-emerald-600 bg-emerald-50/40"
+                          : onCanvas && drawerMode === "add"
+                          ? "border-stone-200 bg-stone-50 opacity-45 cursor-default"
+                          : "border-stone-200 bg-white hover:border-stone-900"
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        {item.image_url && (
-                          <img
-                            src={item.image_url}
-                            alt={item.name}
-                            className="h-12 w-12 rounded-md object-contain bg-stone-50 border border-stone-100 shrink-0"
-                          />
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-[10px] uppercase tracking-wider text-stone-500">
-                            {item.category}
-                          </p>
-                          <p className="text-sm font-medium truncate">{item.name}</p>
-                          <p className="text-xs text-stone-500">
-                            {item.color_name || item.color_family}
-                          </p>
-                        </div>
-                      </div>
-                      {drawerMode === "swap" ? (
-                        <button
-                          type="button"
-                          onClick={() => setPreviewSwapItemId(item.id)}
-                          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                            isPreviewing
-                              ? "bg-emerald-700 text-white"
-                              : "bg-stone-900 text-white hover:bg-stone-700"
-                          }`}
-                        >
-                          {isPreviewing ? "Previewing" : "Preview"}
-                        </button>
+                      {item.image_url ? (
+                        <img
+                          src={item.image_url}
+                          alt={item.name}
+                          className="h-full w-full object-contain"
+                        />
                       ) : (
-                        <button
-                          disabled={onCanvas}
-                          onClick={() => addToCanvas(item)}
-                          className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium ${
-                            onCanvas
-                              ? "bg-stone-100 text-stone-400 cursor-default"
-                              : "bg-stone-900 text-white hover:bg-stone-700"
-                          }`}
-                        >
-                          {onCanvas ? "Added" : "+ Add"}
-                        </button>
+                        <span className="text-[10px] text-stone-500 text-center leading-tight">
+                          {item.name}
+                        </span>
                       )}
-                    </div>
+                    </button>
                   );
                 })
               )}
