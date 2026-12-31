@@ -3754,7 +3754,7 @@ export default function App() {
                       <div>
                         <div className="flex items-center justify-between mb-1.5">
                           <label className="text-xs font-medium text-stone-600">Secondary colors (up to {MAX_SECONDARY_COLORS})</label>
-                          <span className="text-[11px] text-stone-400 tabular-nums">
+                          <span className="text-xs font-medium text-stone-600 tabular-nums">
                             {(itemForm.secondary_colors || []).length}/{MAX_SECONDARY_COLORS}
                           </span>
                         </div>
