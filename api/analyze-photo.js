@@ -1,11 +1,42 @@
+const VALID_CATEGORIES = [
+  "Tops",
+  "Bottoms",
+  "Dresses",
+  "Jumpsuits",
+  "Outerwear",
+  "Shoes",
+  "Bags",
+  "Glasses",
+  "Earrings",
+  "Jewelry",
+  "Miscellaneous",
+];
+
+const VALID_COLOR_FAMILIES = [
+  "White",
+  "Beige",
+  "Pink",
+  "Red",
+  "Orange",
+  "Yellow",
+  "Green",
+  "Blue",
+  "Purple",
+  "Brown",
+  "Gray",
+  "Black",
+  "Metallic",
+];
+
 const SINGLE_ITEM_PROMPT = `Analyze this fashion/clothing piece image and return ONLY a JSON object with these exact keys:
 - "name": concise, descriptive piece name in sentence case (e.g., "Silver metallic pleated mini skirt")
 - "category": MUST be one of: ["Tops", "Bottoms", "Dresses", "Jumpsuits", "Outerwear", "Shoes", "Bags", "Glasses", "Earrings", "Jewelry", "Miscellaneous"]
 - "color_family": MUST be one of: ["White", "Beige", "Pink", "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Brown", "Gray", "Black", "Metallic"] (map cream, ivory, ecru, oatmeal, sand to "Beige"; map silver, gold, bronze, chrome to "Metallic")
-- "color_name": specific, familiar fashion color name in sentence case (e.g., "Violet", "Espresso", "Pewter", "Plum", "Cream", "Burgundy"). Avoid overly ornate gemstone names.
+- "secondary_colors": array of 0 to 2 distinct additional color families from that exact same list (do NOT repeat "color_family" here; use for multi-color prints, trims, or accents)
+- "color_name": specific, familiar fashion color name in sentence case (e.g., "Lilac", "Violet", "Espresso", "Pewter", "Plum", "Cream", "Burgundy"). Avoid overly ornate gemstone names.
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
 - "aesthetics": array of 1 to 3 recognized fashion subcultures or style eras (e.g., ["Ancient Egypt", "1910s", "Edwardian", "1920s", "1930s", "1940s", "WWII", "Heritage", "Vintage", "Paperboy", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore"]). Do NOT use generic adjectives or vague labels like "Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", or "Cute".
-- "occasions": array of 0 to 3 matching tags chosen strictly from: ["Casual", "Dressy", "All day", "Comfy", "Layer-friendly", "Travel-friendly", "Compact-carry"]`;
+- "occasions": array of 0 to 4 matching tags chosen strictly from: ["Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry"]`;
 
 const OUTFIT_REFERENCE_PROMPT = `You are a fashion editor decomposing a reference outfit or collage photo for closet matching.
 Return ONLY valid JSON with this exact shape:
@@ -17,6 +48,7 @@ Return ONLY valid JSON with this exact shape:
     {
       "category": "Tops | Bottoms | Dresses | Jumpsuits | Outerwear | Shoes | Bags | Glasses | Earrings | Jewelry | Miscellaneous",
       "colorFamily": "Black | White | Gray | Beige | Brown | Red | Pink | Orange | Yellow | Green | Blue | Purple | Metallic",
+      "secondaryColors": ["0 to 2 additional color families from the same list"],
       "colorName": "short shade description",
       "query": "concise garment description"
     }
@@ -27,6 +59,54 @@ Rules:
 - Do NOT collapse the whole look into one jacket or item.
 - Prefer era/decade and subculture tags (e.g., Ancient Egypt, 1910s, Edwardian, 1920s, 1930s, 1940s, WWII, Heritage, Vintage, Paperboy, Indie sleaze, Whimsigoth) over generic defaults when visual cues support them.
 - Never invent items or categories that are not visible in the photo.`;
+
+function sanitizeColorFamily(raw) {
+  if (!raw || typeof raw !== "string") return "";
+  const hit = VALID_COLOR_FAMILIES.find((c) => c.toLowerCase() === raw.trim().toLowerCase());
+  return hit || "";
+}
+
+function normalizeAnalysisPayload(parsed, mode) {
+  if (!parsed || typeof parsed !== "object") return {};
+
+  if (mode === "outfit_reference") {
+    const pieces = Array.isArray(parsed.pieces)
+      ? parsed.pieces.map((p) => {
+          const primary = sanitizeColorFamily(p?.colorFamily || p?.color_family);
+          const secondaries = Array.from(
+            new Set(
+              (Array.isArray(p?.secondaryColors) ? p.secondaryColors : p?.secondary_colors || [])
+                .map(sanitizeColorFamily)
+                .filter((c) => c && c !== primary)
+            )
+          ).slice(0, 2);
+          return {
+            ...p,
+            category: VALID_CATEGORIES.includes(p?.category) ? p.category : "Tops",
+            colorFamily: primary,
+            secondaryColors: secondaries,
+          };
+        })
+      : [];
+    return { ...parsed, pieces };
+  }
+
+  const primary = sanitizeColorFamily(parsed.color_family);
+  const secondaryColors = Array.from(
+    new Set(
+      (Array.isArray(parsed.secondary_colors) ? parsed.secondary_colors : [])
+        .map(sanitizeColorFamily)
+        .filter((c) => c && c !== primary)
+    )
+  ).slice(0, 2);
+
+  return {
+    ...parsed,
+    category: VALID_CATEGORIES.includes(parsed.category) ? parsed.category : parsed.category,
+    color_family: primary || parsed.color_family,
+    secondary_colors: secondaryColors,
+  };
+}
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -40,13 +120,13 @@ export default async function handler(req, res) {
       .json({ error: "Missing GEMINI_API_KEY in Vercel environment variables" });
   }
 
-  const { imageUrl, mode = "single_item", tasteProfile = null } = req.body || {};
+  const { imageUrl, mode = "single_item", tasteProfile = null, paletteGuidance = "" } =
+    req.body || {};
   if (!imageUrl) {
     return res.status(400).json({ error: "Missing imageUrl" });
   }
 
   try {
-    // 1. Download the image and convert it to base64
     const imgRes = await fetch(imageUrl);
     if (!imgRes.ok) {
       return res.status(400).json({ error: "Could not read image from URL" });
@@ -55,14 +135,13 @@ export default async function handler(req, res) {
     const buffer = await imgRes.arrayBuffer();
     const base64Data = Buffer.from(buffer).toString("base64");
 
-    // 2. Pick the prompt based on mode
     const isOutfitRef = mode === "outfit_reference";
     const tasteNote = tasteProfile?.topAesthetics?.length
       ? `\nCloset context (use only when visually supported): ${tasteProfile.topAesthetics.join(", ")}.`
       : "";
-    const prompt = (isOutfitRef ? OUTFIT_REFERENCE_PROMPT : SINGLE_ITEM_PROMPT) + tasteNote;
+    const paletteNote = paletteGuidance ? `\nPalette guidance: ${paletteGuidance}` : "";
+    const prompt = (isOutfitRef ? OUTFIT_REFERENCE_PROMPT : SINGLE_ITEM_PROMPT) + tasteNote + paletteNote;
 
-    // 3. Ask Gemini to analyze the image and return strict JSON
     const geminiRes = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
       {
@@ -103,7 +182,7 @@ export default async function handler(req, res) {
     rawText = rawText.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
     const parsed = JSON.parse(rawText);
 
-    return res.status(200).json(parsed);
+    return res.status(200).json(normalizeAnalysisPayload(parsed, mode));
   } catch (err) {
     return res.status(500).json({ error: err.message || "Unexpected server error" });
   }
