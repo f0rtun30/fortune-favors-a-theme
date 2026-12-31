@@ -1550,7 +1550,7 @@ export default function App() {
   const [detailItem, setDetailItem] = useState(null);
   const [missingPopoverOutfitId, setMissingPopoverOutfitId] = useState(null);
 
-  const [gridCols, setGridCols] = useState(4);
+  const [gridCols, setGridCols] = useState(5);
   const [visibleCount, setVisibleCount] = useState(INFINITE_SCROLL_STEP);
   const loadMoreSentinelRef = useRef(null);
 
@@ -3949,7 +3949,7 @@ export default function App() {
   ];
 
   const todayIso = getLocalTodayIso();
-  const closetGridClass = gridCols === 4 ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3";
+  const closetGridClass = gridCols === 5 ? "grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-3";
   const trendCards = useMemo(() => [...customTrendCards, ...STARTER_TREND_CARDS], [customTrendCards]);
 
   const weeklyTrendMatches = useMemo(() => {
@@ -4204,7 +4204,7 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <div className="inline-flex rounded-full border border-stone-200 bg-white p-0.5">
                       <button type="button" onClick={() => setGridCols(3)} className={`p-1.5 rounded-full ${gridCols === 3 ? "bg-stone-900 text-white" : "text-stone-500"}`}><Columns3 className="w-3.5 h-3.5" /></button>
-                      <button type="button" onClick={() => setGridCols(4)} className={`p-1.5 rounded-full ${gridCols === 4 ? "bg-stone-900 text-white" : "text-stone-500"}`}><LayoutGrid className="w-3.5 h-3.5" /></button>
+                      <button type="button" onClick={() => setGridCols(5)} className={`p-1.5 rounded-full ${gridCols === 5 ? "bg-stone-900 text-white" : "text-stone-500"}`}><LayoutGrid className="w-3.5 h-3.5" /></button>
                     </div>
                     <SortDropdown sortBy={closetSortBy} sortDir={closetSortDir} onSelectSort={(k) => handleSortSelect(k, closetSortBy, closetSortDir, setClosetSortBy, setClosetSortDir)} />
                   </div>
