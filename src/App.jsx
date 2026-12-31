@@ -1695,6 +1695,9 @@ export default function App() {
   const [uploadQueue, setUploadQueue] = useState([]);
   const [queueIndex, setQueueIndex] = useState(0);
   const [showReviewSkippedPrompt, setShowReviewSkippedPrompt] = useState(false);
+  const [showExitQueueDialog, setShowExitQueueDialog] = useState(false);
+  const [pendingExitAction, setPendingExitAction] = useState(null);
+  const [exitingQueueSave, setExitingQueueSave] = useState(false);
 
   const activeAnalysisIdsRef = useRef(new Set());
   const queueRef = useRef([]);
@@ -1703,6 +1706,9 @@ export default function App() {
   queueIndexRef.current = queueIndex;
   const editingItemIdRef = useRef(null);
   editingItemIdRef.current = editingItemId;
+  const aiGeneratedFieldsRef = useRef(new Set());
+  aiGeneratedFieldsRef.current = aiGeneratedFields;
+  const refillAnalysisWindowRef = useRef(null);
 
   const [editingOutfitTitle, setEditingOutfitTitle] = useState(false);
   const [refQueue, setRefQueue] = useState([]);
@@ -2179,6 +2185,17 @@ export default function App() {
   };
 
   const switchTab = (tabId) => {
+    if (
+      activeTab === "closet" &&
+      isAddingPiece &&
+      !editingItemId &&
+      uploadQueue.length > 1 &&
+      uploadQueue.some((q) => q.status !== "saved")
+    ) {
+      setPendingExitAction({ type: "tab", tabId });
+      setShowExitQueueDialog(true);
+      return;
+    }
     setActiveTab(tabId);
     setIsAddingPiece(false);
     setOutfitView("list");
@@ -2195,6 +2212,9 @@ export default function App() {
     setUploadQueue([]);
     setQueueIndex(0);
     setShowReviewSkippedPrompt(false);
+    setShowExitQueueDialog(false);
+    setPendingExitAction(null);
+    setExitingQueueSave(false);
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
     setAestheticDraft("");
@@ -2211,6 +2231,9 @@ export default function App() {
     setUploadQueue([]);
     setQueueIndex(0);
     setShowReviewSkippedPrompt(false);
+    setShowExitQueueDialog(false);
+    setPendingExitAction(null);
+    setExitingQueueSave(false);
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
     setEditingItemId(item.id);
@@ -2395,31 +2418,47 @@ export default function App() {
     return { nextForm: next, nextAiFields };
   };
 
-  const runAutoFill = async (imageUrl, queueEntryId = null, force = false) => {
+  const runAutoFill = async (imageUrl, queueEntryId = null, force = false, managedByWorker = false) => {
     if (!imageUrl) return;
     setAutofillError("");
+    if (queueEntryId && force) {
+      setUploadQueue((prev) =>
+        prev.map((q) => (q.id === queueEntryId ? { ...q, analysisState: "running", error: "" } : q))
+      );
+    }
     try {
       setAnalyzing(true);
       const data = await analyzeItemPhoto(imageUrl, closetTasteProfile, { mode: "single_item" });
       if (queueEntryId) {
-        setUploadQueue((prev) =>
-          prev.map((q) => {
+        let updatedAiFields = null;
+        setUploadQueue((prev) => {
+          const next = prev.map((q) => {
             if (q.id !== queueEntryId) return q;
-            const { nextForm } = applyAnalysisToForm(data, q.form, {
+            const { nextForm, nextAiFields } = applyAnalysisToForm(data, q.form, {
               isReanalyze: force,
               aiFields: q.aiFields || new Set(),
             });
-            return { ...q, analysisState: "done", error: "", form: nextForm };
-          })
-        );
+            updatedAiFields = nextAiFields;
+            return { ...q, analysisState: "done", error: "", form: nextForm, aiFields: nextAiFields };
+          });
+          queueRef.current = next;
+          return next;
+        });
         if (queueRef.current[queueIndexRef.current]?.id === queueEntryId) {
-          setItemForm((prev) => applyAnalysisToForm(data, prev, { isReanalyze: force, aiFields: aiGeneratedFields }).nextForm);
+          setItemForm((prev) => {
+            const { nextForm, nextAiFields } = applyAnalysisToForm(data, prev, {
+              isReanalyze: force,
+              aiFields: aiGeneratedFieldsRef.current || updatedAiFields || new Set(),
+            });
+            setAiGeneratedFields(nextAiFields);
+            return nextForm;
+          });
         }
       } else {
         setItemForm((prev) => {
           const { nextForm, nextAiFields } = applyAnalysisToForm(data, prev, {
             isReanalyze: force,
-            aiFields: aiGeneratedFields,
+            aiFields: aiGeneratedFieldsRef.current,
           });
           setAiGeneratedFields(nextAiFields);
           return nextForm;
@@ -2427,13 +2466,20 @@ export default function App() {
       }
     } catch (err) {
       const msg = err.message || "Autofill failed";
-      setAutofillError(msg);
+      if (!queueEntryId || queueRef.current[queueIndexRef.current]?.id === queueEntryId) {
+        setAutofillError(msg);
+      }
       if (queueEntryId) {
-        setUploadQueue((prev) => prev.map((q) => (q.id === queueEntryId ? { ...q, analysisState: "error", error: msg } : q)));
+        setUploadQueue((prev) => {
+          const next = prev.map((q) => (q.id === queueEntryId ? { ...q, analysisState: "error", error: msg } : q));
+          queueRef.current = next;
+          return next;
+        });
       }
     } finally {
-      if (queueEntryId) activeAnalysisIdsRef.current.delete(queueEntryId);
-      setAnalyzing(false);
+      if (!managedByWorker) {
+        setAnalyzing(activeAnalysisIdsRef.current.size > 0);
+      }
     }
   };
 
@@ -2456,23 +2502,70 @@ export default function App() {
   };
 
   const analyzeQueueEntry = useCallback(async (entry) => {
-    if (!entry || entry.status === "saved") return;
+    if (!entry || entry.status === "saved" || activeAnalysisIdsRef.current.has(entry.id)) return;
     activeAnalysisIdsRef.current.add(entry.id);
-    setUploadQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, analysisState: "running", error: "" } : q)));
+    setAnalyzing(true);
+    setUploadQueue((prev) => {
+      const next = prev.map((q) => (q.id === entry.id ? { ...q, analysisState: "running", error: "" } : q));
+      queueRef.current = next;
+      return next;
+    });
     try {
       const rawUrl = entry.form.image_url || (await uploadToImageKit(entry.file));
-      setUploadQueue((prev) => prev.map((q) => (q.id === entry.id ? { ...q, form: { ...q.form, image_url: rawUrl } } : q)));
+      setUploadQueue((prev) => {
+        const next = prev.map((q) =>
+          q.id === entry.id ? { ...q, form: { ...q.form, image_url: rawUrl } } : q
+        );
+        queueRef.current = next;
+        return next;
+      });
       if (queueRef.current[queueIndexRef.current]?.id === entry.id) {
         setItemForm((prev) => ({ ...prev, image_url: rawUrl }));
       }
-      await runAutoFill(rawUrl, entry.id);
+      await runAutoFill(rawUrl, entry.id, false, true);
     } catch (err) {
+      const msg = "Upload failed: " + (err?.message || "Could not upload photo");
+      setUploadQueue((prev) => {
+        const next = prev.map((q) => (q.id === entry.id ? { ...q, analysisState: "error", error: msg } : q));
+        queueRef.current = next;
+        return next;
+      });
+      if (queueRef.current[queueIndexRef.current]?.id === entry.id) {
+        setAutofillError(msg);
+      }
+    } finally {
       activeAnalysisIdsRef.current.delete(entry.id);
-      setUploadQueue((prev) =>
-        prev.map((q) => (q.id === entry.id ? { ...q, analysisState: "error", error: "Upload failed: " + err.message } : q))
-      );
+      setAnalyzing(activeAnalysisIdsRef.current.size > 0);
+      refillAnalysisWindowRef.current?.(queueRef.current, queueIndexRef.current);
     }
   }, []);
+
+  const triggerRollingAnalysis = useCallback(
+    (queueSnapshot, startIdx) => {
+      const source = Array.isArray(queueSnapshot) && queueSnapshot.length > 0 ? queueSnapshot : queueRef.current;
+      if (!Array.isArray(source) || source.length === 0) return;
+
+      const safeStart = Math.max(0, Math.min(startIdx ?? queueIndexRef.current, source.length - 1));
+      const order = [];
+      for (let i = safeStart; i < source.length; i++) order.push(i);
+      for (let i = 0; i < safeStart; i++) order.push(i);
+
+      for (const idx of order) {
+        if (activeAnalysisIdsRef.current.size >= ROLLING_ANALYSIS_WINDOW) break;
+        const candidate = source[idx];
+        if (
+          candidate &&
+          candidate.status !== "saved" &&
+          candidate.analysisState === "idle" &&
+          !activeAnalysisIdsRef.current.has(candidate.id)
+        ) {
+          analyzeQueueEntry(candidate);
+        }
+      }
+    },
+    [analyzeQueueEntry]
+  );
+  refillAnalysisWindowRef.current = triggerRollingAnalysis;
 
   const processFilesIntoQueue = async (fileList) => {
     const allImages = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
@@ -2495,6 +2588,7 @@ export default function App() {
       fileName: file.name || `Photo ${idx + 1}`,
       status: "pending",
       analysisState: "idle",
+      savedItemId: null,
       error: "",
       aiFields: new Set(),
       form: { ...EMPTY_PIECE },
@@ -2507,7 +2601,7 @@ export default function App() {
     setQueueIndex(startIdx);
     setAiGeneratedFields(new Set());
     setItemForm(newEntries[0].form);
-    await analyzeQueueEntry(newEntries[0]);
+    triggerRollingAnalysis(merged, startIdx);
   };
 
   const queueThumbUrls = useMemo(() => {
@@ -2530,11 +2624,14 @@ export default function App() {
     };
   }, [queueThumbUrls]);
 
-  const selectQueueIndex = (nextIdx) => {
-    if (nextIdx < 0 || nextIdx >= uploadQueue.length) return;
-    const updated = uploadQueue.map((q, idx) =>
-      idx === queueIndex ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields) } : q
-    );
+  const selectQueueIndex = (nextIdx, overrideQueue = null) => {
+    const sourceQueue = overrideQueue || queueRef.current;
+    if (nextIdx < 0 || nextIdx >= sourceQueue.length) return;
+    const updated = overrideQueue
+      ? overrideQueue
+      : sourceQueue.map((q, idx) =>
+          idx === queueIndex ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields) } : q
+        );
     queueRef.current = updated;
     queueIndexRef.current = nextIdx;
     setUploadQueue(updated);
@@ -2543,10 +2640,10 @@ export default function App() {
     setItemForm(target.form);
     setAiGeneratedFields(new Set(target.aiFields || []));
     setAutofillError(target.error || "");
+    setFormError("");
+    setDuplicateWarningDismissed(false);
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
-    if (target.status !== "saved" && target.analysisState === "idle") {
-      analyzeQueueEntry(target);
-    }
+    triggerRollingAnalysis(updated, nextIdx);
   };
 
   const activeClosetPool = useMemo(
@@ -2567,12 +2664,63 @@ export default function App() {
   );
 
   const handleSkipQueueItem = () => {
-    const updated = uploadQueue.map((q, idx) => (idx === queueIndex ? { ...q, status: "skipped", form: itemForm } : q));
+    const updated = queueRef.current.map((q, idx) =>
+      idx === queueIndex ? { ...q, status: "skipped", form: itemForm, aiFields: new Set(aiGeneratedFields) } : q
+    );
     queueRef.current = updated;
     setUploadQueue(updated);
     const nextPending = updated.findIndex((q, idx) => idx > queueIndex && q.status === "pending");
-    if (nextPending !== -1) selectQueueIndex(nextPending);
+    if (nextPending !== -1) selectQueueIndex(nextPending, updated);
     else setShowReviewSkippedPrompt(true);
+  };
+
+  const handleQueueNext = async () => {
+    if (savingItem || uploading) return;
+    const currentEntry = queueRef.current[queueIndex];
+    if (!currentEntry) return;
+
+    setFormError("");
+    const { payload, error: validationError } = validateAndBuildItemPayload(itemForm);
+    if (validationError) {
+      setFormError(validationError);
+      return;
+    }
+
+    setSavingItem(true);
+    try {
+      const existingId = currentEntry.savedItemId || null;
+      const { data, error } = existingId
+        ? await supabase.from("items").update(payload).eq("id", existingId).select().single()
+        : await supabase.from("items").insert([payload]).select().single();
+      if (error) throw error;
+
+      setItems((prev) => (existingId ? prev.map((i) => (i.id === existingId ? data : i)) : [data, ...prev]));
+
+      const updated = queueRef.current.map((q, idx) =>
+        idx === queueIndex
+          ? {
+              ...q,
+              status: "saved",
+              savedItemId: data.id,
+              form: { ...itemForm },
+              aiFields: new Set(aiGeneratedFields),
+              error: "",
+            }
+          : q
+      );
+      queueRef.current = updated;
+      setUploadQueue(updated);
+
+      if (queueIndex < updated.length - 1) {
+        selectQueueIndex(queueIndex + 1, updated);
+      } else {
+        requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+      }
+    } catch (err) {
+      setFormError(err.message || "Could not save piece");
+    } finally {
+      setSavingItem(false);
+    }
   };
 
   const handleRemovePhoto = () => {
@@ -2625,6 +2773,11 @@ export default function App() {
   const exitQueueToCloset = () => {
     if (editingItemId && closetScrollRef.current !== null) shouldRestoreScrollRef.current = true;
     setShowReviewSkippedPrompt(false);
+    setShowExitQueueDialog(false);
+    setPendingExitAction(null);
+    setExitingQueueSave(false);
+    activeAnalysisIdsRef.current.clear();
+    setAnalyzing(false);
     setUploadQueue([]);
     setQueueIndex(0);
     setIsAddingPiece(false);
@@ -2632,6 +2785,99 @@ export default function App() {
     setAiGeneratedFields(new Set());
     setItemForm(EMPTY_PIECE);
   };
+
+  const performExitAction = (action) => {
+    exitQueueToCloset();
+    if (action?.type === "tab" && action.tabId) {
+      setActiveTab(action.tabId);
+      setOutfitView("list");
+      setIsPlanningTrip(false);
+      setFormError("");
+    }
+  };
+
+  const requestExitQueue = (action = { type: "closet" }) => {
+    if (!editingItemId && uploadQueue.length > 1 && uploadQueue.some((q) => q.status !== "saved")) {
+      setPendingExitAction(action);
+      setShowExitQueueDialog(true);
+      return;
+    }
+    performExitAction(action);
+  };
+
+  const handleSaveAndExitQueue = async () => {
+    if (exitingQueueSave) return;
+    setExitingQueueSave(true);
+    setFormError("");
+
+    const snapshot = queueRef.current.map((q, idx) =>
+      idx === queueIndex ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields) } : q
+    );
+
+    const savedRecords = [];
+    let savedCount = 0;
+
+    try {
+      for (let i = 0; i < snapshot.length; i++) {
+        const entry = snapshot[i];
+        // Skip untouched already-saved items; always upsert unsaved valid items and the active item if valid.
+        if (entry.status === "saved" && i !== queueIndex) continue;
+        const { payload, error: validationError } = validateAndBuildItemPayload(entry.form);
+        if (validationError) continue; // Drop incomplete items per handoff spec
+
+        const existingId = entry.savedItemId || null;
+        const { data, error } = existingId
+          ? await supabase.from("items").update(payload).eq("id", existingId).select().single()
+          : await supabase.from("items").insert([payload]).select().single();
+        if (error) throw error;
+        savedRecords.push({ data, isUpdate: Boolean(existingId) });
+        if (!existingId || entry.status !== "saved") savedCount += 1;
+      }
+
+      if (savedRecords.length > 0) {
+        setItems((prev) => {
+          let next = [...prev];
+          savedRecords.forEach(({ data, isUpdate }) => {
+            if (isUpdate) next = next.map((item) => (item.id === data.id ? data : item));
+            else next = [data, ...next];
+          });
+          return next;
+        });
+      }
+
+      if (savedCount > 0) {
+        setExportToast(`Saved ${savedCount} piece${savedCount === 1 ? "" : "s"}`);
+      }
+
+      performExitAction(pendingExitAction || { type: "closet" });
+    } catch (err) {
+      setFormError(err.message || "Could not save queue items before exiting");
+      setShowExitQueueDialog(false);
+      setExitingQueueSave(false);
+    }
+  };
+
+  const exitQueueStats = useMemo(() => {
+    const snapshot = uploadQueue.map((q, idx) => (idx === queueIndex ? { ...q, form: itemForm } : q));
+    let readyToSave = 0;
+    let incomplete = 0;
+    let alreadySaved = 0;
+    snapshot.forEach((entry, idx) => {
+      if (entry.status === "saved" && idx !== queueIndex) {
+        alreadySaved += 1;
+        return;
+      }
+      const { error } = validateAndBuildItemPayload(entry.form);
+      if (entry.status === "saved") {
+        alreadySaved += 1;
+      } else if (error) {
+        incomplete += 1;
+      } else {
+        readyToSave += 1;
+      }
+    });
+    return { readyToSave, incomplete, alreadySaved };
+  }, [uploadQueue, queueIndex, itemForm]);
 
   const saveCurrentItemRecord = async ({ stayOpen = false } = {}) => {
     setFormError("");
@@ -2659,19 +2905,34 @@ export default function App() {
         return true;
       }
 
-      const { data, error } = await supabase.from("items").insert([payload]).select().single();
+      const currentQueueEntry = uploadQueue.length > 0 ? queueRef.current[queueIndex] : null;
+      const existingQueueId = currentQueueEntry?.savedItemId || null;
+
+      const { data, error } = existingQueueId
+        ? await supabase.from("items").update(payload).eq("id", existingQueueId).select().single()
+        : await supabase.from("items").insert([payload]).select().single();
       if (error) throw error;
-      setItems((prev) => [data, ...prev]);
+
+      setItems((prev) => (existingQueueId ? prev.map((i) => (i.id === existingQueueId ? data : i)) : [data, ...prev]));
 
       if (uploadQueue.length > 0) {
-        const updated = uploadQueue.map((q, idx) =>
-          idx === queueIndex ? { ...q, status: "saved", form: itemForm } : q
+        const updated = queueRef.current.map((q, idx) =>
+          idx === queueIndex
+            ? {
+                ...q,
+                status: "saved",
+                savedItemId: data.id,
+                form: { ...itemForm },
+                aiFields: new Set(aiGeneratedFields),
+                error: "",
+              }
+            : q
         );
         queueRef.current = updated;
         setUploadQueue(updated);
         const nextPending = updated.findIndex((q, idx) => idx > queueIndex && q.status === "pending");
         if (nextPending !== -1) {
-          selectQueueIndex(nextPending);
+          selectQueueIndex(nextPending, updated);
         } else if (updated.some((q) => q.status === "skipped")) {
           setShowReviewSkippedPrompt(true);
         } else {
@@ -3802,7 +4063,7 @@ export default function App() {
         {activeTab === "closet" && isAddingPiece && (
           <div className="text-left w-full space-y-4">
             <div className="flex items-center justify-between">
-              <button type="button" onClick={exitQueueToCloset} className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900">
+              <button type="button" onClick={() => requestExitQueue({ type: "closet" })} className="inline-flex items-center gap-1.5 text-sm font-medium text-stone-600 hover:text-stone-900">
                 <ArrowLeft className="w-4 h-4" />
                 Back to closet
               </button>
@@ -3818,17 +4079,24 @@ export default function App() {
             </div>
 
             <form onSubmit={handleSaveItem} className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
-              {uploadQueue.length > 1 && (
-                <div className="pb-4 border-b border-stone-200/80 space-y-2">
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-2">
+              {uploadQueue.length > 1 && (() => {
+                const activeAnalyzingCount = uploadQueue.filter((q) => q.analysisState === "running").length;
+                const currentIsRunning = uploadQueue[queueIndex]?.analysisState === "running";
+                return (
+                <div className="pb-4 border-b border-stone-200/80 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium tabular-nums">
                         Upload queue · {queueIndex + 1} of {uploadQueue.length}
                       </span>
-                      {uploadQueue[queueIndex]?.analysisState === "running" && (
+                      {(currentIsRunning || activeAnalyzingCount > 0) && (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-2.5 py-1 text-[11px] font-medium text-stone-600">
                           <span className="h-1.5 w-1.5 rounded-full bg-stone-500 animate-pulse" />
-                          Analyzing details…
+                          {currentIsRunning
+                            ? activeAnalyzingCount > 1
+                              ? `Analyzing details… (${activeAnalyzingCount}/${ROLLING_ANALYSIS_WINDOW} active)`
+                              : "Analyzing details…"
+                            : `Pre-analyzing ${activeAnalyzingCount} upcoming…`}
                         </span>
                       )}
                     </div>
@@ -3846,41 +4114,85 @@ export default function App() {
                     {uploadQueue.map((entry, idx) => {
                       const isCurrent = idx === queueIndex;
                       const thumb = queueThumbUrls[entry.id];
+                      const dotColor =
+                        entry.status === "saved"
+                          ? BRAND_COLORS.owned
+                          : entry.status === "skipped"
+                            ? "#f59e0b"
+                            : entry.analysisState === "done"
+                              ? "#0ea5e9"
+                              : entry.analysisState === "error"
+                                ? BRAND_COLORS.warmAlert
+                                : "#a8a29e";
+                      const dotTitle =
+                        entry.status === "saved"
+                          ? "Added to closet"
+                          : entry.status === "skipped"
+                            ? "Skipped"
+                            : entry.analysisState === "done"
+                              ? "Analyzed & ready"
+                              : entry.analysisState === "running"
+                                ? "Analyzing…"
+                                : entry.analysisState === "error"
+                                  ? "Analysis error"
+                                  : "Queued";
                       return (
                         <button
                           key={entry.id}
                           type="button"
                           onClick={() => selectQueueIndex(idx)}
-                          className={`relative shrink-0 h-16 w-16 rounded-xl bg-stone-50 p-1 overflow-hidden transition ${
+                          className={`relative shrink-0 h-16 w-16 rounded-xl bg-stone-50 p-1 transition ${
                             isCurrent
                               ? "border-2 border-stone-900"
                               : "border border-stone-200 hover:border-stone-400"
                           }`}
-                          title={entry.fileName}
+                          title={`${entry.fileName} — ${dotTitle}`}
                         >
-                          {thumb ? (
-                            <img src={thumb} alt={entry.fileName} className="h-full w-full object-contain" />
-                          ) : (
-                            <span className="text-[10px] text-stone-400">{idx + 1}</span>
-                          )}
-                          {entry.status === "saved" && (
-                            <span
-                              className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full bg-emerald-600 ring-2 ring-white"
-                              title="Saved"
-                            />
-                          )}
-                          {entry.status === "skipped" && (
-                            <span
-                              className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white"
-                              title="Skipped"
-                            />
-                          )}
+                          <div className="h-full w-full overflow-hidden rounded-lg flex items-center justify-center">
+                            {thumb ? (
+                              <img src={thumb} alt={entry.fileName} className="h-full w-full object-contain" />
+                            ) : (
+                              <span className="text-[10px] text-stone-400">{idx + 1}</span>
+                            )}
+                          </div>
+                          <span
+                            className={`absolute bottom-0.5 right-0.5 z-10 h-3 w-3 rounded-full ring-2 ring-white shadow-sm ${
+                              entry.status !== "saved" && entry.status !== "skipped" && entry.analysisState === "running"
+                                ? "animate-pulse"
+                                : ""
+                            }`}
+                            style={{ backgroundColor: dotColor }}
+                            title={dotTitle}
+                          />
                         </button>
                       );
                     })}
                   </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-stone-500">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: BRAND_COLORS.owned }} />
+                      Added
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-amber-500" />
+                      Skipped
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-sky-500" />
+                      Ready
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full bg-stone-400" />
+                      Queued
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: BRAND_COLORS.warmAlert }} />
+                      Error
+                    </span>
+                  </div>
                 </div>
-              )}
+                );
+              })()}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div
@@ -4159,7 +4471,7 @@ export default function App() {
                     <div className="grid grid-cols-3 gap-2 pt-3 border-t border-stone-200/80 text-xs">
                       <button
                         type="button"
-                        disabled={queueIndex === 0}
+                        disabled={queueIndex === 0 || savingItem || uploading}
                         onClick={() => selectQueueIndex(queueIndex - 1)}
                         className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
                       >
@@ -4168,18 +4480,19 @@ export default function App() {
                       </button>
                       <button
                         type="button"
+                        disabled={savingItem || uploading}
                         onClick={handleSkipQueueItem}
-                        className="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50"
+                        className="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
                       >
                         Skip
                       </button>
                       <button
                         type="button"
-                        disabled={queueIndex >= uploadQueue.length - 1}
-                        onClick={() => selectQueueIndex(queueIndex + 1)}
+                        disabled={queueIndex >= uploadQueue.length - 1 || savingItem || uploading}
+                        onClick={handleQueueNext}
                         className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
                       >
-                        <span>Next</span>
+                        <span>{savingItem ? "Saving…" : "Next"}</span>
                         <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                       </button>
                     </div>
@@ -5041,6 +5354,79 @@ export default function App() {
             <div className="flex items-center justify-end gap-2">
               <button type="button" onClick={exitQueueToCloset} className="rounded-lg border px-4 py-2 text-xs">Back to closet</button>
               <button type="button" onClick={() => { const idx = uploadQueue.findIndex((q) => q.status === "skipped"); setShowReviewSkippedPrompt(false); if (idx !== -1) selectQueueIndex(idx); }} className="rounded-lg bg-stone-900 text-white px-4 py-2 text-xs">Revisit skipped pieces?</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EXIT QUEUE MODAL */}
+      {showExitQueueDialog && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => {
+            if (exitingQueueSave) return;
+            setShowExitQueueDialog(false);
+            setPendingExitAction(null);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl text-left space-y-4"
+          >
+            <div className="space-y-1.5">
+              <h3 className="text-base font-semibold text-stone-900">Exit upload queue?</h3>
+              <p className="text-xs leading-relaxed text-stone-600">
+                Save valid pieces before leaving, or discard unsaved progress. Incomplete items will be dropped.
+              </p>
+              <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-medium">
+                {exitQueueStats.alreadySaved > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-stone-700">
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: BRAND_COLORS.owned }} />
+                    {exitQueueStats.alreadySaved} already saved
+                  </span>
+                )}
+                {exitQueueStats.readyToSave > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-sky-700">
+                    <span className="h-2 w-2 rounded-full bg-sky-500" />
+                    {exitQueueStats.readyToSave} ready to save
+                  </span>
+                )}
+                {exitQueueStats.incomplete > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-stone-600">
+                    <span className="h-2 w-2 rounded-full bg-stone-400" />
+                    {exitQueueStats.incomplete} incomplete (will drop)
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={exitingQueueSave}
+                onClick={() => {
+                  setShowExitQueueDialog(false);
+                  setPendingExitAction(null);
+                }}
+                className="rounded-lg border border-stone-200 px-3.5 py-2 text-xs font-medium text-stone-600 hover:bg-stone-50 disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={exitingQueueSave}
+                onClick={() => performExitAction(pendingExitAction || { type: "closet" })}
+                className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+              >
+                Exit without saving
+              </button>
+              <button
+                type="button"
+                disabled={exitingQueueSave}
+                onClick={handleSaveAndExitQueue}
+                className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-400"
+              >
+                {exitingQueueSave ? "Saving…" : "Save and exit"}
+              </button>
             </div>
           </div>
         </div>
