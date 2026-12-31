@@ -3600,28 +3600,6 @@ export default function App() {
                     {skippedEntries.length > 0 && <button type="button" onClick={() => setShowReviewSkippedPrompt(true)} className="rounded-full bg-amber-600 text-white px-3 py-1">Revisit skipped pieces? ({skippedEntries.length})</button>}
                   </div>
                 </div>
-              ) : editingItemId && editNavIndex !== -1 ? (
-                <div className="flex items-center justify-between pb-4 border-b border-stone-100 text-xs">
-                  <button
-                    type="button"
-                    disabled={savingItem || editNavIndex <= 0}
-                    onClick={() => stepEditPiece(-1)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    Previous piece
-                  </button>
-                  <span className="text-stone-500 tabular-nums">{editNavIndex + 1} of {activeClosetPool.length}</span>
-                  <button
-                    type="button"
-                    disabled={savingItem || editNavIndex >= activeClosetPool.length - 1}
-                    onClick={() => stepEditPiece(1)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40"
-                  >
-                    Next piece
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
               ) : null}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -3869,6 +3847,29 @@ export default function App() {
                   <button type="submit" disabled={savingItem || uploading} className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300">
                     {savingItem ? "Saving" : editingItemId ? "Save changes" : "Add to closet"}
                   </button>
+                  {editingItemId && editNavIndex !== -1 && uploadQueue.length <= 1 && (
+                    <div className="flex items-center justify-between pt-4 border-t border-stone-200/80 text-xs">
+                      <button
+                        type="button"
+                        disabled={savingItem || editNavIndex <= 0}
+                        onClick={() => stepEditPiece(-1)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        Previous piece
+                      </button>
+                      <span className="text-stone-500 tabular-nums">{editNavIndex + 1} of {activeClosetPool.length}</span>
+                      <button
+                        type="button"
+                        disabled={savingItem || editNavIndex >= activeClosetPool.length - 1}
+                        onClick={() => stepEditPiece(1)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40"
+                      >
+                        Next piece
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </form>
