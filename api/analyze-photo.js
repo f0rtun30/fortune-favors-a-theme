@@ -66,6 +66,7 @@ const SINGLE_ITEM_PROMPT = `Analyze this fashion/clothing piece image and return
   * Do NOT use "Y2K" for 1950s–1970s/Retro silhouettes or "Whimsigoth" for crisp white/light pieces unless dark, celestial, or gothic cues are actually present.
   * Do NOT default berets, cloches, or pillbox hats to "Paperboy" when "1960s", "Mod", or "Retro" fits better.
   * Avoid vague adjectives like "Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", or "Cute".
+  * Do NOT use "Indie sleaze" as a generic catch-all for textured, rumpled, distressed, or casual pieces—reserve it only for unmistakably late-2000s/early-2010s party-grunge cues (e.g., shutter shades, slouchy skinny silhouettes, heavy flash/grunge styling).
 - "occasions": array of 0 to 4 matching tags chosen strictly from: ["Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry"]`;
 
 const OUTFIT_REFERENCE_PROMPT = `You are a fashion editor decomposing a reference outfit or collage photo for closet matching.
@@ -90,6 +91,7 @@ Rules:
 - Apply era tags REGARDLESS of whether the pieces are modern recreations: use "Vintage" for pre-1950s eras (1910s–1940s, Edwardian, WWII), "Retro" for mid-century/1950s–1970s vibes, and "Antique" only for pre-1900 cues.
 - Never put occasion or practicality tags (such as Casual, Dressy, Comfy, Layer-friendly, Compact-carry) in "aesthetics", and do not force "Y2K" or "Whimsigoth" onto retro/mid-century looks.
 - Never invent items or categories that are not visible in the photo.`;
+- Do NOT default to "Indie sleaze" unless clear late-2000s/early-2010s party-grunge cues are present; prefer era/decade tags ("Vintage", "Retro", "1950s", "1960s", etc.) when those fit better.
 
 function sanitizeColorFamily(raw) {
   if (!raw || typeof raw !== "string") return "";
