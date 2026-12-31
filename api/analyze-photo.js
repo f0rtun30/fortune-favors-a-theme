@@ -90,8 +90,8 @@ Rules:
 - Do NOT collapse the whole look into one jacket or item.
 - Apply era tags REGARDLESS of whether the pieces are modern recreations: use "Vintage" for pre-1950s eras (1910s–1940s, Edwardian, WWII), "Retro" for mid-century/1950s–1970s vibes, and "Antique" only for pre-1900 cues.
 - Never put occasion or practicality tags (such as Casual, Dressy, Comfy, Layer-friendly, Compact-carry) in "aesthetics", and do not force "Y2K" or "Whimsigoth" onto retro/mid-century looks.
-- Never invent items or categories that are not visible in the photo.`;
-- Do NOT default to "Indie sleaze" unless clear late-2000s/early-2010s party-grunge cues are present; prefer era/decade tags ("Vintage", "Retro", "1950s", "1960s", etc.) when those fit better.
+- Never invent items or categories that are not visible in the photo.
+- Do NOT default to "Indie sleaze" unless clear late-2000s/early-2010s party-grunge cues are present; prefer era/decade tags ("Vintage", "Retro", "1950s", "1960s", etc.) when those fit better.`;
 
 function sanitizeColorFamily(raw) {
   if (!raw || typeof raw !== "string") return "";
@@ -171,7 +171,7 @@ export default async function handler(req, res) {
   if (!apiKey) {
     return res
       .status(500)
-      .json({ error: "Missing GEMINI_API_KEY in Vercel environment variables" });
+      .json({ error: "Missing GEMINI_API_KEY on server" });
   }
 
   const { imageUrl, mode = "single_item", tasteProfile = null, paletteGuidance = "" } =

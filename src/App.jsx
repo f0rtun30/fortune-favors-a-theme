@@ -3842,17 +3842,6 @@ export default function App() {
                       </button>
                     )}
                   </div>
-                  
-                    {skippedEntries.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowReviewSkippedPrompt(true)}
-                        className="rounded-full bg-amber-600 text-white px-3 py-1"
-                      >
-                        Revisit skipped pieces? ({skippedEntries.length})
-                      </button>
-                    )}
-                  </div>
                   <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar p-1">
                     {uploadQueue.map((entry, idx) => {
                       const isCurrent = idx === queueIndex;
