@@ -48,6 +48,7 @@ const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
 const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
 const WEEKLY_TREND_MS = 7 * 24 * 60 * 60 * 1000;
 const BULK_MAX_FILES = 30;
+const ROLLING_ANALYSIS_WINDOW = 3;
 const INFINITE_SCROLL_STEP = 12;
 
 const BRAND_COLORS = {
@@ -219,7 +220,6 @@ const DEFAULT_WEEKLY_TRENDS = [
   },
 ];
 
-// Era, subculture, and vintage synonym groups for exact/partial/era overlap matching
 const AESTHETIC_SYNONYM_GROUPS = [
   ["paperboy", "newsboy", "1930s", "1940s", "wwii", "vintage", "heritage", "tailored"],
   ["edwardian", "1910s", "victorian", "heritage", "vintage", "antique"],
@@ -466,7 +466,6 @@ function matchDetectedPiecesToCloset(detectedPieces, aesthetics, closetItems) {
         const total = aesOverlap * 3 + tokenHits * 1.5 + colorBonus;
         return { item, aesOverlap, total };
       })
-      // Require category + aesthetic/era overlap (no off-vibe/color-only fallbacks)
       .filter((entry) => entry.aesOverlap > 0)
       .sort((a, b) => b.total - a.total)
       .slice(0, 5);
@@ -634,7 +633,6 @@ const CITY_SUGGESTIONS = [
   "London, United Kingdom", "Paris, France", "Tokyo, Japan", "Rome, Italy",
 ];
 
-// Intentional alternating tilts hashed by item id + offset
 const INTENTIONAL_TILTS = [-9, 7, -4, 10, -6, 5, -11, 8, -3, 9];
 
 function hashString(str) {
@@ -922,23 +920,7 @@ const COLOR_FAMILY_DATA = [
   { name: "Metallic", shades: ["#d4d4d8", "#eab308", "#b45309"], isMetallic: true },
 ];
 
-const UNDERTONE_OPTIONS = [
-  { label: "Cool", hex: "#38bdf8" },
-  { label: "Warm", hex: BRAND_COLORS.warmAlert },
-  { label: "Neutral", hex: "#a8a29e" },
-];
-
-const ITEM_STATUS_OPTIONS = [
-  { label: "Owned", emoji: "✅", hex: BRAND_COLORS.owned },
-  { label: "Purchased", emoji: "🛍️", hex: BRAND_COLORS.purchased },
-  { label: "Wishlist", emoji: "💜", hex: BRAND_COLORS.wishlist },
-];
-
-const OUTFIT_STATUS_OPTIONS = [
-  { label: "Completed", hex: BRAND_COLORS.owned },
-  { label: "In progress", hex: BRAND_COLORS.purchased },
-  { label: "On hold", hex: BRAND_COLORS.warmAlert },
-];
+const OUTFIT_STATUS_HEX_FALLBACK = "#a8a29e";
 
 const OCCASION_OPTIONS = [
   "Casual", "Day-to-night", "Dressy", "Date night", "Office", "Night out", "Vacation", "Errands",
@@ -961,14 +943,10 @@ function pickWordplayTitles(canvasItems, aesthetics = []) {
   const hay = [...aesthetics, ...canvasItems.flatMap((i) => i.aesthetics || [])]
     .join(" ")
     .toLowerCase();
-  const pool = /ballet|barre|pointe/.test(hay)
-    ? WORDPLAY_TITLE_POOLS.ballet
-    : /19|wwii|edward|vintage|heritage|paperboy|egypt/.test(hay)
-    ? WORDPLAY_TITLE_POOLS.vintage
-    : /evening|night|goth|sleaze/.test(hay)
-    ? WORDPLAY_TITLE_POOLS.evening
-    : WORDPLAY_TITLE_POOLS.general;
-  return pool;
+  if (/ballet|barre|pointe/.test(hay)) return WORDPLAY_TITLE_POOLS.ballet;
+  if (/19|wwii|edward|vintage|heritage|paperboy|egypt/.test(hay)) return WORDPLAY_TITLE_POOLS.vintage;
+  if (/evening|night|goth|sleaze/.test(hay)) return WORDPLAY_TITLE_POOLS.evening;
+  return WORDPLAY_TITLE_POOLS.general;
 }
 
 const EMPTY_PIECE = {
@@ -1315,7 +1293,9 @@ export default function App() {
   const [canvasHistory, setCanvasHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
 
+  // Collapsible edge-handled drawer state
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerCollapsed, setDrawerCollapsed] = useState(false);
   const [drawerMode, setDrawerMode] = useState("add");
   const [swapTargetId, setSwapTargetId] = useState(null);
   const [previewSwapItemId, setPreviewSwapItemId] = useState(null);
@@ -2347,7 +2327,6 @@ export default function App() {
     [canvasItems, refAesthetics]
   );
 
-  // 1 per category except Jewelry and Miscellaneous (Earrings capped at 1)
   const suggestedPieces = useMemo(() => {
     if (!canvasItems.length) return [];
     const candidateCats = Array.from(new Set([...missingOutfitChecklist, ...EXTRA_SUGGESTION_CATEGORIES])).filter(
@@ -2553,6 +2532,7 @@ export default function App() {
     setPreviewSwapItemId(null);
     setDrawerCategory(preselectCategory);
     setDrawerColorFilter("All");
+    setDrawerCollapsed(false);
     setDrawerOpen(true);
   };
 
@@ -2562,6 +2542,7 @@ export default function App() {
     setPreviewSwapItemId(null);
     setDrawerCategory(targetItem.category || "All");
     setDrawerColorFilter("All");
+    setDrawerCollapsed(false);
     setDrawerOpen(true);
   };
 
@@ -2579,8 +2560,14 @@ export default function App() {
     setSelectedCanvasIds([replacement.id]);
     setPreviewSwapItemId(null);
     setSwapTargetId(null);
+    setDrawerCollapsed(false);
     setDrawerOpen(false);
     pushHistory(nextItems, nextLayouts);
+  };
+
+  const closeDrawer = () => {
+    setDrawerOpen(false);
+    setDrawerCollapsed(false);
   };
 
   const removeFromCanvas = useCallback(
@@ -2716,7 +2703,7 @@ export default function App() {
   }, [items, archivedSet, isItemDeleted, weeklyTrends, trendTierFilter]);
 
   return (
-    <div className="min-h-screen w-full bg-stone-50 text-stone-900 font-sans pb-24">
+    <div className="min-h-screen w-full overflow-x-clip bg-stone-50 text-stone-900 font-sans pb-24">
       <header className="sticky top-0 z-30 w-full border-b border-stone-200 bg-white/95 backdrop-blur">
         <div className="w-full px-3 sm:px-4 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4">
           <button onClick={() => switchTab("closet")} className="text-left group shrink-0">
@@ -2901,7 +2888,7 @@ export default function App() {
                         const isDeleted = isItemDeleted(item);
                         const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
                         return (
-                          <div key={item.id} className={`rounded-2xl border bg-white p-3 shadow-sm text-left flex flex-col ${isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200"}`}>
+                          <div key={item.id} className={`rounded-2xl border bg-white p-3 shadow-sm text-left flex flex-col min-w-0 ${isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200"}`}>
                             <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
                               <div className="absolute top-2.5 left-2.5 z-10">
                                 <CardCheckbox checked={isChecked} label={`Select ${item.name}`} onChange={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))} />
@@ -2910,13 +2897,11 @@ export default function App() {
                                 <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
                               </button>
                             </div>
-                            {aes.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-2.5">
-                                {aes.map((a) => (
-                                  <span key={a} className="text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">{a}</span>
-                                ))}
-                              </div>
-                            )}
+                            <div className="flex items-center gap-1 mt-2.5 overflow-x-auto no-scrollbar min-h-[24px]">
+                              {aes.map((a) => (
+                                <span key={a} className="shrink-0 whitespace-nowrap text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">{a}</span>
+                              ))}
+                            </div>
                             <div className="mt-2 flex items-center gap-1.5 text-xs text-stone-500">
                               <ColorDot hex={ITEM_STATUS_HEX[item.status] || BRAND_COLORS.owned} />
                               <span>{item.status || "Owned"}</span>
@@ -3043,8 +3028,8 @@ export default function App() {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Aesthetics and eras *</label>
-                      <input type="text" placeholder="Type tag (e.g. 1930s, Paperboy) and press enter" value={aestheticDraft} onChange={(e) => setAestheticDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAestheticTag(aestheticDraft); } }} className="w-full rounded-lg border px-3 py-2 text-sm" />
+                      <label className="block text-xs font-medium text-stone-600 mb-1">Aesthetics *</label>
+                      <input type="text" placeholder="Type an aesthetic and press enter" value={aestheticDraft} onChange={(e) => setAestheticDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAestheticTag(aestheticDraft); } }} className="w-full rounded-lg border px-3 py-2 text-sm" />
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         {itemForm.aesthetics.map((tag) => (
                           <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs">
@@ -3197,7 +3182,7 @@ export default function App() {
                         <div key={outfit.id} className="rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col gap-3">
                           <div className="flex items-center justify-between">
                             <span className="inline-flex items-center gap-1.5 text-xs text-stone-600">
-                              <ColorDot hex={OUTFIT_STATUS_HEX[outfit.status] || "#a8a29e"} />
+                              <ColorDot hex={OUTFIT_STATUS_HEX[outfit.status] || OUTFIT_STATUS_HEX_FALLBACK} />
                               {linkedPieces.length} pieces · {outfit.status}
                             </span>
                             <div className="flex items-center gap-0.5">
@@ -3214,7 +3199,7 @@ export default function App() {
                           </div>
                           <h3 className="text-base font-medium">{outfit.name}</h3>
                           {linkedPieces.length > 0 && (
-                            <div className="mt-auto flex items-center gap-2 overflow-x-auto pt-2 border-t border-stone-100">
+                            <div className="mt-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-stone-100">
                               {linkedPieces.map((piece) => (
                                 <img key={piece.id} src={piece.image_url} alt={piece.name} className="h-12 w-12 rounded-lg border bg-stone-50 object-contain p-0.5 shrink-0" />
                               ))}
@@ -3324,7 +3309,7 @@ export default function App() {
                         </div>
                         <input
                           type="text"
-                          placeholder="Add aesthetic or era (e.g. 1930s, Paperboy) and press enter"
+                          placeholder="Type an aesthetic and press enter"
                           value={refAestheticDraft}
                           onChange={(e) => setRefAestheticDraft(e.target.value)}
                           onKeyDown={(e) => {
@@ -3797,28 +3782,62 @@ export default function App() {
               <option value="In progress">In progress</option>
               <option value="On hold">On hold</option>
             </select>
-            <input type="text" placeholder="Add aesthetic and press enter" value={editOutfitAestheticDraft} onChange={(e) => setEditOutfitAestheticDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const c = editOutfitAestheticDraft.trim(); if (c) setEditOutfitForm((p) => ({ ...p, aesthetics: [...p.aesthetics, c] })); setEditOutfitAestheticDraft(""); } }} className="w-full rounded-lg border px-3 py-2 text-sm" />
+            <input type="text" placeholder="Type an aesthetic and press enter" value={editOutfitAestheticDraft} onChange={(e) => setEditOutfitAestheticDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const c = editOutfitAestheticDraft.trim(); if (c) setEditOutfitForm((p) => ({ ...p, aesthetics: [...p.aesthetics, c] })); setEditOutfitAestheticDraft(""); } }} className="w-full rounded-lg border px-3 py-2 text-sm" />
             <button type="submit" disabled={savingEditedOutfit} className="w-full rounded-lg bg-stone-900 text-white py-2.5 text-sm font-medium">Save changes</button>
           </form>
         </div>
       )}
 
-      {/* ADD / SWAP DRAWER */}
-      {drawerOpen && (
+      {/* COLLAPSIBLE ADD / SWAP DRAWER WITH CENTER EDGE HANDLE */}
+      {drawerOpen && drawerCollapsed && (
+        <button
+          type="button"
+          onClick={() => setDrawerCollapsed(false)}
+          title="Open drawer"
+          aria-label="Open drawer"
+          className="fixed right-0 top-1/2 -translate-y-1/2 z-50 flex items-center justify-center h-12 w-8 rounded-l-xl border border-r-0 border-stone-300 bg-white text-stone-800 shadow-lg hover:bg-stone-50 transition"
+        >
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+      )}
+
+      {drawerOpen && !drawerCollapsed && (
         <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
-          <div className="w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
+          <div className="relative w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
+            <button
+              type="button"
+              onClick={() => setDrawerCollapsed(true)}
+              title="Collapse drawer"
+              aria-label="Collapse drawer"
+              className="hidden sm:flex items-center justify-center absolute -left-7 top-1/2 -translate-y-1/2 h-12 w-7 rounded-l-xl border border-r-0 border-stone-300 bg-white text-stone-700 shadow-md hover:bg-stone-50 transition"
+            >
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+
             <div className="flex items-center justify-between border-b pb-3 mb-3">
               <h3 className="text-base font-medium">{drawerMode === "swap" ? "Swap piece" : "Add pieces"}</h3>
-              <button type="button" onClick={() => setDrawerOpen(false)}><X className="w-5 h-5" /></button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setDrawerCollapsed(true)}
+                  className="sm:hidden rounded-full p-1 hover:bg-stone-100"
+                  aria-label="Collapse drawer"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button type="button" onClick={closeDrawer} className="rounded-full p-1 hover:bg-stone-100" aria-label="Close drawer">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
             <div className="space-y-2 mb-3">
               <input type="text" placeholder="Search pieces" value={drawerSearch} onChange={(e) => setDrawerSearch(e.target.value)} className="w-full rounded-full border bg-stone-50 px-4 py-1.5 text-xs" />
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 {[{ name: "All", emoji: "✨" }, ...CATEGORIES].map(({ name, emoji }) => (
                   <button key={name} type="button" onClick={() => setDrawerCategory(name)} className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] ${drawerCategory === name ? "bg-stone-900 text-white" : "bg-stone-50 border"}`}>{emoji} {name}</button>
                 ))}
               </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                 <button type="button" onClick={() => setDrawerColorFilter("All")} className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] ${drawerColorFilter === "All" ? "bg-stone-900 text-white" : "bg-stone-50 border"}`}>All colors</button>
                 {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
                   <button key={name} type="button" onClick={() => setDrawerColorFilter(name)} className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] border ${drawerColorFilter === name ? "bg-stone-900 text-white" : "bg-white"}`}>
@@ -3828,7 +3847,7 @@ export default function App() {
                 ))}
               </div>
             </div>
-            <div className="grid grid-cols-3 gap-2 overflow-y-auto flex-1 content-start">
+            <div className="grid grid-cols-3 gap-2 overflow-y-auto no-scrollbar flex-1 content-start">
               {filteredDrawerItems.map((item) => {
                 const onCanvas = canvasIds.has(item.id);
                 const isPreviewing = drawerMode === "swap" && previewSwapItemId === item.id;
@@ -3841,7 +3860,7 @@ export default function App() {
             </div>
             {drawerMode === "swap" && (
               <div className="pt-3 mt-3 border-t flex items-center gap-2">
-                <button type="button" onClick={() => setDrawerOpen(false)} className="flex-1 rounded-lg border py-2 text-xs">Cancel</button>
+                <button type="button" onClick={closeDrawer} className="flex-1 rounded-lg border py-2 text-xs">Cancel</button>
                 <button type="button" disabled={!previewSwapItemId} onClick={confirmSwapItem} className="flex-1 rounded-lg bg-emerald-700 text-white py-2 text-xs font-medium disabled:bg-stone-300">Confirm swap</button>
               </div>
             )}
