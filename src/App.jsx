@@ -1240,7 +1240,165 @@ function validateAndBuildItemPayload(form) {
     },
   };
 }
+const CANONICAL_AESTHETICS = [
+  "Ancient Egypt",
+  "1910s",
+  "Edwardian",
+  "1920s",
+  "1930s",
+  "1940s",
+  "WWII",
+  "Heritage",
+  "Vintage",
+  "Utility",
+  "Paperboy",
+  "Indie sleaze",
+  "Whimsigoth",
+  "Y2K",
+  "Moto",
+  "Balletcore",
+];
 
+const AESTHETIC_ALIAS_MAP = {
+  utilitarian: "Utility",
+  workwear: "Utility",
+  newsboy: "Paperboy",
+  goth: "Whimsigoth",
+  "dark romance": "Whimsigoth",
+  biker: "Moto",
+  barre: "Balletcore",
+  egyptian: "Ancient Egypt",
+};
+
+const SHADE_SUGGESTIONS_BY_FAMILY = {
+  Orange: ["Bright orange", "Coral", "Peach", "Tangerine", "Rust", "Apricot"],
+  Purple: ["Lilac", "Lavender", "Plum", "Violet", "Mauve", "Mulberry"],
+  Brown: ["Espresso", "Chocolate", "Cognac", "Suede tan", "Mocha", "Chestnut"],
+  Red: ["Burgundy", "Oxblood", "Crimson", "Cherry", "Garnet", "Wine"],
+  Blue: ["Cobalt", "Navy", "Slate blue", "Powder blue", "Denim", "Teal"],
+  Green: ["Forest", "Olive", "Sage", "Emerald", "Moss", "Chartreuse"],
+  Pink: ["Blush", "Hot pink", "Rose", "Bubblegum", "Dusty rose", "Magenta"],
+  Beige: ["Cream", "Ivory", "Oatmeal", "Sand", "Ecru", "Champagne"],
+  Gray: ["Charcoal", "Pewter", "Heather gray", "Dove", "Ash", "Graphite"],
+  Black: ["Jet black", "Matte black", "Charcoal black", "Onyx"],
+  White: ["Crisp white", "Snow", "Chalk", "Alabaster"],
+  Yellow: ["Butter", "Lemon", "Mustard", "Canary", "Ochre"],
+  Metallic: ["Silver", "Gold", "Bronze", "Chrome", "Antique brass", "Pewter"],
+};
+
+function TagTypeahead({
+  value,
+  onChange,
+  onSelect,
+  options = [],
+  aliases = {},
+  placeholder = "",
+  allowCustom = true,
+  customLabel = "Use",
+  inputClassName = "w-full rounded-lg border px-3 py-2 text-sm",
+}) {
+  const [open, setOpen] = useState(false);
+  const trimmed = (value || "").trim();
+  const lower = trimmed.toLowerCase();
+
+  const aliasTarget = useMemo(() => {
+    if (!lower) return "";
+    if (aliases[lower]) return aliases[lower];
+    const hit = Object.entries(aliases).find(([k]) => lower.includes(k));
+    return hit ? hit[1] : "";
+  }, [lower, aliases]);
+
+  const filtered = useMemo(() => {
+    const unique = Array.from(new Set(options.filter(Boolean)));
+    if (!lower) return unique.slice(0, 8);
+    const starts = unique.filter((o) => o.toLowerCase().startsWith(lower));
+    const includes = unique.filter(
+      (o) => !o.toLowerCase().startsWith(lower) && o.toLowerCase().includes(lower)
+    );
+    return [...starts, ...includes].slice(0, 8);
+  }, [options, lower]);
+
+  const exactMatch = filtered.some((o) => o.toLowerCase() === lower);
+
+  const commit = (val) => {
+    const clean = (val || "").trim();
+    if (!clean) return;
+    onSelect(clean);
+    setOpen(false);
+  };
+
+  return (
+    <div className="relative">
+      <input
+        type="text"
+        value={value}
+        placeholder={placeholder}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 140)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit(aliasTarget || filtered[0] || value);
+          } else if (e.key === "Escape") {
+            setOpen(false);
+          }
+        }}
+        className={inputClassName}
+      />
+
+      {open && (trimmed || filtered.length > 0) && (
+        <div className="absolute z-30 mt-1 w-full rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left max-h-60 overflow-y-auto">
+          {aliasTarget && !exactMatch && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                commit(aliasTarget);
+              }}
+              className="w-full flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950 hover:bg-amber-100"
+            >
+              <span>
+                Standardize to <strong>{aliasTarget}</strong>
+              </span>
+              <span className="text-[11px] text-amber-700">Suggested</span>
+            </button>
+          )}
+
+          {filtered.map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                commit(opt);
+              }}
+              className="w-full text-left rounded-lg px-3 py-1.5 text-xs text-stone-800 hover:bg-stone-100"
+            >
+              {opt}
+            </button>
+          ))}
+
+          {allowCustom && trimmed && !exactMatch && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                commit(trimmed);
+              }}
+              className="w-full text-left rounded-lg px-3 py-1.5 text-xs font-medium text-stone-600 border-t border-stone-100 mt-1 pt-2 hover:bg-stone-50"
+            >
+              {customLabel} &ldquo;{trimmed}&rdquo;
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
@@ -3768,18 +3926,14 @@ export default function App() {
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1.5">Aesthetics *</label>
-                      <input
-                        type="text"
-                        placeholder="Type an aesthetic and press enter"
+                      <TagTypeahead
                         value={aestheticDraft}
-                        onChange={(e) => setAestheticDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            addAestheticTag(aestheticDraft);
-                          }
-                        }}
-                        className="w-full rounded-lg border px-3 py-2 text-sm"
+                        onChange={setAestheticDraft}
+                        onSelect={(tag) => addAestheticTag(tag)}
+                        options={[...CANONICAL_AESTHETICS, ...closetTasteProfile.topAesthetics]}
+                        aliases={AESTHETIC_ALIAS_MAP}
+                        placeholder="Type an aesthetic (e.g., Utility, Vintage)"
+                        customLabel="Add aesthetic"
                       />
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         {itemForm.aesthetics.map((tag) => (
@@ -3820,12 +3974,19 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-xs font-medium text-stone-600 mb-1">Primary color name</label>
-                        <input
-                          type="text"
-                          placeholder="e.g., Lilac, Espresso, Oxblood"
+                        <TagTypeahead
                           value={itemForm.color_name}
-                          onChange={(e) => { markFormFieldManual("color_name"); setItemForm({ ...itemForm, color_name: e.target.value }); }}
-                          className="w-full rounded-lg border px-3 py-2 text-sm"
+                          onChange={(val) => {
+                            markFormFieldManual("color_name");
+                            setItemForm({ ...itemForm, color_name: val });
+                          }}
+                          onSelect={(val) => {
+                            markFormFieldManual("color_name");
+                            setItemForm({ ...itemForm, color_name: val });
+                          }}
+                          options={SHADE_SUGGESTIONS_BY_FAMILY[itemForm.color_family] || []}
+                          placeholder="e.g., Bright orange, Coral, Lilac"
+                          customLabel="Use shade"
                         />
                       </div>
                     </div>
@@ -3913,8 +4074,14 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end pt-4 border-t border-stone-200/80">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1">Store</label>
-                      <input list="closet-store-suggestions" type="text" value={itemForm.source || ""} onChange={(e) => setItemForm({ ...itemForm, source: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
-                      <datalist id="closet-store-suggestions">{existingStoreSuggestions.map((s) => <option key={s} value={s} />)}</datalist>
+                      <TagTypeahead
+                        value={itemForm.source || ""}
+                        onChange={(val) => setItemForm({ ...itemForm, source: val })}
+                        onSelect={(val) => setItemForm({ ...itemForm, source: val })}
+                        options={existingStoreSuggestions}
+                        placeholder="Start typing a store name"
+                        customLabel="Use store"
+                      />
                     </div>
                     <div className="flex items-center gap-2">
                       <label className="inline-flex items-center gap-2 rounded-lg border bg-stone-50 px-3.5 py-2 text-xs font-medium">
@@ -4909,7 +5076,22 @@ export default function App() {
               <option value="In progress">In progress</option>
               <option value="On hold">On hold</option>
             </select>
-            <input type="text" placeholder="Type an aesthetic and press enter" value={editOutfitAestheticDraft} onChange={(e) => setEditOutfitAestheticDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const c = editOutfitAestheticDraft.trim(); if (c) setEditOutfitForm((p) => ({ ...p, aesthetics: [...p.aesthetics, c] })); setEditOutfitAestheticDraft(""); } }} className="w-full rounded-lg border px-3 py-2 text-sm" />
+            <TagTypeahead
+              value={editOutfitAestheticDraft}
+              onChange={setEditOutfitAestheticDraft}
+              onSelect={(tag) => {
+                setEditOutfitForm((p) =>
+                  p.aesthetics.some((a) => a.toLowerCase() === tag.toLowerCase())
+                    ? p
+                    : { ...p, aesthetics: [...p.aesthetics, tag] }
+                );
+                setEditOutfitAestheticDraft("");
+              }}
+              options={[...CANONICAL_AESTHETICS, ...availableOutfitAesthetics]}
+              aliases={AESTHETIC_ALIAS_MAP}
+              placeholder="Type an aesthetic and press enter"
+              customLabel="Add aesthetic"
+            />
             <button type="submit" disabled={savingEditedOutfit} className="w-full rounded-lg bg-stone-900 text-white py-2.5 text-sm font-medium">Save changes</button>
           </form>
         </div>
