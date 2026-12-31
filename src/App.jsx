@@ -3674,11 +3674,11 @@ export default function App() {
                               key={name}
                               type="button"
                               onClick={() => { markFormFieldManual("category"); setItemForm({ ...itemForm, category: name }); }}
-                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] border transition ${
+                              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs border transition ${
                                 active ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-400"
                               }`}
                             >
-                              <span>{emoji}</span>
+                              <span className="text-xs leading-none">{emoji}</span>
                               <span>{name}</span>
                             </button>
                           );
@@ -3699,11 +3699,11 @@ export default function App() {
                                 key={name}
                                 type="button"
                                 onClick={() => selectPrimaryColor(name)}
-                                className={`inline-flex items-center gap-1 rounded-full pl-1 pr-2 py-0.5 text-[11px] border transition ${
+                                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-3 py-1 text-xs border transition ${
                                   active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
                                 }`}
                               >
-                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={11} />
+                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={15} />
                                 <span>{name}</span>
                               </button>
                             );
@@ -3738,13 +3738,12 @@ export default function App() {
                               <button
                                 key={name}
                                 type="button"
-                                disabled={atCap}
-                                onClick={() => toggleSecondaryColor(name)}
-                                className={`inline-flex items-center gap-1 rounded-full pl-1 pr-2 py-0.5 text-[11px] border transition disabled:opacity-35 ${
+                                onClick={() => selectPrimaryColor(name)}
+                                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-3 py-1 text-xs border transition ${
                                   active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
                                 }`}
                               >
-                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={11} />
+                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={15} />
                                 <span>{name}</span>
                               </button>
                             );
