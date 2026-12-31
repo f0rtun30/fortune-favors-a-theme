@@ -5612,61 +5612,49 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl text-left space-y-4"
+            className="relative w-full max-w-md rounded-2xl bg-white p-6 shadow-xl text-center space-y-5"
           >
-            <div className="space-y-1.5">
+            <button
+              type="button"
+              disabled={exitingQueueSave}
+              onClick={() => {
+                setShowExitQueueDialog(false);
+                setPendingExitAction(null);
+              }}
+              aria-label="Cancel"
+              className="absolute top-4 right-4 rounded-full p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700 disabled:opacity-40"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="space-y-2 pt-1">
               <h3 className="text-base font-semibold text-stone-900">Exit upload queue?</h3>
               <p className="text-xs leading-relaxed text-stone-600">
-                Save valid pieces before leaving, or discard unsaved progress. Incomplete items will be dropped.
+                Incomplete pieces won't be saved to your closet.
               </p>
-              <div className="flex flex-wrap gap-2 pt-1 text-[11px] font-medium">
-                {exitQueueStats.alreadySaved > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 pt-1 text-[11px] font-medium">
+                {exitQueueStats.alreadySaved + exitQueueStats.readyToSave > 0 && (
                   <span className="inline-flex items-center gap-1.5 text-stone-700">
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: BRAND_COLORS.owned }} />
-                    {exitQueueStats.alreadySaved} already saved
-                  </span>
-                )}
-                {exitQueueStats.readyToSave > 0 && (
-                  <span className="inline-flex items-center gap-1.5 text-sky-700">
-                    <span className="h-2 w-2 rounded-full bg-sky-500" />
-                    {exitQueueStats.readyToSave} ready to save
+                    {exitQueueStats.alreadySaved + exitQueueStats.readyToSave}{" "}
+                    {exitQueueStats.alreadySaved + exitQueueStats.readyToSave === 1 ? "piece" : "pieces"} added
                   </span>
                 )}
                 {exitQueueStats.incomplete > 0 && (
                   <span className="inline-flex items-center gap-1.5 text-stone-600">
                     <span className="h-2 w-2 rounded-full bg-stone-400" />
-                    {exitQueueStats.incomplete} incomplete (will drop)
+                    {exitQueueStats.incomplete} {exitQueueStats.incomplete === 1 ? "piece" : "pieces"} incomplete
                   </span>
                 )}
               </div>
             </div>
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={exitingQueueSave}
-                onClick={() => {
-                  setShowExitQueueDialog(false);
-                  setPendingExitAction(null);
-                }}
-                className="rounded-lg border border-stone-200 px-3.5 py-2 text-xs font-medium text-stone-600 hover:bg-stone-50 disabled:opacity-40"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={exitingQueueSave}
-                onClick={() => performExitAction(pendingExitAction || { type: "closet" })}
-                className="rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
-              >
-                Exit without saving
-              </button>
+            <div className="flex items-center justify-center">
               <button
                 type="button"
                 disabled={exitingQueueSave}
                 onClick={handleSaveAndExitQueue}
-                className="rounded-lg bg-stone-900 px-4 py-2 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-400"
+                className="rounded-lg bg-stone-900 px-5 py-2.5 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-400"
               >
-                {exitingQueueSave ? "Saving…" : "Save and exit"}
+                {exitingQueueSave ? "Saving…" : "Exit queue"}
               </button>
             </div>
           </div>
