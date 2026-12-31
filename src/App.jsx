@@ -372,6 +372,8 @@ async function analyzeItemPhoto(imageUrl, tasteProfile = null, options = {}) {
       tasteProfile,
       mode: options.mode || "single_item",
       correctionSummary: options.correctionSummary || null,
+      existingTags: options.existingTags || undefined,
+      itemContext: options.itemContext || undefined,
       paletteGuidance:
         "Support tonal/monochrome looks and intentional color contrast equally without penalizing either. Consider both primary and up to 2 secondary colors on each piece.",
     }),
@@ -1214,9 +1216,6 @@ function validateAndBuildItemPayload(form) {
   if (!form.name?.trim() || !form.category || !form.status || !form.color_family) {
     return { error: "Please fill out Name, Category, Status and Primary color" };
   }
-  if (!Array.isArray(form.aesthetics) || form.aesthetics.length === 0) {
-    return { error: "Please add at least one aesthetic tag before saving" };
-  }
 
   const secondaryColors = (Array.isArray(form.secondary_colors) ? form.secondary_colors : [])
     .filter((c) => c && c !== form.color_family)
@@ -1245,12 +1244,21 @@ const CANONICAL_AESTHETICS = [
   "Ancient Egypt",
   "1910s",
   "Edwardian",
+  "Victorian",
   "1920s",
   "1930s",
   "1940s",
   "WWII",
+  "1950s",
+  "1960s",
+  "1970s",
+  "1980s",
+  "1990s",
+  "2000s",
   "Heritage",
   "Vintage",
+  "Retro",
+  "Mod",
   "Utility",
   "Paperboy",
   "Indie sleaze",
@@ -1258,6 +1266,25 @@ const CANONICAL_AESTHETICS = [
   "Y2K",
   "Moto",
   "Balletcore",
+  "Boho",
+  "Coastal",
+  "Coquette",
+  "Cottagecore",
+  "Dark academia",
+  "Light academia",
+  "Eclectic",
+  "Grunge",
+  "Minimalist",
+  "Old money",
+  "Preppy",
+  "Punk",
+  "Resort",
+  "Romantic",
+  "Sporty",
+  "Streetwear",
+  "Western",
+  "Avant-garde",
+  "Basics",
 ];
 
 const AESTHETIC_ALIAS_MAP = {
@@ -1268,6 +1295,7 @@ const AESTHETIC_ALIAS_MAP = {
   "dark romance": "Whimsigoth",
   biker: "Moto",
   barre: "Balletcore",
+  basic: "Basics",
   egyptian: "Ancient Egypt",
   "mid-century": "Retro",
   "mid century": "Retro",
@@ -1312,13 +1340,23 @@ function TagTypeahead({
   }, [lower, aliases]);
 
   const filtered = useMemo(() => {
-    const unique = Array.from(new Set(options.filter(Boolean)));
-    if (!lower) return unique.slice(0, 8);
+    const seen = new Set();
+    const unique = [];
+    options.forEach((raw) => {
+      const clean = String(raw || "").trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      unique.push(clean);
+    });
+    unique.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+    if (!lower) return unique;
     const starts = unique.filter((o) => o.toLowerCase().startsWith(lower));
     const includes = unique.filter(
       (o) => !o.toLowerCase().startsWith(lower) && o.toLowerCase().includes(lower)
     );
-    return [...starts, ...includes].slice(0, 8);
+    return [...starts, ...includes];
   }, [options, lower]);
 
   const exactMatch = filtered.some((o) => o.toLowerCase() === lower);
@@ -1780,6 +1818,17 @@ export default function App() {
     setOccasionFilters([]);
   };
 
+  const toggleClosetTopFilter = (filterKey) => {
+    const nextFav = filterKey === "favorites" ? !favoritesOnly : false;
+    const nextSets = filterKey === "sets" ? !setsOnly : false;
+    const nextArchived = filterKey === "archived" ? !archivedOnly : false;
+    const nextDeleted = filterKey === "deleted" ? !deletedItemsOnly : false;
+    setFavoritesOnly(nextFav);
+    setSetsOnly(nextSets);
+    setArchivedOnly(nextArchived);
+    setDeletedItemsOnly(nextDeleted);
+  };
+
   const [outfitSearch, setOutfitSearch] = useState("");
   const [outfitColorFilters, setOutfitColorFilters] = useState([]);
   const [outfitAestheticFilters, setOutfitAestheticFilters] = useState([]);
@@ -1816,6 +1865,15 @@ export default function App() {
     setOutfitUndertoneFilters([]);
     setOutfitStatusFilters([]);
     setOutfitOccasionFilters([]);
+  };
+
+  const toggleOutfitTopFilter = (filterKey) => {
+    const nextFav = filterKey === "favorites" ? !outfitFavoritesOnly : false;
+    const nextArchived = filterKey === "archived" ? !outfitArchivedOnly : false;
+    const nextDeleted = filterKey === "deleted" ? !outfitDeletedOnly : false;
+    setOutfitFavoritesOnly(nextFav);
+    setOutfitArchivedOnly(nextArchived);
+    setOutfitDeletedOnly(nextDeleted);
   };
 
   const handleSortSelect = (key, currentBy, currentDir, setBy, setDir) => {
@@ -1855,6 +1913,10 @@ export default function App() {
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
   const [aiGeneratedFields, setAiGeneratedFields] = useState(() => new Set());
   const [aestheticDraft, setAestheticDraft] = useState("");
+  const [suggestingAesthetics, setSuggestingAesthetics] = useState(false);
+  const [aestheticCandidates, setAestheticCandidates] = useState([]);
+  const [aestheticSuggestError, setAestheticSuggestError] = useState("");
+  const suggestAestheticsReqRef = useRef(0);
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -1946,6 +2008,7 @@ export default function App() {
   const [drawerSearch, setDrawerSearch] = useState("");
   const [drawerCategory, setDrawerCategory] = useState("All");
   const [drawerColorFilter, setDrawerColorFilter] = useState("All");
+  const [drawerIncludeArchived, setDrawerIncludeArchived] = useState(false);
   const [savingOutfit, setSavingOutfit] = useState(false);
 
   const boardRef = useRef(null);
@@ -2127,8 +2190,14 @@ export default function App() {
 
   const itemsById = useMemo(() => Object.fromEntries(items.map((i) => [i.id, i])), [items]);
 
+  const isPieceUnavailable = useCallback(
+    (piece, archiveSetOverride = archivedSet) =>
+      !piece || piece.status !== "Owned" || archiveSetOverride.has(piece.id),
+    [archivedSet]
+  );
+
   const syncOutfitStatusesWithItems = useCallback(
-    async (nextItems) => {
+    async (nextItems, archiveSetOverride = archivedSet) => {
       const map = Object.fromEntries(nextItems.map((i) => [i.id, i]));
       const promoteIds = [];
       const demoteIds = [];
@@ -2137,10 +2206,10 @@ export default function App() {
         if (isOutfitDeleted(o)) return;
         const linked = (o.outfit_items || []).map((l) => map[l.item_id]).filter(Boolean);
         if (!linked.length) return;
-        const allOwned = linked.every((p) => p.status === "Owned");
+        const allReady = linked.every((p) => !isPieceUnavailable(p, archiveSetOverride));
         const isCompleted = o.status === "Completed" || o.status === "Complete";
-        if (allOwned && !isCompleted) promoteIds.push(o.id);
-        if (!allOwned && isCompleted) demoteIds.push(o.id);
+        if (allReady && !isCompleted) promoteIds.push(o.id);
+        if (!allReady && isCompleted) demoteIds.push(o.id);
       });
 
       if (!promoteIds.length && !demoteIds.length) return;
@@ -2162,7 +2231,7 @@ export default function App() {
         }
       } catch {}
     },
-    [outfits, isOutfitDeleted]
+    [outfits, isOutfitDeleted, archivedSet, isPieceUnavailable]
   );
 
   const handleMarkPieceOwned = async (pieceId) => {
@@ -2177,7 +2246,7 @@ export default function App() {
 
   const handleToggleOutfitComplete = async (outfit) => {
     const linked = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
-    const missing = linked.filter((p) => p.status !== "Owned");
+    const missing = linked.filter((p) => isPieceUnavailable(p));
     if (missing.length > 0) {
       setMissingPopoverOutfitId((cur) => (cur === outfit.id ? null : outfit.id));
       return;
@@ -2226,9 +2295,14 @@ export default function App() {
     const isCurrentlyArchived = archivedSet.has(item.id);
     if (!window.confirm(isCurrentlyArchived ? `Unarchive "${item.name}"?` : `Archive "${item.name}"?`)) return;
     const nextVal = !isCurrentlyArchived;
-    setArchivedIds((prev) => (nextVal ? [...prev, item.id] : prev.filter((id) => id !== item.id)));
-    setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, is_archived: nextVal } : i)));
+    const nextArchivedIds = nextVal
+      ? Array.from(new Set([...archivedIds, item.id]))
+      : archivedIds.filter((id) => id !== item.id);
+    const nextItems = items.map((i) => (i.id === item.id ? { ...i, is_archived: nextVal } : i));
+    setArchivedIds(nextArchivedIds);
+    setItems(nextItems);
     await supabase.from("items").update({ is_archived: nextVal }).eq("id", item.id);
+    await syncOutfitStatusesWithItems(nextItems, new Set(nextArchivedIds));
   };
 
   const softDeleteItems = async (targetItems) => {
@@ -2318,14 +2392,14 @@ export default function App() {
     if (!targets.length) return;
     const nextVal = !targets.every((i) => archivedSet.has(i.id));
     const ids = targets.map((i) => i.id);
-    setArchivedIds((prev) => {
-      const set = new Set(prev);
-      ids.forEach((id) => (nextVal ? set.add(id) : set.delete(id)));
-      return Array.from(set);
-    });
-    setItems((prev) => prev.map((i) => (ids.includes(i.id) ? { ...i, is_archived: nextVal } : i)));
+    const nextArchiveSet = new Set(archivedIds);
+    ids.forEach((id) => (nextVal ? nextArchiveSet.add(id) : nextArchiveSet.delete(id)));
+    const nextItems = items.map((i) => (ids.includes(i.id) ? { ...i, is_archived: nextVal } : i));
+    setArchivedIds(Array.from(nextArchiveSet));
+    setItems(nextItems);
     setSelectedItemIds([]);
     await supabase.from("items").update({ is_archived: nextVal }).in("id", ids);
+    await syncOutfitStatusesWithItems(nextItems, nextArchiveSet);
   };
 
   const handleBulkDeleteItems = async () => {
@@ -2422,6 +2496,10 @@ export default function App() {
     activeAnalysisIdsRef.current.clear();
     singleAiOriginalRef.current = null;
     setAestheticDraft("");
+    suggestAestheticsReqRef.current += 1;
+    setSuggestingAesthetics(false);
+    setAestheticCandidates([]);
+    setAestheticSuggestError("");
     setAutofillError("");
     setFormError("");
     setActiveTab("closet");
@@ -2461,6 +2539,10 @@ export default function App() {
       image_url: item.image_url || "",
     });
     setAestheticDraft("");
+    suggestAestheticsReqRef.current += 1;
+    setSuggestingAesthetics(false);
+    setAestheticCandidates([]);
+    setAestheticSuggestError("");
     setAutofillError("");
     setFormError("");
     setActiveTab("closet");
@@ -2541,8 +2623,9 @@ export default function App() {
     const nextAiFields = new Set(aiFields);
     const next = { ...prev };
 
-    if (!isReanalyze && !next.name && data.name) {
+    if (data.name && (!next.name?.trim() || (isReanalyze && nextAiFields.has("name")))) {
       next.name = data.name;
+      nextAiFields.add("name");
     }
 
     if (data.category && (!next.category || nextAiFields.has("category"))) {
@@ -2867,6 +2950,10 @@ export default function App() {
     setItemForm(target.form);
     setAiGeneratedFields(new Set(target.aiFields || []));
     setAutofillError(target.error || "");
+    suggestAestheticsReqRef.current += 1;
+    setSuggestingAesthetics(false);
+    setAestheticCandidates([]);
+    setAestheticSuggestError("");
     setFormError("");
     setDuplicateWarningDismissed(false);
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
@@ -2977,7 +3064,53 @@ export default function App() {
         : { ...prev, aesthetics: [...prev.aesthetics, clean] }
     );
     setAestheticDraft("");
+    setAestheticCandidates((prev) => prev.filter((t) => t.toLowerCase() !== clean.toLowerCase()));
     setFormError("");
+  };
+
+  const handleSuggestAesthetics = async () => {
+    if (!itemForm.image_url) {
+      setAestheticSuggestError("Add a photo first to get tag ideas.");
+      return;
+    }
+    const reqId = suggestAestheticsReqRef.current + 1;
+    suggestAestheticsReqRef.current = reqId;
+    setSuggestingAesthetics(true);
+    setAestheticSuggestError("");
+    try {
+      const liveTasteProfile = {
+        ...closetTasteProfile,
+        topAesthetics: dedupeCaseInsensitive([
+          ...(sessionAestheticTagsRef.current || []),
+          ...(closetTasteProfile.topAesthetics || []),
+        ]).slice(0, 10),
+      };
+      const data = await analyzeItemPhoto(itemForm.image_url, liveTasteProfile, {
+        mode: "suggest_aesthetics",
+        existingTags: itemForm.aesthetics,
+        itemContext: {
+          name: itemForm.name,
+          category: itemForm.category,
+          color_name: itemForm.color_name,
+          color_family: itemForm.color_family,
+        },
+        correctionSummary: summarizeCorrectionMemory(correctionMemoryRef.current),
+      });
+      if (suggestAestheticsReqRef.current !== reqId) return;
+      const existingLower = new Set((itemForm.aesthetics || []).map((t) => t.toLowerCase()));
+      const next = (Array.isArray(data?.aesthetics) ? data.aesthetics : []).filter(
+        (t) => t && !existingLower.has(t.toLowerCase())
+      );
+      setAestheticCandidates(next);
+      if (!next.length) {
+        setAestheticSuggestError("No additional tag ideas found for this photo.");
+      }
+    } catch (err) {
+      if (suggestAestheticsReqRef.current !== reqId) return;
+      setAestheticSuggestError(err.message || "Could not suggest aesthetic tags.");
+    } finally {
+      if (suggestAestheticsReqRef.current === reqId) setSuggestingAesthetics(false);
+    }
   };
 
   const removeAestheticTag = (tag) => {
@@ -2998,7 +3131,13 @@ export default function App() {
     [uploadQueue, queueIndex]
   );
 
-  const duplicateMatch = useMemo(() => (editingItemId ? null : findDuplicateMatch(itemForm, items, savedQueueForms)), [editingItemId, itemForm, items, savedQueueForms]);
+  const currentQueueSavedId = uploadQueue[queueIndex]?.savedItemId || null;
+
+  const duplicateMatch = useMemo(() => {
+    if (editingItemId) return null;
+    const comparableItems = currentQueueSavedId ? items.filter((i) => i.id !== currentQueueSavedId) : items;
+    return findDuplicateMatch(itemForm, comparableItems, savedQueueForms);
+  }, [editingItemId, currentQueueSavedId, itemForm, items, savedQueueForms]);
   const skippedEntries = useMemo(() => uploadQueue.filter((q) => q.status === "skipped"), [uploadQueue]);
 
   const exitQueueToCloset = () => {
@@ -3014,6 +3153,10 @@ export default function App() {
     setIsAddingPiece(false);
     setEditingItemId(null);
     setAiGeneratedFields(new Set());
+    suggestAestheticsReqRef.current += 1;
+    setSuggestingAesthetics(false);
+    setAestheticCandidates([]);
+    setAestheticSuggestError("");
     setItemForm(EMPTY_PIECE);
   };
 
@@ -3227,8 +3370,8 @@ export default function App() {
     const trimmedName = outfitName.trim();
     if (!asDraft && !trimmedName) return;
     const finalName = trimmedName || "Blank canvas";
-    const allOwned = canvasItems.every((i) => i.status === "Owned");
-    const nextStatus = asDraft ? "In progress" : allOwned ? "Completed" : "In progress";
+    const allReady = canvasItems.every((i) => !isPieceUnavailable(i));
+    const nextStatus = asDraft ? "In progress" : allReady ? "Completed" : "In progress";
 
     setSavingOutfit(true);
     try {
@@ -3468,7 +3611,8 @@ export default function App() {
   const filteredDrawerItems = useMemo(() => {
     const q = drawerSearch.trim().toLowerCase();
     return items.filter((item) => {
-      if (archivedSet.has(item.id) || isItemDeleted(item)) return false;
+      if (isItemDeleted(item)) return false;
+      if (archivedSet.has(item.id) && !drawerIncludeArchived) return false;
       if (drawerCategory !== "All" && item.category !== drawerCategory) return false;
       if (drawerColorFilter !== "All") {
         const itemColors = getItemColorFamilies(item).map((c) => c.toLowerCase());
@@ -3477,7 +3621,7 @@ export default function App() {
       if (!q) return true;
       return (item.name || "").toLowerCase().includes(q) || (item.color_name || "").toLowerCase().includes(q);
     });
-  }, [items, archivedSet, isItemDeleted, drawerSearch, drawerCategory, drawerColorFilter]);
+  }, [items, archivedSet, isItemDeleted, drawerSearch, drawerCategory, drawerColorFilter, drawerIncludeArchived]);
 
   const activeOutfitPool = useMemo(
     () =>
@@ -4116,19 +4260,26 @@ export default function App() {
 
             <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
-                  {hasClosetFilters && (
-                    <button type="button" onClick={clearAllClosetFilters} className="text-xs font-medium text-stone-500 hover:text-stone-900">
-                      Clear all
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={!hasClosetFilters}
+                    onClick={clearAllClosetFilters}
+                    className={`text-xs font-medium transition ${
+                      hasClosetFilters
+                        ? "text-stone-600 hover:text-stone-900"
+                        : "text-stone-300 cursor-default"
+                    }`}
+                  >
+                    Clear all filters
+                  </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <button type="button" onClick={() => setFavoritesOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
-                  <button type="button" onClick={() => setSetsOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Sets</button>
-                  <button type="button" onClick={() => { setArchivedOnly((v) => !v); setDeletedItemsOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${archivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
-                  <button type="button" onClick={() => { setDeletedItemsOnly((v) => !v); setArchivedOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${deletedItemsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
+                  <button type="button" onClick={() => toggleClosetTopFilter("favorites")} className={`rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
+                  <button type="button" onClick={() => toggleClosetTopFilter("sets")} className={`rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Sets</button>
+                  <button type="button" onClick={() => toggleClosetTopFilter("archived")} className={`rounded-full px-2.5 py-1 text-xs border ${archivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
+                  <button type="button" onClick={() => toggleClosetTopFilter("deleted")} className={`rounded-full px-2.5 py-1 text-xs border ${deletedItemsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
                 </div>
 
                 <div>
@@ -4503,7 +4654,19 @@ export default function App() {
                       </div>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1.5">Aesthetics *</label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label className="block text-xs font-medium text-stone-600">Aesthetics</label>
+                        <button
+                          type="button"
+                          onClick={handleSuggestAesthetics}
+                          disabled={suggestingAesthetics || !itemForm.image_url}
+                          className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 text-[11px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-45 disabled:cursor-not-allowed transition"
+                          title={!itemForm.image_url ? "Upload a photo first" : "Suggest aesthetic tags for this photo"}
+                        >
+                          <Sparkles className={`w-3 h-3 ${suggestingAesthetics ? "animate-pulse" : ""}`} />
+                          {suggestingAesthetics ? "Suggesting…" : "Suggest tags"}
+                        </button>
+                      </div>
                       <TagTypeahead
                         value={aestheticDraft}
                         onChange={setAestheticDraft}
@@ -4523,6 +4686,36 @@ export default function App() {
                           </span>
                         ))}
                       </div>
+                      {aestheticSuggestError && (
+                        <p className="mt-1.5 text-[11px] text-amber-700">{aestheticSuggestError}</p>
+                      )}
+                      {aestheticCandidates.length > 0 && (
+                        <div className="mt-2 rounded-lg border border-stone-200 bg-stone-50/80 px-2.5 py-2">
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="text-[11px] font-medium text-stone-500">Tap to add</span>
+                            <button
+                              type="button"
+                              onClick={() => setAestheticCandidates([])}
+                              className="text-[11px] text-stone-400 hover:text-stone-700"
+                            >
+                              Dismiss
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {aestheticCandidates.map((tag) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => addAestheticTag(tag)}
+                                className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-xs text-stone-700 hover:border-stone-400 hover:bg-stone-100 transition"
+                              >
+                                <Plus className="w-3 h-3 text-stone-500" />
+                                {tag}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                   
@@ -4786,18 +4979,25 @@ export default function App() {
 
             <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
-                  {hasOutfitFilters && (
-                    <button type="button" onClick={clearAllOutfitFilters} className="text-xs font-medium text-stone-500 hover:text-stone-900">
-                      Clear all
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={!hasOutfitFilters}
+                    onClick={clearAllOutfitFilters}
+                    className={`text-xs font-medium transition ${
+                      hasOutfitFilters
+                        ? "text-stone-600 hover:text-stone-900"
+                        : "text-stone-300 cursor-default"
+                    }`}
+                  >
+                    Clear all filters
+                  </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <button type="button" onClick={() => setOutfitFavoritesOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${outfitFavoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
-                  <button type="button" onClick={() => { setOutfitArchivedOnly((v) => !v); setOutfitDeletedOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${outfitArchivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
-                  <button type="button" onClick={() => { setOutfitDeletedOnly((v) => !v); setOutfitArchivedOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${outfitDeletedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
+                  <button type="button" onClick={() => toggleOutfitTopFilter("favorites")} className={`rounded-full px-2.5 py-1 text-xs border ${outfitFavoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
+                  <button type="button" onClick={() => toggleOutfitTopFilter("archived")} className={`rounded-full px-2.5 py-1 text-xs border ${outfitArchivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
+                  <button type="button" onClick={() => toggleOutfitTopFilter("deleted")} className={`rounded-full px-2.5 py-1 text-xs border ${outfitDeletedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
                 </div>
 
                 <div>
@@ -4883,8 +5083,12 @@ export default function App() {
                     {filteredAndSortedOutfits.map((outfit) => {
                       const linkedPieces = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
                       const palette = getOutfitColorPalette(linkedPieces);
-                      const missingPieces = linkedPieces.filter((p) => p.status !== "Owned");
-                      const isCompleted = outfit.status === "Completed" || (linkedPieces.length > 0 && missingPieces.length === 0);
+                      const missingPieces = linkedPieces.filter((p) => isPieceUnavailable(p));
+                      const hasArchivedMissing = missingPieces.some((p) => archivedSet.has(p.id));
+                      const isCompleted =
+                        linkedPieces.length > 0
+                          ? missingPieces.length === 0
+                          : outfit.status === "Completed";
                       const isDeleted = isOutfitDeleted(outfit);
                       return (
                         <div key={outfit.id} className="relative rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col gap-3">
@@ -4892,7 +5096,11 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => handleToggleOutfitComplete(outfit)}
-                              title={missingPieces.length > 0 ? `${missingPieces.length} piece(s) not owned yet` : "Toggle completed"}
+                              title={
+                                missingPieces.length > 0
+                                  ? `${missingPieces.length} piece(s) ${hasArchivedMissing ? "missing or archived" : "not owned yet"}`
+                                  : "Toggle completed"
+                              }
                               className="inline-flex items-center gap-1.5 text-xs text-stone-600 hover:text-stone-900"
                             >
                               <span
@@ -4923,15 +5131,28 @@ export default function App() {
                           {missingPopoverOutfitId === outfit.id && missingPieces.length > 0 && (
                             <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-2.5 text-xs space-y-1.5">
                               <div className="flex items-center justify-between font-medium text-stone-800">
-                                <span>Missing from closet ({missingPieces.length})</span>
+                                <span>Needs replacement / missing ({missingPieces.length})</span>
                                 <button type="button" onClick={() => setMissingPopoverOutfitId(null)}><X className="w-3.5 h-3.5" /></button>
                               </div>
-                              {missingPieces.map((mp) => (
-                                <div key={mp.id} className="flex items-center justify-between gap-2">
-                                  <span className="truncate text-stone-700">{mp.name} ({mp.status})</span>
-                                  <button type="button" onClick={() => handleMarkPieceOwned(mp.id)} className="shrink-0 rounded-full bg-stone-900 text-white px-2 py-0.5 text-[10px]">Mark owned</button>
-                                </div>
-                              ))}
+                              {missingPieces.map((mp) => {
+                                const isArchivedPiece = archivedSet.has(mp.id);
+                                return (
+                                  <div key={mp.id} className="flex items-center justify-between gap-2">
+                                    <span className="truncate text-stone-700">
+                                      {mp.name} ({isArchivedPiece ? "Archived" : mp.status})
+                                    </span>
+                                    {isArchivedPiece ? (
+                                      <span className="shrink-0 rounded-full bg-stone-200 text-stone-700 px-2 py-0.5 text-[10px] font-medium">
+                                        Replace
+                                      </span>
+                                    ) : (
+                                      <button type="button" onClick={() => handleMarkPieceOwned(mp.id)} className="shrink-0 rounded-full bg-stone-900 text-white px-2 py-0.5 text-[10px]">
+                                        Mark owned
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
 
@@ -4947,16 +5168,31 @@ export default function App() {
 
                           {linkedPieces.length > 0 && (
                             <div className="mt-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-stone-100">
-                              {linkedPieces.map((piece) => (
-                                <div key={piece.id} className="relative shrink-0">
-                                  <img src={piece.image_url} alt={piece.name} className="h-12 w-12 rounded-lg border bg-stone-50 object-contain p-0.5" />
-                                  <span
-                                    className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-white"
-                                    style={{ backgroundColor: ITEM_STATUS_HEX[piece.status] || BRAND_COLORS.owned }}
-                                    title={`${piece.name}: ${piece.status || "Owned"}`}
-                                  />
-                                </div>
-                              ))}
+                              {linkedPieces.map((piece) => {
+                                const isArchivedPiece = archivedSet.has(piece.id);
+                                return (
+                                  <div key={piece.id} className="relative shrink-0">
+                                    <img
+                                      src={piece.image_url}
+                                      alt={piece.name}
+                                      className={`h-12 w-12 rounded-lg border bg-stone-50 object-contain p-0.5 ${isArchivedPiece ? "opacity-60" : ""}`}
+                                    />
+                                    <span
+                                      className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-white"
+                                      style={{
+                                        backgroundColor: isArchivedPiece
+                                          ? "#78716c"
+                                          : ITEM_STATUS_HEX[piece.status] || BRAND_COLORS.owned,
+                                      }}
+                                      title={
+                                        isArchivedPiece
+                                          ? `${piece.name}: Archived (needs replacement)`
+                                          : `${piece.name}: ${piece.status || "Owned"}`
+                                      }
+                                    />
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -5809,14 +6045,48 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <div className="flex items-center justify-between pt-0.5">
+              <button
+                type="button"
+                onClick={() => setDrawerIncludeArchived((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium border transition ${
+                  drawerIncludeArchived
+                    ? "bg-stone-900 text-white border-stone-900"
+                    : "bg-stone-50 text-stone-600 border-stone-200 hover:border-stone-400"
+                }`}
+              >
+                <Archive className="w-3 h-3" />
+                Include archived
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-3 gap-2 overflow-y-auto no-scrollbar flex-1 content-start">
             {filteredDrawerItems.map((item) => {
               const onCanvas = canvasIds.has(item.id);
+              const isArchivedItem = archivedSet.has(item.id);
               const isPreviewing = drawerMode === "swap" && previewSwapItemId === item.id;
               return (
-                <button key={item.id} type="button" disabled={drawerMode === "add" && onCanvas} onClick={() => (drawerMode === "swap" ? setPreviewSwapItemId(item.id) : addToCanvas(item))} className={`relative aspect-square rounded-xl border p-1.5 flex items-center justify-center ${isPreviewing ? "border-emerald-600 ring-2 ring-emerald-600" : "border-stone-200 bg-white"}`}>
-                  <img src={item.image_url} alt={item.name} className={`h-full w-full object-contain ${onCanvas && drawerMode === "add" ? "opacity-45" : ""}`} />
+                <button
+                  key={item.id}
+                  type="button"
+                  disabled={drawerMode === "add" && onCanvas}
+                  onClick={() => (drawerMode === "swap" ? setPreviewSwapItemId(item.id) : addToCanvas(item))}
+                  className={`relative aspect-square rounded-xl border p-1.5 flex items-center justify-center ${
+                    isPreviewing ? "border-emerald-600 ring-2 ring-emerald-600" : "border-stone-200 bg-white"
+                  }`}
+                >
+                  <img
+                    src={item.image_url}
+                    alt={item.name}
+                    className={`h-full w-full object-contain ${
+                      onCanvas && drawerMode === "add" ? "opacity-45" : isArchivedItem ? "opacity-75" : ""
+                    }`}
+                  />
+                  {isArchivedItem && (
+                    <span className="absolute top-1 left-1 rounded-full bg-stone-800/85 px-1.5 py-0.5 text-[9px] font-medium leading-none text-white">
+                      Archived
+                    </span>
+                  )}
                 </button>
               );
             })}

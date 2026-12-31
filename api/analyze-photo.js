@@ -45,7 +45,6 @@ const NON_AESTHETIC_TAGS = new Set(
     "Formal",
     "Everyday",
     "Workwear",
-    "Utility",
   ].map((t) => t.toLowerCase())
 );
 
@@ -56,11 +55,12 @@ const SINGLE_ITEM_PROMPT = `Analyze this fashion/clothing piece image and return
 - "secondary_colors": array of 0 to 2 distinct additional color families from that exact same list (do NOT repeat "color_family" here; use for multi-color prints, trims, or accents)
 - "color_name": specific shade name in sentence case (e.g., "Bright orange", "Coral", "Peach", "Tangerine", "Rust", "Lilac", "Espresso", "Pewter", "Burgundy"). MUST be more specific than "color_family"—do NOT just repeat the bare family name like "Orange", "Blue", or "Purple" unless truly plain. Avoid overly ornate gemstone names.
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
-- "aesthetics": array of 1 to 3 recognized fashion subcultures, vibes, or era tags using this exact scale REGARDLESS of whether the item is a modern recreation:
+- "aesthetics": array of 1 to 3 recognized fashion subcultures, styles, vibes, or era tags using this exact scale REGARDLESS of whether the item is a modern recreation (ONLY return ["Basics"] or [] for truly plain, unadorned staples like sheer tights, plain socks, basic camisoles, or underpieces with no distinctive silhouette, print, hardware, or era cue):
   * "Antique" = pre-1900 / earliest historical styles (only if clearly visible).
   * "Vintage" = pre-mid-century eras (before 1950s, e.g., "1910s", "Edwardian", "1920s", "1930s", "1940s", "WWII").
   * "Retro" = mid-century eras (1950s, 1960s, 1970s—pair with the decade when clear).
-  * Subcultures/styles: "Heritage", "Paperboy", "Mod", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore".
+  * Decades (when visually distinct): "1910s", "1920s", "1930s", "1940s", "1950s", "1960s", "1970s", "1980s", "1990s", "2000s".
+  * Subcultures/styles: "Heritage", "Paperboy", "Mod", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore", "Utility", "Victorian", "Edwardian", "Boho", "Coastal", "Coquette", "Cottagecore", "Dark academia", "Light academia", "Eclectic", "Grunge", "Minimalist", "Old money", "Preppy", "Punk", "Resort", "Romantic", "Sporty", "Streetwear", "Western", "Avant-garde", "Basics".
   STRICT NEGATIVE RULES:
   * NEVER put occasion or practicality tags in "aesthetics" ("Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry").
   * Do NOT use "Y2K" for 1950s–1970s/Retro silhouettes or "Whimsigoth" for crisp white/light pieces unless dark, celestial, or gothic cues are actually present.
@@ -93,15 +93,30 @@ Rules:
 - Never invent items or categories that are not visible in the photo.
 - Do NOT default to "Indie sleaze" unless clear late-2000s/early-2010s party-grunge cues are present; prefer era/decade tags ("Vintage", "Retro", "1950s", "1960s", etc.) when those fit better.`;
 
+const SUGGEST_AESTHETICS_PROMPT = `Suggest 4 to 6 distinct, relevant fashion aesthetic, subculture, style, or era tags for this piece image.
+Return ONLY a JSON object with this exact shape:
+{ "aesthetics": ["Tag 1", "Tag 2", "Tag 3", "Tag 4"] }
+Rules:
+- Use concise, recognizable fashion aesthetic, subculture, or era names in sentence case (preferring canonical terms like "Antique", "Vintage", "Retro", "1910s"–"2000s", "Victorian", "Edwardian", "Heritage", "Paperboy", "Mod", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore", "Utility", "Boho", "Coastal", "Coquette", "Cottagecore", "Dark academia", "Light academia", "Eclectic", "Grunge", "Minimalist", "Old money", "Preppy", "Punk", "Resort", "Romantic", "Sporty", "Streetwear", "Western", "Avant-garde", "Basics" — and you may include other accurate fashion aesthetics/micro-trends when visually supported).
+- Apply era tags REGARDLESS of whether the item is a modern recreation: "Antique" = pre-1900, "Vintage" = pre-1950s, "Retro" = 1950s–1970s.
+- Order from strongest visual match to more playful/adjacent styling fit.
+- NEVER put occasion or practicality tags ("Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry", "Formal", "Everyday", "Workwear").
+- Avoid vague filler adjectives ("Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", "Cute").
+- Do NOT repeat any tags already assigned to this item.`;
+
 function sanitizeColorFamily(raw) {
   if (!raw || typeof raw !== "string") return "";
   const hit = VALID_COLOR_FAMILIES.find((c) => c.toLowerCase() === raw.trim().toLowerCase());
   return hit || "";
 }
 
-function sanitizeAesthetics(rawList) {
+function sanitizeAesthetics(rawList, maxCount = 3, excludeList = []) {
   if (!Array.isArray(rawList)) return [];
-  const seen = new Set();
+  const seen = new Set(
+    (Array.isArray(excludeList) ? excludeList : [])
+      .map((t) => String(t || "").trim().toLowerCase())
+      .filter(Boolean)
+  );
   const result = [];
   for (const entry of rawList) {
     const clean = String(entry || "").trim();
@@ -110,13 +125,19 @@ function sanitizeAesthetics(rawList) {
     if (NON_AESTHETIC_TAGS.has(lower) || seen.has(lower)) continue;
     seen.add(lower);
     result.push(clean);
-    if (result.length >= 3) break;
+    if (result.length >= maxCount) break;
   }
   return result;
 }
 
-function normalizeAnalysisPayload(parsed, mode) {
+function normalizeAnalysisPayload(parsed, mode, excludeAesthetics = []) {
   if (!parsed || typeof parsed !== "object") return {};
+
+  if (mode === "suggest_aesthetics") {
+    return {
+      aesthetics: sanitizeAesthetics(parsed.aesthetics, 6, excludeAesthetics),
+    };
+  }
 
   if (mode === "outfit_reference") {
     const pieces = Array.isArray(parsed.pieces)
@@ -219,6 +240,8 @@ export default async function handler(req, res) {
     tasteProfile = null,
     paletteGuidance = "",
     correctionSummary = null,
+    existingTags = [],
+    itemContext = null,
   } = req.body || {};
   if (!imageUrl) {
     return res.status(400).json({ error: "Missing imageUrl" });
@@ -234,16 +257,35 @@ export default async function handler(req, res) {
     const base64Data = Buffer.from(buffer).toString("base64");
 
     const isOutfitRef = mode === "outfit_reference";
+    const isSuggestAesthetics = mode === "suggest_aesthetics";
     const tasteNote = tasteProfile?.topAesthetics?.length
       ? `\nCloset context (use only when visually supported): ${tasteProfile.topAesthetics.join(", ")}.`
       : "";
-    const paletteNote = paletteGuidance ? `\nPalette guidance: ${paletteGuidance}` : "";
+    const paletteNote = !isSuggestAesthetics && paletteGuidance ? `\nPalette guidance: ${paletteGuidance}` : "";
     const correctionNote = formatCorrectionGuidance(correctionSummary);
-    const prompt =
-      (isOutfitRef ? OUTFIT_REFERENCE_PROMPT : SINGLE_ITEM_PROMPT) +
-      tasteNote +
-      paletteNote +
-      correctionNote;
+    const cleanExisting = Array.isArray(existingTags)
+      ? existingTags.map((t) => String(t || "").trim()).filter(Boolean)
+      : [];
+    const existingNote =
+      isSuggestAesthetics && cleanExisting.length
+        ? `\nAlready assigned tags (do NOT repeat these; suggest fresh alternatives): ${cleanExisting.join(", ")}.`
+        : "";
+    const contextParts =
+      isSuggestAesthetics && itemContext && typeof itemContext === "object"
+        ? [
+            itemContext.name && `Name: ${itemContext.name}`,
+            itemContext.category && `Category: ${itemContext.category}`,
+            itemContext.color_name && `Shade: ${itemContext.color_name}`,
+            itemContext.color_family && `Color family: ${itemContext.color_family}`,
+          ].filter(Boolean)
+        : [];
+    const contextNote = contextParts.length ? `\nKnown item details: ${contextParts.join(" | ")}.` : "";
+    const basePrompt = isSuggestAesthetics
+      ? SUGGEST_AESTHETICS_PROMPT
+      : isOutfitRef
+      ? OUTFIT_REFERENCE_PROMPT
+      : SINGLE_ITEM_PROMPT;
+    const prompt = basePrompt + contextNote + existingNote + tasteNote + paletteNote + correctionNote;
 
     const geminiRes = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
@@ -266,7 +308,7 @@ export default async function handler(req, res) {
           ],
           generationConfig: {
             responseMimeType: "application/json",
-            temperature: 0.2,
+            temperature: isSuggestAesthetics ? 0.45 : 0.2,
           },
         }),
       }
@@ -285,7 +327,7 @@ export default async function handler(req, res) {
     rawText = rawText.replace(/```json\s*/gi, "").replace(/```/g, "").trim();
     const parsed = JSON.parse(rawText);
 
-    return res.status(200).json(normalizeAnalysisPayload(parsed, mode));
+    return res.status(200).json(normalizeAnalysisPayload(parsed, mode, cleanExisting));
   } catch (err) {
     return res.status(500).json({ error: err.message || "Unexpected server error" });
   }
