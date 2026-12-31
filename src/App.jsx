@@ -1056,6 +1056,7 @@ const EMPTY_PIECE = {
   undertone: "",
   source: "",
   is_thrifted: false,
+  is_diy: false,
   aesthetics: [],
   occasions: [],
   image_url: "",
@@ -1231,6 +1232,7 @@ function validateAndBuildItemPayload(form) {
       undertone: form.undertone || null,
       source: (form.source || "").trim() || null,
       is_thrifted: Boolean(form.is_thrifted),
+      is_diy: Boolean(form.is_diy),
       aesthetics: form.aesthetics,
       occasions: (form.occasions || []).map(normalizePracticalityTag),
       image_url: form.image_url.trim(),
@@ -2064,6 +2066,7 @@ export default function App() {
       undertone: item.undertone || "",
       source: item.source || "",
       is_thrifted: Boolean(item.is_thrifted),
+      is_diy: Boolean(item.is_diy),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
       occasions: Array.isArray(item.occasions) ? item.occasions.map(normalizePracticalityTag) : [],
       image_url: item.image_url || "",
@@ -2093,6 +2096,7 @@ export default function App() {
       undertone: item.undertone || "",
       source: item.source || "",
       is_thrifted: Boolean(item.is_thrifted),
+      is_diy: Boolean(item.is_diy),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
       occasions: Array.isArray(item.occasions) ? item.occasions.map(normalizePracticalityTag) : [],
       image_url: "",
@@ -2336,6 +2340,26 @@ export default function App() {
     await analyzeQueueEntry(newEntries[0]);
   };
 
+  const queueThumbUrls = useMemo(() => {
+    const map = {};
+    uploadQueue.forEach((entry) => {
+      if (entry.form?.image_url) {
+        map[entry.id] = entry.form.image_url;
+      } else if (entry.file) {
+        map[entry.id] = URL.createObjectURL(entry.file);
+      }
+    });
+    return map;
+  }, [uploadQueue]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(queueThumbUrls).forEach((url) => {
+        if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+      });
+    };
+  }, [queueThumbUrls]);
+
   const selectQueueIndex = (nextIdx) => {
     if (nextIdx < 0 || nextIdx >= uploadQueue.length) return;
     const updated = uploadQueue.map((q, idx) =>
@@ -2349,6 +2373,7 @@ export default function App() {
     setItemForm(target.form);
     setAiGeneratedFields(new Set(target.aiFields || []));
     setAutofillError(target.error || "");
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
     if (target.status !== "saved" && target.analysisState === "idle") {
       analyzeQueueEntry(target);
     }
@@ -2467,11 +2492,14 @@ export default function App() {
         queueRef.current = updated;
         setUploadQueue(updated);
         const nextPending = updated.findIndex((q, idx) => idx > queueIndex && q.status === "pending");
-        if (nextPending !== -1) selectQueueIndex(nextPending);
-        else if (updated.some((q) => q.status === "skipped")) setShowReviewSkippedPrompt(true);
-        else exitQueueToCloset();
-      } else if (!stayOpen) {
-        exitQueueToCloset();
+        if (nextPending !== -1) {
+          selectQueueIndex(nextPending);
+        } else if (updated.some((q) => q.status === "skipped")) {
+          setShowReviewSkippedPrompt(true);
+        } else {
+          exitQueueToCloset();
+          requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+        }
       }
       return true;
     } catch (err) {
@@ -2491,6 +2519,7 @@ export default function App() {
     if (!saved) return;
 
     openEditPieceView(next);
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
   };
 
   const handleSaveItem = async (e) => {
@@ -3611,17 +3640,55 @@ export default function App() {
             </div>
 
             <form onSubmit={handleSaveItem} className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
-              {uploadQueue.length > 1 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-stone-100 text-xs">
-                  <span className="font-medium tabular-nums">Upload queue · {queueIndex + 1} of {uploadQueue.length}</span>
-                  <div className="flex items-center gap-1.5">
-                    <button type="button" disabled={queueIndex === 0} onClick={() => selectQueueIndex(queueIndex - 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Previous</button>
-                    <button type="button" onClick={handleSkipQueueItem} className="rounded-lg border px-2.5 py-1">Skip</button>
-                    <button type="button" disabled={queueIndex >= uploadQueue.length - 1} onClick={() => selectQueueIndex(queueIndex + 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Next</button>
-                    {skippedEntries.length > 0 && <button type="button" onClick={() => setShowReviewSkippedPrompt(true)} className="rounded-full bg-amber-600 text-white px-3 py-1">Revisit skipped pieces? ({skippedEntries.length})</button>}
+              {uploadQueue.length > 1 && (
+                <div className="pb-4 border-b border-stone-200/80 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium tabular-nums">
+                      Upload queue · {queueIndex + 1} of {uploadQueue.length}
+                    </span>
+                    {skippedEntries.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowReviewSkippedPrompt(true)}
+                        className="rounded-full bg-amber-600 text-white px-3 py-1"
+                      >
+                        Revisit skipped pieces? ({skippedEntries.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                    {uploadQueue.map((entry, idx) => {
+                      const isCurrent = idx === queueIndex;
+                      const thumb = queueThumbUrls[entry.id];
+                      return (
+                        <button
+                          key={entry.id}
+                          type="button"
+                          onClick={() => selectQueueIndex(idx)}
+                          className={`relative shrink-0 h-16 w-16 rounded-xl border bg-stone-50 p-1 overflow-hidden transition ${
+                            isCurrent
+                              ? "border-stone-900 ring-2 ring-stone-900"
+                              : "border-stone-200 hover:border-stone-400"
+                          }`}
+                          title={entry.fileName}
+                        >
+                          {thumb ? (
+                            <img src={thumb} alt={entry.fileName} className="h-full w-full object-contain" />
+                          ) : (
+                            <span className="text-[10px] text-stone-400">{idx + 1}</span>
+                          )}
+                          {entry.status === "saved" && (
+                            <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full bg-emerald-600 border border-white" />
+                          )}
+                          {entry.status === "skipped" && (
+                            <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full bg-amber-500 border border-white" />
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              ) : null}
+              )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div
@@ -3843,10 +3910,24 @@ export default function App() {
                       <input list="closet-store-suggestions" type="text" value={itemForm.source || ""} onChange={(e) => setItemForm({ ...itemForm, source: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
                       <datalist id="closet-store-suggestions">{existingStoreSuggestions.map((s) => <option key={s} value={s} />)}</datalist>
                     </div>
-                    <label className="inline-flex items-center gap-2 rounded-lg border bg-stone-50 px-3.5 py-2 text-xs font-medium">
-                      <input type="checkbox" checked={Boolean(itemForm.is_thrifted)} onChange={(e) => setItemForm({ ...itemForm, is_thrifted: e.target.checked })} />
-                      Thrifted
-                    </label>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-2 rounded-lg border bg-stone-50 px-3.5 py-2 text-xs font-medium">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(itemForm.is_thrifted)}
+                          onChange={(e) => setItemForm({ ...itemForm, is_thrifted: e.target.checked })}
+                        />
+                        Thrifted
+                      </label>
+                      <label className="inline-flex items-center gap-2 rounded-lg border bg-stone-50 px-3.5 py-2 text-xs font-medium">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(itemForm.is_diy)}
+                          onChange={(e) => setItemForm({ ...itemForm, is_diy: e.target.checked })}
+                        />
+                        DIY
+                      </label>
+                    </div>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-stone-600 mb-1.5">Status *</label>
@@ -3865,9 +3946,44 @@ export default function App() {
                     </div>
                   )}
                   {formError && <p className="text-xs text-rose-700">{formError}</p>}
-                  <button type="submit" disabled={savingItem || uploading} className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300">
+                  <button
+                    type="submit"
+                    disabled={savingItem || uploading}
+                    className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                  >
                     {savingItem ? "Saving" : editingItemId ? "Save changes" : "Add to closet"}
                   </button>
+
+                  {uploadQueue.length > 1 && (
+                    <div className="grid grid-cols-3 gap-2 pt-3 border-t border-stone-200/80 text-xs">
+                      <button
+                        type="button"
+                        disabled={queueIndex === 0}
+                        onClick={() => selectQueueIndex(queueIndex - 1)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                        <span>Previous</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleSkipQueueItem}
+                        className="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50"
+                      >
+                        Skip
+                      </button>
+                      <button
+                        type="button"
+                        disabled={queueIndex >= uploadQueue.length - 1}
+                        onClick={() => selectQueueIndex(queueIndex + 1)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+                      >
+                        <span>Next</span>
+                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    </div>
+                  )}
+
                   {editingItemId && editNavIndex !== -1 && uploadQueue.length <= 1 && (
                     <div className="flex items-center justify-between pt-4 border-t border-stone-200/80 text-xs">
                       <button
@@ -3879,7 +3995,9 @@ export default function App() {
                         <ArrowLeft className="w-3.5 h-3.5" />
                         Previous piece
                       </button>
-                      <span className="text-stone-500 tabular-nums">{editNavIndex + 1} of {activeClosetPool.length}</span>
+                      <span className="text-stone-500 tabular-nums">
+                        {editNavIndex + 1} of {activeClosetPool.length}
+                      </span>
                       <button
                         type="button"
                         disabled={savingItem || editNavIndex >= activeClosetPool.length - 1}
