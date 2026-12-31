@@ -1268,6 +1268,8 @@ const AESTHETIC_ALIAS_MAP = {
   biker: "Moto",
   barre: "Balletcore",
   egyptian: "Ancient Egypt",
+  "mid-century": "Retro",
+  "mid century": "Retro",
 };
 
 const SHADE_SUGGESTIONS_BY_FAMILY = {
