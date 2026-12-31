@@ -3663,7 +3663,8 @@ export default function App() {
                     <input required type="text" value={itemForm.name} onChange={(e) => { markFormFieldManual("name"); setItemForm({ ...itemForm, name: e.target.value }); }} className="w-full rounded-lg border px-3 py-2 text-sm" />
                   </div>
 
-                  {/* Category chips + Aesthetics */}
+                  {/* Category + Aesthetics */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1.5">Category *</label>
                       <div className="flex flex-wrap gap-1.5">
@@ -3685,7 +3686,34 @@ export default function App() {
                         })}
                       </div>
                     </div>
-
+                    <div>
+                      <label className="block text-xs font-medium text-stone-600 mb-1.5">Aesthetics *</label>
+                      <input
+                        type="text"
+                        placeholder="Type an aesthetic and press enter"
+                        value={aestheticDraft}
+                        onChange={(e) => setAestheticDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addAestheticTag(aestheticDraft);
+                          }
+                        }}
+                        className="w-full rounded-lg border px-3 py-2 text-sm"
+                      />
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {itemForm.aesthetics.map((tag) => (
+                          <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs">
+                            {tag}
+                            <button type="button" onClick={() => removeAestheticTag(tag)}>
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  
                   {/* Side-by-side wrapping color chips: Primary + Primary color name | Secondary (hiding primary) + Undertone */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-stone-100">
                     <div className="space-y-3">
