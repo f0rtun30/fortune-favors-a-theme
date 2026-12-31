@@ -49,6 +49,7 @@ const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
 const WEEKLY_TREND_MS = 7 * 24 * 60 * 60 * 1000;
 const BULK_MAX_FILES = 30;
 const INFINITE_SCROLL_STEP = 12;
+const MAX_SECONDARY_COLORS = 2;
 
 const BRAND_COLORS = {
   owned: "#00bf3b",
@@ -61,13 +62,6 @@ const ITEM_STATUS_HEX = {
   Owned: BRAND_COLORS.owned,
   Purchased: BRAND_COLORS.purchased,
   Wishlist: BRAND_COLORS.wishlist,
-};
-
-const OUTFIT_STATUS_HEX = {
-  Completed: BRAND_COLORS.owned,
-  Complete: BRAND_COLORS.owned,
-  "In progress": BRAND_COLORS.purchased,
-  "On hold": BRAND_COLORS.warmAlert,
 };
 
 const STARTER_TREND_SOURCES = [
@@ -232,6 +226,39 @@ const AESTHETIC_SYNONYM_GROUPS = [
   ["preppy", "academia", "collegiate", "ivyleague"],
 ];
 
+function getItemColorFamilies(item) {
+  if (!item) return [];
+  const primary = item.color_family ? [item.color_family] : [];
+  const secondaries = Array.isArray(item.secondary_colors)
+    ? item.secondary_colors.filter(Boolean).slice(0, MAX_SECONDARY_COLORS)
+    : [];
+  return Array.from(new Set([...primary, ...secondaries]));
+}
+
+function getOutfitColorPalette(linkedPieces) {
+  if (!Array.isArray(linkedPieces) || linkedPieces.length === 0) {
+    return { primary: "", secondary: [], all: [], breakdown: [] };
+  }
+  const counts = {};
+  linkedPieces.forEach((piece) => {
+    getItemColorFamilies(piece).forEach((fam) => {
+      counts[fam] = (counts[fam] || 0) + 1;
+    });
+  });
+  const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const total = sorted.reduce((acc, [, n]) => acc + n, 0) || 1;
+  const top3 = sorted.slice(0, 1 + MAX_SECONDARY_COLORS);
+  return {
+    primary: top3[0]?.[0] || "",
+    secondary: top3.slice(1).map(([c]) => c),
+    all: top3.map(([c]) => c),
+    breakdown: top3.map(([color, count]) => ({
+      color,
+      pct: Math.round((count / total) * 100),
+    })),
+  };
+}
+
 function expandAestheticTokens(tags) {
   const tokens = new Set();
   (tags || []).forEach((raw) => {
@@ -266,7 +293,7 @@ function scoreItemForTrend(item, trend) {
     item.name,
     item.category,
     item.color_name,
-    item.color_family,
+    ...getItemColorFamilies(item),
     item.source,
     ...(Array.isArray(item.aesthetics) ? item.aesthetics : []),
     ...(Array.isArray(item.occasions) ? item.occasions : []),
@@ -276,7 +303,8 @@ function scoreItemForTrend(item, trend) {
     .toLowerCase();
 
   let score = 0;
-  if ((trend.colors || []).includes(item.color_family)) score += 2;
+  const itemColors = getItemColorFamilies(item);
+  if ((trend.colors || []).some((c) => itemColors.includes(c))) score += 2;
   if ((trend.categories || []).includes(item.category)) score += 1;
   (trend.keywords || []).forEach((kw) => {
     if (hay.includes(kw)) score += 3;
@@ -343,6 +371,8 @@ async function analyzeItemPhoto(imageUrl, tasteProfile = null, options = {}) {
       imageUrl,
       tasteProfile,
       mode: options.mode || "single_item",
+      paletteGuidance:
+        "Support tonal/monochrome looks and intentional color contrast equally without penalizing either. Consider both primary and up to 2 secondary colors on each piece.",
     }),
   });
   if (!res.ok) {
@@ -456,13 +486,15 @@ function matchDetectedPiecesToCloset(detectedPieces, aesthetics, closetItems) {
           .filter((t) => t.length > 2);
         const itemText = normalizeNameForMatch(`${item.name} ${item.color_name || ""}`);
         const tokenHits = queryTokens.filter((t) => itemText.includes(t)).length;
-        const colorBonus =
-          spec.colorFamily &&
-          item.color_family &&
-          item.color_family.toLowerCase() === spec.colorFamily.toLowerCase()
-            ? 1
-            : 0;
-        const total = aesOverlap * 3 + tokenHits * 1.5 + colorBonus;
+        const itemColors = getItemColorFamilies(item).map((c) => c.toLowerCase());
+        const targetColors = [
+          spec.colorFamily,
+          ...(Array.isArray(spec.secondaryColors) ? spec.secondaryColors : []),
+        ]
+          .filter(Boolean)
+          .map((c) => c.toLowerCase());
+        const colorOverlap = targetColors.some((tc) => itemColors.includes(tc)) ? 1 : 0;
+        const total = aesOverlap * 3 + tokenHits * 1.5 + colorOverlap;
         return { item, aesOverlap, total };
       })
       .filter((entry) => entry.aesOverlap > 0)
@@ -533,7 +565,7 @@ function inferSeasons(canvasItems) {
     .flatMap((i) => [
       i.name,
       i.category,
-      i.color_family,
+      ...getItemColorFamilies(i),
       i.color_name,
       ...(Array.isArray(i.aesthetics) ? i.aesthetics : []),
       ...(Array.isArray(i.occasions) ? i.occasions : []),
@@ -567,7 +599,7 @@ function inferSeasons(canvasItems) {
 function buildOutfitDescription(canvasItems) {
   if (!canvasItems.length) return "";
   const colors = Array.from(
-    new Set(canvasItems.map((i) => i.color_name || i.color_family).filter(Boolean))
+    new Set(canvasItems.flatMap((i) => [i.color_name || i.color_family, ...(i.secondary_colors || [])]).filter(Boolean))
   ).slice(0, 3);
   const categories = Array.from(
     new Set(canvasItems.map((i) => i.category).filter(Boolean))
@@ -798,7 +830,10 @@ function ActionIcon({
       <button
         type="button"
         disabled={disabled}
-        onClick={onClick}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick?.(e);
+        }}
         title={label}
         aria-label={label}
         className={`p-1.5 rounded-full transition disabled:opacity-40 ${className}`}
@@ -975,13 +1010,20 @@ const SEASON_OPTIONS = [
   { label: "Winter", emoji: "❄️" },
 ];
 
-const OUTFIT_STATUS_HEX_FALLBACK = "#a8a29e";
-
 const OCCASION_OPTIONS = [
-  "Casual", "Day-to-night", "Dressy", "Date night", "Office", "Night out", "Vacation", "Errands",
+  "Casual",
+  "Dressy",
+  "Night out",
+  "Office",
+  "Vacation",
+  "Errands",
 ];
 const PRACTICALITY_OPTIONS = [
-  "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry",
+  "Comfy",
+  "All day",
+  "Layer-friendly",
+  "Travel-friendly",
+  "Compact-carry",
 ];
 const ALL_OCCASION_AND_PRACTICALITY_TAGS = [...OCCASION_OPTIONS, ...PRACTICALITY_OPTIONS];
 
@@ -1009,6 +1051,7 @@ const EMPTY_PIECE = {
   category: "",
   status: "",
   color_family: "",
+  secondary_colors: [],
   color_name: "",
   undertone: "",
   source: "",
@@ -1173,12 +1216,17 @@ function validateAndBuildItemPayload(form) {
     return { error: "Please add at least one aesthetic tag before saving" };
   }
 
+  const secondaryColors = (Array.isArray(form.secondary_colors) ? form.secondary_colors : [])
+    .filter((c) => c && c !== form.color_family)
+    .slice(0, MAX_SECONDARY_COLORS);
+
   return {
     payload: {
       name: form.name.trim(),
       category: form.category,
       status: form.status,
       color_family: form.color_family,
+      secondary_colors: secondaryColors,
       color_name: form.color_name?.trim() || form.color_family,
       undertone: form.undertone || null,
       source: (form.source || "").trim() || null,
@@ -1204,7 +1252,6 @@ export default function App() {
   const [exportToast, setExportToast] = useState("");
 
   const [detailItem, setDetailItem] = useState(null);
-  const [reanalyzingDetail, setReanalyzingDetail] = useState(false);
   const [missingPopoverOutfitId, setMissingPopoverOutfitId] = useState(null);
 
   const [gridCols, setGridCols] = useState(4);
@@ -1630,6 +1677,9 @@ export default function App() {
 
         const loadedItems = (itemsData || []).map((it) => ({
           ...it,
+          secondary_colors: Array.isArray(it.secondary_colors)
+            ? it.secondary_colors.slice(0, MAX_SECONDARY_COLORS)
+            : [],
           occasions: Array.isArray(it.occasions) ? it.occasions.map(normalizePracticalityTag) : [],
         }));
         const loadedOutfits = outfitsData || [];
@@ -2006,6 +2056,9 @@ export default function App() {
       category: item.category || "",
       status: item.status || "",
       color_family: item.color_family || "",
+      secondary_colors: Array.isArray(item.secondary_colors)
+        ? item.secondary_colors.slice(0, MAX_SECONDARY_COLORS)
+        : [],
       color_name: item.color_name || "",
       undertone: item.undertone || "",
       source: item.source || "",
@@ -2032,6 +2085,9 @@ export default function App() {
       category: item.category || "",
       status: item.status || "",
       color_family: item.color_family || "",
+      secondary_colors: Array.isArray(item.secondary_colors)
+        ? item.secondary_colors.slice(0, MAX_SECONDARY_COLORS)
+        : [],
       color_name: item.color_name || "",
       undertone: item.undertone || "",
       source: item.source || "",
@@ -2050,6 +2106,19 @@ export default function App() {
       const next = new Set(prev);
       next.delete(field);
       return next;
+    });
+  };
+
+  const toggleSecondaryColor = (colorName) => {
+    markFormFieldManual("secondary_colors");
+    setItemForm((prev) => {
+      if (colorName === prev.color_family) return prev;
+      const current = Array.isArray(prev.secondary_colors) ? prev.secondary_colors : [];
+      if (current.includes(colorName)) {
+        return { ...prev, secondary_colors: current.filter((c) => c !== colorName) };
+      }
+      if (current.length >= MAX_SECONDARY_COLORS) return prev;
+      return { ...prev, secondary_colors: [...current, colorName] };
     });
   };
 
@@ -2073,6 +2142,17 @@ export default function App() {
     if (data.color_family && (!next.color_family || nextAiFields.has("color_family"))) {
       next.color_family = data.color_family;
       nextAiFields.add("color_family");
+    }
+
+    if (
+      Array.isArray(data.secondary_colors) &&
+      data.secondary_colors.length &&
+      (!Array.isArray(next.secondary_colors) || next.secondary_colors.length === 0 || nextAiFields.has("secondary_colors"))
+    ) {
+      next.secondary_colors = data.secondary_colors
+        .filter((c) => c && c !== next.color_family)
+        .slice(0, MAX_SECONDARY_COLORS);
+      nextAiFields.add("secondary_colors");
     }
 
     if (data.color_name && (!next.color_name || nextAiFields.has("color_name"))) {
@@ -2152,33 +2232,6 @@ export default function App() {
     } finally {
       if (queueEntryId) activeAnalysisIdsRef.current.delete(queueEntryId);
       setAnalyzing(false);
-    }
-  };
-
-  const handleReanalyzeExistingPiece = async (item) => {
-    if (!item?.image_url) return;
-    setReanalyzingDetail(true);
-    try {
-      const data = await analyzeItemPhoto(item.image_url, closetTasteProfile, { mode: "single_item" });
-      const patch = {
-        category: data.category || item.category,
-        color_family: data.color_family || item.color_family,
-        color_name: data.color_name || item.color_name,
-        undertone: data.undertone || item.undertone,
-        aesthetics: Array.isArray(data.aesthetics) && data.aesthetics.length ? data.aesthetics.slice(0, 3) : item.aesthetics,
-      };
-      const { data: updated, error } = await supabase
-        .from("items")
-        .update(patch)
-        .eq("id", item.id)
-        .select()
-        .single();
-      if (!error && updated) {
-        setItems((prev) => prev.map((i) => (i.id === item.id ? updated : i)));
-        setDetailItem(updated);
-      }
-    } finally {
-      setReanalyzingDetail(false);
     }
   };
 
@@ -2433,6 +2486,8 @@ export default function App() {
     return Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || refAesthetics[0] || "";
   }, [canvasItems, refAesthetics]);
 
+  const canvasColorPalette = useMemo(() => getOutfitColorPalette(canvasItems), [canvasItems]);
+
   const persistOutfit = async ({ asDraft = false } = {}) => {
     if (canvasItems.length === 0) return;
     const trimmedName = outfitName.trim();
@@ -2633,7 +2688,10 @@ export default function App() {
       const groupSet = setByItemId[item.id];
       if (setsOnly && !groupSet) return false;
       if (categoryFilters.length && !categoryFilters.includes(item.category)) return false;
-      if (colorFamilyFilters.length && !colorFamilyFilters.some((c) => c.toLowerCase() === (item.color_family || "").toLowerCase())) return false;
+      if (colorFamilyFilters.length) {
+        const itemColors = getItemColorFamilies(item).map((c) => c.toLowerCase());
+        if (!colorFamilyFilters.some((c) => itemColors.includes(c.toLowerCase()))) return false;
+      }
       if (undertoneFilters.length && !undertoneFilters.includes(item.undertone)) return false;
       if (statusFilters.length && !statusFilters.includes(item.status)) return false;
       const itemOccasions = Array.isArray(item.occasions) ? item.occasions.map(normalizePracticalityTag) : [];
@@ -2642,6 +2700,7 @@ export default function App() {
       return (
         (item.name || "").toLowerCase().includes(q) ||
         (item.color_name || "").toLowerCase().includes(q) ||
+        getItemColorFamilies(item).some((c) => c.toLowerCase().includes(q)) ||
         (item.source || "").toLowerCase().includes(q) ||
         (groupSet?.name || "").toLowerCase().includes(q) ||
         (item.aesthetics || []).some((a) => a.toLowerCase().includes(q))
@@ -2677,7 +2736,10 @@ export default function App() {
     return items.filter((item) => {
       if (archivedSet.has(item.id) || isItemDeleted(item)) return false;
       if (drawerCategory !== "All" && item.category !== drawerCategory) return false;
-      if (drawerColorFilter !== "All" && (item.color_family || "").toLowerCase() !== drawerColorFilter.toLowerCase()) return false;
+      if (drawerColorFilter !== "All") {
+        const itemColors = getItemColorFamilies(item).map((c) => c.toLowerCase());
+        if (!itemColors.includes(drawerColorFilter.toLowerCase())) return false;
+      }
       if (!q) return true;
       return (item.name || "").toLowerCase().includes(q) || (item.color_name || "").toLowerCase().includes(q);
     });
@@ -2700,11 +2762,19 @@ export default function App() {
     const q = outfitSearch.trim().toLowerCase();
     const filtered = activeOutfitPool.filter((outfit) => {
       const linkedPieces = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
+      const outfitPalette = getOutfitColorPalette(linkedPieces);
       if (outfitPieceFilterId && !(outfit.outfit_items || []).some((l) => l.item_id === outfitPieceFilterId)) return false;
       const status = outfit.status === "Complete" ? "Completed" : outfit.status;
       if (outfitStatusFilters.length && !outfitStatusFilters.includes(status)) return false;
       if (outfitAestheticFilters.length && !(outfit.aesthetics || []).some((a) => outfitAestheticFilters.includes(a))) return false;
-      if (outfitColorFilters.length && !linkedPieces.some((p) => outfitColorFilters.some((c) => c.toLowerCase() === (p.color_family || "").toLowerCase()))) return false;
+      if (outfitColorFilters.length) {
+        const lowerPalette = outfitPalette.all.map((c) => c.toLowerCase());
+        const pieceMatch = linkedPieces.some((p) => {
+          const pc = getItemColorFamilies(p).map((c) => c.toLowerCase());
+          return outfitColorFilters.some((f) => pc.includes(f.toLowerCase()));
+        });
+        if (!pieceMatch && !outfitColorFilters.some((f) => lowerPalette.includes(f.toLowerCase()))) return false;
+      }
       if (outfitUndertoneFilters.length && !linkedPieces.some((p) => outfitUndertoneFilters.includes(p.undertone))) return false;
       if (outfitOccasionFilters.length && !linkedPieces.some((p) => Array.isArray(p.occasions) && outfitOccasionFilters.some((t) => p.occasions.map(normalizePracticalityTag).includes(t)))) return false;
       if (!q) return true;
@@ -2943,7 +3013,9 @@ export default function App() {
     setBackdropGenCount(nextVariation);
     setGeneratingBackdrop(true);
     setBackdropGenNotice("");
-    const colorSummary = Array.from(new Set(canvasItems.map((i) => i.color_name || i.color_family).filter(Boolean))).join(", ");
+    const colorSummary = Array.from(
+      new Set(canvasItems.flatMap((i) => [i.color_name || i.color_family, ...(i.secondary_colors || [])]).filter(Boolean))
+    ).join(", ");
     const prompt = `Editorial fashion photography backdrop for "${outfitName.trim() || "Blank canvas"}" (${inferredAesthetic || "eclectic"}), mood colors ${colorSummary || "neutral"}. Variation #${nextVariation}.`;
     try {
       const res = await fetch("/api/generate-backdrop", {
@@ -3410,14 +3482,22 @@ export default function App() {
                         const isDeleted = isItemDeleted(item);
                         const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
                         return (
-                          <div key={item.id} className={`rounded-2xl border bg-white p-3 shadow-sm text-left flex flex-col min-w-0 ${isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200"}`}>
+                          <div
+                            key={item.id}
+                            onClick={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
+                            className={`rounded-2xl border bg-white p-3 shadow-sm text-left flex flex-col min-w-0 cursor-pointer transition ${
+                              isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200 hover:border-stone-300"
+                            }`}
+                          >
                             <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
                               <div className="absolute top-2.5 left-2.5 z-10">
-                                <CardCheckbox checked={isChecked} label={`Select ${item.name}`} onChange={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))} />
+                                <CardCheckbox
+                                  checked={isChecked}
+                                  label={`Select ${item.name}`}
+                                  onChange={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
+                                />
                               </div>
-                              <button type="button" onClick={() => setDetailItem(item)} className="h-full w-full flex items-center justify-center">
-                                <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
-                              </button>
+                              <img src={item.image_url} alt={item.name} className="h-full w-full object-contain pointer-events-none" />
                             </div>
                             <div className="flex items-center gap-1 mt-2.5 overflow-x-auto no-scrollbar min-h-[24px]">
                               {aes.map((a) => (
@@ -3431,9 +3511,19 @@ export default function App() {
                             </div>
                             <div className="mt-auto pt-3 space-y-2">
                               {isDeleted ? (
-                                <button type="button" onClick={() => restoreItems([item])} className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white">Restore piece</button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); restoreItems([item]); }}
+                                  className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white"
+                                >
+                                  Restore piece
+                                </button>
                               ) : (
-                                <button onClick={() => { addToCanvas(item); setActiveTab("outfits"); setOutfitView("style"); }} className="w-full rounded-lg py-1.5 text-xs font-medium bg-stone-900 text-white hover:bg-stone-700">
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); addToCanvas(item); setActiveTab("outfits"); setOutfitView("style"); }}
+                                  className="w-full rounded-lg py-1.5 text-xs font-medium bg-stone-900 text-white hover:bg-stone-700"
+                                >
                                   + Add to look
                                 </button>
                               )}
@@ -3580,8 +3670,21 @@ export default function App() {
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Color *</label>
-                      <select required value={itemForm.color_family} onChange={(e) => { markFormFieldManual("color_family"); setItemForm({ ...itemForm, color_family: e.target.value }); }} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
+                      <label className="block text-xs font-medium text-stone-600 mb-1">Primary color *</label>
+                      <select
+                        required
+                        value={itemForm.color_family}
+                        onChange={(e) => {
+                          const nextPrimary = e.target.value;
+                          markFormFieldManual("color_family");
+                          setItemForm((prev) => ({
+                            ...prev,
+                            color_family: nextPrimary,
+                            secondary_colors: (prev.secondary_colors || []).filter((c) => c !== nextPrimary),
+                          }));
+                        }}
+                        className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
+                      >
                         <option value="">Select color</option>
                         {COLOR_FAMILY_DATA.map(({ name }) => <option key={name} value={name}>{name}</option>)}
                       </select>
@@ -3600,6 +3703,37 @@ export default function App() {
                       </select>
                     </div>
                   </div>
+
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-medium text-stone-600">Secondary colors (up to {MAX_SECONDARY_COLORS})</label>
+                      <span className="text-[11px] text-stone-400 tabular-nums">
+                        {(itemForm.secondary_colors || []).length}/{MAX_SECONDARY_COLORS}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
+                        const isPrimary = itemForm.color_family === name;
+                        const active = (itemForm.secondary_colors || []).includes(name);
+                        const atCap = !active && (itemForm.secondary_colors || []).length >= MAX_SECONDARY_COLORS;
+                        return (
+                          <button
+                            key={name}
+                            type="button"
+                            disabled={isPrimary || atCap}
+                            onClick={() => toggleSecondaryColor(name)}
+                            className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border transition disabled:opacity-35 ${
+                              active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700"
+                            }`}
+                          >
+                            <FabricSwatch shades={shades} isMetallic={isMetallic} size={14} />
+                            <span>{name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1.5">Occasion</label>
@@ -3767,6 +3901,7 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
                     {filteredAndSortedOutfits.map((outfit) => {
                       const linkedPieces = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
+                      const palette = getOutfitColorPalette(linkedPieces);
                       const missingPieces = linkedPieces.filter((p) => p.status !== "Owned");
                       const isCompleted = outfit.status === "Completed" || (linkedPieces.length > 0 && missingPieces.length === 0);
                       const isDeleted = isOutfitDeleted(outfit);
@@ -3822,6 +3957,12 @@ export default function App() {
                           <button type="button" onClick={() => openOutfitInCanvas(outfit)} className="text-left">
                             <h3 className="text-base font-medium hover:underline">{outfit.name}</h3>
                           </button>
+
+                          {palette.all.length > 0 && (
+                            <p className="text-[11px] text-stone-500">
+                              {palette.breakdown.map((b) => `${b.color} ${b.pct}%`).join(" · ")}
+                            </p>
+                          )}
 
                           {linkedPieces.length > 0 && (
                             <div className="mt-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-stone-100">
@@ -4216,6 +4357,16 @@ export default function App() {
                     )}
                   </div>
 
+                  {canvasColorPalette.all.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-600">
+                      {canvasColorPalette.breakdown.map((b, i) => (
+                        <span key={b.color} className="rounded-full bg-white border border-stone-200 px-2 py-0.5">
+                          {i === 0 ? "Primary: " : ""}{b.color} {b.pct}%
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="relative">
                     <textarea
                       rows={2}
@@ -4483,15 +4634,30 @@ export default function App() {
               <img src={detailItem.image_url} alt={detailItem.name} className="max-h-72 object-contain" />
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {(detailItem.aesthetics || []).map((t) => <span key={t} className="rounded-full bg-stone-100 px-2.5 py-1 text-xs">{t}</span>)}
+              {getItemColorFamilies(detailItem).map((color, idx) => (
+                <span key={color} className="rounded-full bg-stone-900/5 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-700">
+                  {idx === 0 ? `Primary: ${color}` : color}
+                </span>
+              ))}
+              {(detailItem.aesthetics || []).map((t) => (
+                <span key={t} className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs">{t}</span>
+              ))}
             </div>
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t">
-              <button type="button" disabled={reanalyzingDetail} onClick={() => handleReanalyzeExistingPiece(detailItem)} className="inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-medium">
-                <RefreshCw className={`w-3.5 h-3.5 ${reanalyzingDetail ? "animate-spin" : ""}`} />
-                Re-analyze
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t">
+              <button
+                type="button"
+                onClick={() => duplicatePieceIntoForm(detailItem)}
+                className="rounded-lg border border-stone-300 bg-white py-2 text-xs font-medium text-stone-800 hover:bg-stone-50"
+              >
+                Duplicate
               </button>
-              <button type="button" onClick={() => openEditPieceView(detailItem)} className="flex-1 rounded-lg bg-stone-900 text-white py-2 text-xs font-medium">Edit piece</button>
-              <button type="button" onClick={() => duplicatePieceIntoForm(detailItem)} className="rounded-lg border px-3.5 py-2 text-xs font-medium">Duplicate</button>
+              <button
+                type="button"
+                onClick={() => openEditPieceView(detailItem)}
+                className="rounded-lg bg-stone-900 text-white py-2 text-xs font-medium hover:bg-stone-700"
+              >
+                Edit
+              </button>
             </div>
           </div>
         </div>
