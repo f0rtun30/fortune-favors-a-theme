@@ -1399,6 +1399,7 @@ function TagTypeahead({
     </div>
   );
 }
+const ROLLING_ANALYSIS_WINDOW = 3;
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
@@ -3817,10 +3818,29 @@ export default function App() {
             <form onSubmit={handleSaveItem} className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
               {uploadQueue.length > 1 && (
                 <div className="pb-4 border-b border-stone-200/80 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium tabular-nums">
-                      Upload queue · {queueIndex + 1} of {uploadQueue.length}
-                    </span>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium tabular-nums">
+                        Upload queue · {queueIndex + 1} of {uploadQueue.length}
+                      </span>
+                      {uploadQueue[queueIndex]?.analysisState === "running" && (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-2.5 py-1 text-[11px] font-medium text-stone-600">
+                          <span className="h-1.5 w-1.5 rounded-full bg-stone-500 animate-pulse" />
+                          Analyzing details…
+                        </span>
+                      )}
+                    </div>
+                    {skippedEntries.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowReviewSkippedPrompt(true)}
+                        className="rounded-full bg-amber-600 text-white px-3 py-1"
+                      >
+                        Revisit skipped pieces? ({skippedEntries.length})
+                      </button>
+                    )}
+                  </div>
+                  
                     {skippedEntries.length > 0 && (
                       <button
                         type="button"
