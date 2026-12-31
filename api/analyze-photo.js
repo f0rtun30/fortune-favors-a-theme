@@ -162,6 +162,45 @@ function normalizeAnalysisPayload(parsed, mode) {
   };
 }
 
+function formatCorrectionGuidance(summary) {
+  if (!summary || typeof summary !== "object") return "";
+  const lines = [];
+  const fmtSwaps = (list) =>
+    Array.isArray(list)
+      ? list
+          .filter((s) => s?.from && s?.to)
+          .slice(0, 5)
+          .map((s) => `"${s.from}" → "${s.to}"${s.count > 1 ? ` (${s.count}x)` : ""}`)
+          .join(", ")
+      : "";
+  const fmtTags = (list) =>
+    Array.isArray(list)
+      ? list
+          .filter((t) => t?.tag)
+          .slice(0, 6)
+          .map((t) => `"${t.tag}"${t.count > 1 ? ` (${t.count}x)` : ""}`)
+          .join(", ")
+      : "";
+
+  const catSwaps = fmtSwaps(summary.categorySwaps);
+  if (catSwaps) lines.push(`- Category fixes: ${catSwaps}`);
+  const colorSwaps = fmtSwaps(summary.colorSwaps);
+  if (colorSwaps) lines.push(`- Primary color fixes: ${colorSwaps}`);
+  const undertoneSwaps = fmtSwaps(summary.undertoneSwaps);
+  if (undertoneSwaps) lines.push(`- Undertone fixes: ${undertoneSwaps}`);
+  const aesRemoved = fmtTags(summary.aestheticsRemoved);
+  if (aesRemoved) lines.push(`- Aesthetics user often removes: ${aesRemoved}`);
+  const aesAdded = fmtTags(summary.aestheticsAdded);
+  if (aesAdded) lines.push(`- Aesthetics user often adds: ${aesAdded}`);
+  const occRemoved = fmtTags(summary.occasionsRemoved);
+  if (occRemoved) lines.push(`- Occasion/practicality tags user often removes: ${occRemoved}`);
+  const occAdded = fmtTags(summary.occasionsAdded);
+  if (occAdded) lines.push(`- Occasion/practicality tags user often adds: ${occAdded}`);
+
+  if (!lines.length) return "";
+  return `\nRecent user corrections (apply ONLY when visually supported—do not force if clearly inaccurate for this photo):\n${lines.join("\n")}`;
+}
+
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     return res.status(405).json({ error: "Method not allowed" });
@@ -174,8 +213,13 @@ export default async function handler(req, res) {
       .json({ error: "Missing GEMINI_API_KEY on server" });
   }
 
-  const { imageUrl, mode = "single_item", tasteProfile = null, paletteGuidance = "" } =
-    req.body || {};
+  const {
+    imageUrl,
+    mode = "single_item",
+    tasteProfile = null,
+    paletteGuidance = "",
+    correctionSummary = null,
+  } = req.body || {};
   if (!imageUrl) {
     return res.status(400).json({ error: "Missing imageUrl" });
   }
@@ -194,7 +238,12 @@ export default async function handler(req, res) {
       ? `\nCloset context (use only when visually supported): ${tasteProfile.topAesthetics.join(", ")}.`
       : "";
     const paletteNote = paletteGuidance ? `\nPalette guidance: ${paletteGuidance}` : "";
-    const prompt = (isOutfitRef ? OUTFIT_REFERENCE_PROMPT : SINGLE_ITEM_PROMPT) + tasteNote + paletteNote;
+    const correctionNote = formatCorrectionGuidance(correctionSummary);
+    const prompt =
+      (isOutfitRef ? OUTFIT_REFERENCE_PROMPT : SINGLE_ITEM_PROMPT) +
+      tasteNote +
+      paletteNote +
+      correctionNote;
 
     const geminiRes = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,

@@ -371,6 +371,7 @@ async function analyzeItemPhoto(imageUrl, tasteProfile = null, options = {}) {
       imageUrl,
       tasteProfile,
       mode: options.mode || "single_item",
+      correctionSummary: options.correctionSummary || null,
       paletteGuidance:
         "Support tonal/monochrome looks and intentional color contrast equally without penalizing either. Consider both primary and up to 2 secondary colors on each piece.",
     }),
@@ -1402,6 +1403,137 @@ function TagTypeahead({
   );
 }
 const ROLLING_ANALYSIS_WINDOW = 3;
+const MAX_CORRECTION_EVENTS = 40;
+
+function extractAiSnapshot(data) {
+  if (!data || typeof data !== "object") return null;
+  return {
+    category: data.category || "",
+    color_family: data.color_family || "",
+    color_name: data.color_name || "",
+    undertone: data.undertone || "",
+    aesthetics: Array.isArray(data.aesthetics) ? data.aesthetics.filter(Boolean) : [],
+    occasions: Array.isArray(data.occasions) ? data.occasions.filter(Boolean).map(normalizePracticalityTag) : [],
+  };
+}
+
+function normalizeCorrectionMemory(raw) {
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.events)) return { events: [] };
+  return { events: raw.events.slice(0, MAX_CORRECTION_EVENTS) };
+}
+
+function computeCorrectionEvent(aiOriginal, savedForm) {
+  if (!aiOriginal || !savedForm) return null;
+  const event = { ts: new Date().toISOString() };
+  let changed = false;
+
+  if (aiOriginal.category && savedForm.category && aiOriginal.category !== savedForm.category) {
+    event.categorySwap = { from: aiOriginal.category, to: savedForm.category };
+    changed = true;
+  }
+  if (aiOriginal.color_family && savedForm.color_family && aiOriginal.color_family !== savedForm.color_family) {
+    event.colorSwap = { from: aiOriginal.color_family, to: savedForm.color_family };
+    changed = true;
+  }
+  if (aiOriginal.undertone && savedForm.undertone && aiOriginal.undertone !== savedForm.undertone) {
+    event.undertoneSwap = { from: aiOriginal.undertone, to: savedForm.undertone };
+    changed = true;
+  }
+
+  const aiAes = new Set((aiOriginal.aesthetics || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean));
+  const savedAesList = (savedForm.aesthetics || []).map((t) => String(t).trim()).filter(Boolean);
+  const savedAesLower = new Set(savedAesList.map((t) => t.toLowerCase()));
+  const aesRemoved = (aiOriginal.aesthetics || [])
+    .map((t) => String(t).trim())
+    .filter((t) => t && !savedAesLower.has(t.toLowerCase()));
+  const aesAdded = savedAesList.filter((t) => !aiAes.has(t.toLowerCase()));
+  if (aesRemoved.length) {
+    event.aestheticsRemoved = aesRemoved;
+    changed = true;
+  }
+  if (aesAdded.length) {
+    event.aestheticsAdded = aesAdded;
+    changed = true;
+  }
+
+  const aiOcc = new Set((aiOriginal.occasions || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean));
+  const savedOccList = (savedForm.occasions || []).map((t) => String(t).trim()).filter(Boolean);
+  const savedOccLower = new Set(savedOccList.map((t) => t.toLowerCase()));
+  const occRemoved = (aiOriginal.occasions || [])
+    .map((t) => String(t).trim())
+    .filter((t) => t && !savedOccLower.has(t.toLowerCase()));
+  const occAdded = savedOccList.filter((t) => !aiOcc.has(t.toLowerCase()));
+  if (occRemoved.length) {
+    event.occasionsRemoved = occRemoved;
+    changed = true;
+  }
+  if (occAdded.length) {
+    event.occasionsAdded = occAdded;
+    changed = true;
+  }
+
+  return changed ? event : null;
+}
+
+function summarizeCorrectionMemory(memory) {
+  const events = Array.isArray(memory?.events) ? memory.events : [];
+  if (!events.length) return null;
+
+  const tallySwap = (getter) => {
+    const map = new Map();
+    events.forEach((ev) => {
+      const s = getter(ev);
+      if (!s?.from || !s?.to) return;
+      const key = `${s.from}|||${s.to}`;
+      const existing = map.get(key);
+      map.set(key, { from: s.from, to: s.to, count: (existing?.count || 0) + 1 });
+    });
+    return Array.from(map.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+  };
+
+  const tallyTags = (getter) => {
+    const map = new Map();
+    events.forEach((ev) => {
+      (getter(ev) || []).forEach((raw) => {
+        const tag = String(raw || "").trim();
+        if (!tag) return;
+        const key = tag.toLowerCase();
+        const existing = map.get(key);
+        map.set(key, { tag: existing?.tag || tag, count: (existing?.count || 0) + 1 });
+      });
+    });
+    return Array.from(map.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+  };
+
+  return {
+    categorySwaps: tallySwap((ev) => ev.categorySwap),
+    colorSwaps: tallySwap((ev) => ev.colorSwap),
+    undertoneSwaps: tallySwap((ev) => ev.undertoneSwap),
+    aestheticsRemoved: tallyTags((ev) => ev.aestheticsRemoved),
+    aestheticsAdded: tallyTags((ev) => ev.aestheticsAdded),
+    occasionsRemoved: tallyTags((ev) => ev.occasionsRemoved),
+    occasionsAdded: tallyTags((ev) => ev.occasionsAdded),
+  };
+}
+
+function dedupeCaseInsensitive(list) {
+  const seen = new Set();
+  const out = [];
+  list.forEach((raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(clean);
+  });
+  return out;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
@@ -1549,23 +1681,61 @@ export default function App() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [items]);
 
+  const [correctionMemory, setCorrectionMemory] = useState({ events: [] });
+  const correctionMemoryRef = useRef({ events: [] });
+  correctionMemoryRef.current = correctionMemory;
+  const [sessionAestheticTags, setSessionAestheticTags] = useState([]);
+  const sessionAestheticTagsRef = useRef([]);
+  sessionAestheticTagsRef.current = sessionAestheticTags;
+  const [sessionStoreTags, setSessionStoreTags] = useState([]);
+  const singleAiOriginalRef = useRef(null);
+
   const closetTasteProfile = useMemo(() => {
     const counts = {};
     items.forEach((item) => {
       (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((tag) => {
-        counts[tag] = (counts[tag] || 0) + 1;
+        const clean = String(tag || "").trim();
+        if (!clean) return;
+        counts[clean] = (counts[clean] || 0) + 1;
       });
     });
-    const topAesthetics = Object.entries(counts)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
+    const allSavedAesthetics = Object.entries(counts)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
       .map(([tag]) => tag);
+    const topAesthetics = dedupeCaseInsensitive([...sessionAestheticTags, ...allSavedAesthetics]).slice(0, 8);
     return {
       topAesthetics,
+      allSavedAesthetics,
       eraSupport: ["Ancient Egypt", "1910s", "Edwardian", "1920s", "1930s", "1940s", "WWII", "Vintage", "Heritage"],
       subcultureSupport: ["Paperboy", "Indie sleaze", "Whimsigoth", "Balletcore", "Moto"],
     };
-  }, [items]);
+  }, [items, sessionAestheticTags]);
+
+  const recordCorrection = useCallback(
+    (aiOriginal, savedForm) => {
+      const event = computeCorrectionEvent(aiOriginal, savedForm);
+      if (!event) return;
+      const nextMemory = {
+        events: [event, ...(correctionMemoryRef.current?.events || [])].slice(0, MAX_CORRECTION_EVENTS),
+      };
+      correctionMemoryRef.current = nextMemory;
+      setCorrectionMemory(nextMemory);
+      syncAppState("ai_correction_memory", nextMemory);
+    },
+    [syncAppState]
+  );
+
+  const rememberSessionStore = useCallback((raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return;
+    setSessionStoreTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 30));
+  }, []);
+
+  const rememberSessionAesthetic = useCallback((raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return;
+    setSessionAestheticTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 40));
+  }, []);
 
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const [selectedOutfitIds, setSelectedOutfitIds] = useState([]);
@@ -1698,6 +1868,28 @@ export default function App() {
   const [showExitQueueDialog, setShowExitQueueDialog] = useState(false);
   const [pendingExitAction, setPendingExitAction] = useState(null);
   const [exitingQueueSave, setExitingQueueSave] = useState(false);
+
+  const liveStoreSuggestions = useMemo(() => {
+    const queueStores = uploadQueue.map((q) => q.form?.source).filter(Boolean);
+    return dedupeCaseInsensitive([
+      ...sessionStoreTags,
+      itemForm.source,
+      ...queueStores,
+      ...existingStoreSuggestions,
+    ]);
+  }, [sessionStoreTags, itemForm.source, uploadQueue, existingStoreSuggestions]);
+
+  const liveAestheticSuggestions = useMemo(() => {
+    const queueTags = uploadQueue.flatMap((q) => (Array.isArray(q.form?.aesthetics) ? q.form.aesthetics : []));
+    const activeTags = Array.isArray(itemForm.aesthetics) ? itemForm.aesthetics : [];
+    return dedupeCaseInsensitive([
+      ...sessionAestheticTags,
+      ...activeTags,
+      ...queueTags,
+      ...closetTasteProfile.allSavedAesthetics,
+      ...CANONICAL_AESTHETICS,
+    ]);
+  }, [sessionAestheticTags, itemForm.aesthetics, uploadQueue, closetTasteProfile.allSavedAesthetics]);
 
   const activeAnalysisIdsRef = useRef(new Set());
   const queueRef = useRef([]);
@@ -1868,7 +2060,13 @@ export default function App() {
           const { data: stateRows } = await supabase
             .from("app_state")
             .select("key, value")
-            .in("key", ["item_sets", "style_insights_history", "trend_cards", "weekly_trend_feed"]);
+            .in("key", [
+              "item_sets",
+              "style_insights_history",
+              "trend_cards",
+              "weekly_trend_feed",
+              "ai_correction_memory",
+            ]);
           (stateRows || []).forEach((row) => {
             if (row.key === "item_sets" && row.value && typeof row.value === "object") setItemSets(row.value);
             if (row.key === "style_insights_history" && Array.isArray(row.value)) setInsightHistory(row.value);
@@ -1876,6 +2074,11 @@ export default function App() {
             if (row.key === "weekly_trend_feed" && row.value && typeof row.value === "object") {
               if (Array.isArray(row.value.trends) && row.value.trends.length > 0) setWeeklyTrends(row.value.trends.slice(0, 10));
               if (row.value.updatedAt) setWeeklyTrendsUpdatedAt(row.value.updatedAt);
+            }
+            if (row.key === "ai_correction_memory" && row.value && typeof row.value === "object") {
+              const normalized = normalizeCorrectionMemory(row.value);
+              correctionMemoryRef.current = normalized;
+              setCorrectionMemory(normalized);
             }
           });
         } catch {}
@@ -2217,6 +2420,7 @@ export default function App() {
     setExitingQueueSave(false);
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
+    singleAiOriginalRef.current = null;
     setAestheticDraft("");
     setAutofillError("");
     setFormError("");
@@ -2236,6 +2440,7 @@ export default function App() {
     setExitingQueueSave(false);
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
+    singleAiOriginalRef.current = null;
     setEditingItemId(item.id);
     setAiGeneratedFields(new Set());
     setItemForm({
@@ -2428,7 +2633,18 @@ export default function App() {
     }
     try {
       setAnalyzing(true);
-      const data = await analyzeItemPhoto(imageUrl, closetTasteProfile, { mode: "single_item" });
+      const liveTasteProfile = {
+        ...closetTasteProfile,
+        topAesthetics: dedupeCaseInsensitive([
+          ...(sessionAestheticTagsRef.current || []),
+          ...(closetTasteProfile.topAesthetics || []),
+        ]).slice(0, 10),
+      };
+      const data = await analyzeItemPhoto(imageUrl, liveTasteProfile, {
+        mode: "single_item",
+        correctionSummary: summarizeCorrectionMemory(correctionMemoryRef.current),
+      });
+      const snapshot = extractAiSnapshot(data);
       if (queueEntryId) {
         let updatedAiFields = null;
         setUploadQueue((prev) => {
@@ -2439,7 +2655,14 @@ export default function App() {
               aiFields: q.aiFields || new Set(),
             });
             updatedAiFields = nextAiFields;
-            return { ...q, analysisState: "done", error: "", form: nextForm, aiFields: nextAiFields };
+            return {
+              ...q,
+              analysisState: "done",
+              error: "",
+              form: nextForm,
+              aiFields: nextAiFields,
+              aiOriginal: q.aiOriginal || snapshot,
+            };
           });
           queueRef.current = next;
           return next;
@@ -2455,6 +2678,9 @@ export default function App() {
           });
         }
       } else {
+        if (!singleAiOriginalRef.current && snapshot) {
+          singleAiOriginalRef.current = snapshot;
+        }
         setItemForm((prev) => {
           const { nextForm, nextAiFields } = applyAnalysisToForm(data, prev, {
             isReanalyze: force,
@@ -2589,6 +2815,7 @@ export default function App() {
       status: "pending",
       analysisState: "idle",
       savedItemId: null,
+      aiOriginal: null,
       error: "",
       aiFields: new Set(),
       form: { ...EMPTY_PIECE },
@@ -2695,6 +2922,9 @@ export default function App() {
       if (error) throw error;
 
       setItems((prev) => (existingId ? prev.map((i) => (i.id === existingId ? data : i)) : [data, ...prev]));
+      recordCorrection(currentEntry.aiOriginal, itemForm);
+      if (itemForm.source) rememberSessionStore(itemForm.source);
+      (itemForm.aesthetics || []).forEach(rememberSessionAesthetic);
 
       const updated = queueRef.current.map((q, idx) =>
         idx === queueIndex
@@ -2740,6 +2970,7 @@ export default function App() {
       return;
     }
     markFormFieldManual("aesthetics");
+    rememberSessionAesthetic(clean);
     setItemForm((prev) =>
       prev.aesthetics.some((a) => a.toLowerCase() === clean.toLowerCase())
         ? prev
@@ -2830,6 +3061,9 @@ export default function App() {
           ? await supabase.from("items").update(payload).eq("id", existingId).select().single()
           : await supabase.from("items").insert([payload]).select().single();
         if (error) throw error;
+        recordCorrection(entry.aiOriginal, entry.form);
+        if (entry.form?.source) rememberSessionStore(entry.form.source);
+        (entry.form?.aesthetics || []).forEach(rememberSessionAesthetic);
         savedRecords.push({ data, isUpdate: Boolean(existingId) });
         if (!existingId || entry.status !== "saved") savedCount += 1;
       }
@@ -2914,6 +3148,10 @@ export default function App() {
       if (error) throw error;
 
       setItems((prev) => (existingQueueId ? prev.map((i) => (i.id === existingQueueId ? data : i)) : [data, ...prev]));
+      recordCorrection(currentQueueEntry?.aiOriginal || singleAiOriginalRef.current, itemForm);
+      singleAiOriginalRef.current = null;
+      if (itemForm.source) rememberSessionStore(itemForm.source);
+      (itemForm.aesthetics || []).forEach(rememberSessionAesthetic);
 
       if (uploadQueue.length > 0) {
         const updated = queueRef.current.map((q, idx) =>
@@ -4270,7 +4508,7 @@ export default function App() {
                         value={aestheticDraft}
                         onChange={setAestheticDraft}
                         onSelect={(tag) => addAestheticTag(tag)}
-                        options={[...CANONICAL_AESTHETICS, ...closetTasteProfile.topAesthetics]}
+                        options={liveAestheticSuggestions}
                         aliases={AESTHETIC_ALIAS_MAP}
                         placeholder="Type an aesthetic (e.g., Utility, Vintage)"
                         customLabel="Add aesthetic"
@@ -4413,14 +4651,17 @@ export default function App() {
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end pt-4 border-t border-stone-200/80">
                     <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Store</label>
+                      <label className="block text-xs font-medium text-stone-600 mb-1">Store / Brand</label>
                       <TagTypeahead
                         value={itemForm.source || ""}
                         onChange={(val) => setItemForm({ ...itemForm, source: val })}
-                        onSelect={(val) => setItemForm({ ...itemForm, source: val })}
-                        options={existingStoreSuggestions}
-                        placeholder="Start typing a store name"
-                        customLabel="Use store"
+                        onSelect={(val) => {
+                          rememberSessionStore(val);
+                          setItemForm({ ...itemForm, source: val });
+                        }}
+                        options={liveStoreSuggestions}
+                        placeholder="Start typing a store or brand"
+                        customLabel="Use store / brand"
                       />
                     </div>
                     <div className="flex items-center gap-2">
