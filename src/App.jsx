@@ -2355,19 +2355,28 @@ export default function App() {
       nextAiFields.add("undertone");
     }
 
+    const blockedAestheticSet = new Set(
+      ALL_OCCASION_AND_PRACTICALITY_TAGS.map((t) => t.toLowerCase())
+    );
+
     if (Array.isArray(data.aesthetics) && data.aesthetics.length) {
-      const capped = data.aesthetics.slice(0, 3);
-      if (!next.aesthetics.length || nextAiFields.has("aesthetics")) {
-        next.aesthetics = capped;
-        nextAiFields.add("aesthetics");
-      } else if (isReanalyze) {
-        const merged = [...next.aesthetics];
-        capped.forEach((tag) => {
-          if (!merged.some((t) => t.toLowerCase() === tag.toLowerCase()) && merged.length < 3) {
-            merged.push(tag);
-          }
-        });
-        next.aesthetics = merged;
+      const capped = data.aesthetics
+        .map((t) => String(t || "").trim())
+        .filter((t) => t && !blockedAestheticSet.has(t.toLowerCase()))
+        .slice(0, 3);
+      if (capped.length) {
+        if (!next.aesthetics.length || nextAiFields.has("aesthetics")) {
+          next.aesthetics = capped;
+          nextAiFields.add("aesthetics");
+        } else if (isReanalyze) {
+          const merged = [...next.aesthetics];
+          capped.forEach((tag) => {
+            if (!merged.some((t) => t.toLowerCase() === tag.toLowerCase()) && merged.length < 3) {
+              merged.push(tag);
+            }
+          });
+          next.aesthetics = merged;
+        }
       }
     }
 
@@ -2571,6 +2580,14 @@ export default function App() {
   const addAestheticTag = (raw) => {
     const clean = raw.trim();
     if (!clean) return;
+    if (
+      ALL_OCCASION_AND_PRACTICALITY_TAGS.some(
+        (t) => t.toLowerCase() === clean.toLowerCase()
+      )
+    ) {
+      setFormError(`"${clean}" belongs under Occasion or Practicality, not Aesthetics.`);
+      return;
+    }
     markFormFieldManual("aesthetics");
     setItemForm((prev) =>
       prev.aesthetics.some((a) => a.toLowerCase() === clean.toLowerCase())
