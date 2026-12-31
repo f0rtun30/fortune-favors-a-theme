@@ -36,6 +36,8 @@ import {
   Columns3,
   BarChart3,
   ExternalLink,
+  FlipHorizontal2,
+  Crop,
 } from "lucide-react";
 import { createClient } from "@supabase/supabase-js";
 
@@ -351,16 +353,206 @@ async function uploadToImageKit(file) {
   return data.url;
 }
 
+const DEFAULT_PHOTO_EDIT = { zoom: 1, panX: 0, panY: 0, rotation: 0, flipH: false };
+
+function isImageKitUrl(url) {
+  return Boolean(url && url.includes("ik.imagekit.io"));
+}
+
+function parseImageKitTransforms(url) {
+  if (!isImageKitUrl(url)) return { base: url || "", params: new URLSearchParams(), tokens: [] };
+  try {
+    const parsed = new URL(url);
+    const tokens = [];
+    // Normalize any path-based tr:... segment into query-based tr= tokens
+    parsed.pathname = parsed.pathname.replace(/\/tr:([^/]+)\//, (_, seg) => {
+      seg.split(",").forEach((t) => {
+        const clean = t.trim();
+        if (clean) tokens.push(clean);
+      });
+      return "/";
+    });
+    const rawTr = parsed.searchParams.get("tr") || "";
+    rawTr.split(",").forEach((t) => {
+      const clean = t.trim();
+      if (clean && !tokens.includes(clean)) tokens.push(clean);
+    });
+    parsed.searchParams.delete("tr");
+    return { base: `${parsed.origin}${parsed.pathname}`, params: parsed.searchParams, tokens };
+  } catch {
+    return { base: url, params: new URLSearchParams(), tokens: [] };
+  }
+}
+
+function buildImageKitUrl(url, updater) {
+  if (!isImageKitUrl(url)) return url;
+  const { base, params, tokens } = parseImageKitTransforms(url);
+  const nextTokens = updater([...tokens]).filter(Boolean);
+  if (nextTokens.length > 0) {
+    params.set("tr", nextTokens.join(","));
+  }
+  const qs = params.toString().replace(/%2C/gi, ",");
+  return qs ? `${base}?${qs}` : base;
+}
+
 function withTransparentBg(url) {
-  if (!url) return url;
-  if (!url.includes("ik.imagekit.io")) return url;
-  if (url.includes("bgremove") || url.includes("bg-remove")) return url;
-  const separator = url.includes("?") ? "&" : "?";
-  return `${url}${separator}tr=e-bgremove,f-png`;
+  if (!isImageKitUrl(url)) return url;
+  return buildImageKitUrl(url, (tokens) => {
+    const next = tokens.filter((t) => t !== "e-bgremove" && t !== "e-bg-remove" && t !== "f-png" && !/^t-/.test(t));
+    return ["e-bgremove", "f-png", "t-true", ...next];
+  });
 }
 
 function hasBgRemoved(url) {
   return Boolean(url && (url.includes("bgremove") || url.includes("bg-remove")));
+}
+
+function hasImageKitAutoTrim(url) {
+  if (!isImageKitUrl(url)) return false;
+  return parseImageKitTransforms(url).tokens.some((t) => t === "t-true" || /^t-\d+$/.test(t));
+}
+
+function getImageKitRotation(url) {
+  if (!isImageKitUrl(url)) return 0;
+  const rt = parseImageKitTransforms(url).tokens.find((t) => /^rt-\d+$/.test(t));
+  if (!rt) return 0;
+  const deg = Number(rt.slice(3)) % 360;
+  return [0, 90, 180, 270].includes(deg) ? deg : 0;
+}
+
+function hasImageKitFlipH(url) {
+  if (!isImageKitUrl(url)) return false;
+  return parseImageKitTransforms(url).tokens.includes("fl-h");
+}
+
+function hasImageKitEdits(url) {
+  return hasImageKitAutoTrim(url) || getImageKitRotation(url) !== 0 || hasImageKitFlipH(url);
+}
+
+function loadImageWithCors(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Could not load image for editing (the web host may block direct cropping)."));
+    img.src = url;
+  });
+}
+
+function trimCanvasMargins(srcCanvas) {
+  const { width, height } = srcCanvas;
+  const ctx = srcCanvas.getContext("2d");
+  const imgData = ctx.getImageData(0, 0, width, height);
+  const data = imgData.data;
+
+  // Detect whether image has meaningful transparency
+  const cornerIdx = [0, (width - 1) * 4, (height - 1) * width * 4, ((height - 1) * width + (width - 1)) * 4];
+  const useAlpha = cornerIdx.some((idx) => data[idx + 3] < 245);
+
+  // Sample average corner color when opaque (for solid/white backgrounds)
+  let bgR = 255, bgG = 255, bgB = 255;
+  if (!useAlpha) {
+    bgR = Math.round(cornerIdx.reduce((s, i) => s + data[i], 0) / 4);
+    bgG = Math.round(cornerIdx.reduce((s, i) => s + data[i + 1], 0) / 4);
+    bgB = Math.round(cornerIdx.reduce((s, i) => s + data[i + 2], 0) / 4);
+  }
+
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  const tolerance = 18;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const isBg = useAlpha
+        ? data[i + 3] < 15
+        : Math.abs(data[i] - bgR) <= tolerance &&
+          Math.abs(data[i + 1] - bgG) <= tolerance &&
+          Math.abs(data[i + 2] - bgB) <= tolerance;
+      if (!isBg) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (maxX <= minX || maxY <= minY) return srcCanvas;
+  const boxW = maxX - minX + 1;
+  const boxH = maxY - minY + 1;
+  const pad = Math.max(6, Math.round(Math.max(boxW, boxH) * 0.025));
+  const outW = boxW + pad * 2;
+  const outH = boxH + pad * 2;
+
+  const out = document.createElement("canvas");
+  out.width = outW;
+  out.height = outH;
+  const octx = out.getContext("2d");
+  if (!useAlpha) {
+    octx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
+    octx.fillRect(0, 0, outW, outH);
+  }
+  octx.drawImage(srcCanvas, minX, minY, boxW, boxH, pad, pad, boxW, boxH);
+  return out;
+}
+
+async function bakePhotoEditsToFile(imageUrl, { zoom = 1, panX = 0, panY = 0, rotation = 0, flipH = false, trim = false } = {}) {
+  const img = await loadImageWithCors(imageUrl);
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  if (!srcW || !srcH) throw new Error("Could not read image dimensions.");
+
+  // Cap working resolution so uploads remain crisp and fast
+  const maxDim = 1200;
+  const baseScale = Math.min(1, maxDim / Math.max(srcW, srcH));
+  const drawW = Math.max(1, Math.round(srcW * baseScale));
+  const drawH = Math.max(1, Math.round(srcH * baseScale));
+
+  const rotated90 = rotation % 180 !== 0;
+  let workCanvas = document.createElement("canvas");
+  workCanvas.width = rotated90 ? drawH : drawW;
+  workCanvas.height = rotated90 ? drawW : drawH;
+  const wctx = workCanvas.getContext("2d");
+  wctx.save();
+  wctx.translate(workCanvas.width / 2, workCanvas.height / 2);
+  wctx.rotate((rotation * Math.PI) / 180);
+  if (flipH) wctx.scale(-1, 1);
+  wctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  wctx.restore();
+
+  if (trim) {
+    workCanvas = trimCanvasMargins(workCanvas);
+  }
+
+  let finalCanvas = workCanvas;
+  if (Math.abs(zoom - 1) > 0.001) {
+    const fw = workCanvas.width;
+    const fh = workCanvas.height;
+    const out = document.createElement("canvas");
+    out.width = fw;
+    out.height = fh;
+    const octx = out.getContext("2d");
+    if (zoom > 1) {
+      const cropW = fw / zoom;
+      const cropH = fh / zoom;
+      // panX/panY are percentage offsets relative to frame size (-0.5..0.5)
+      const cx = fw / 2 - panX * fw;
+      const cy = fh / 2 - panY * fh;
+      const sx = Math.max(0, Math.min(fw - cropW, cx - cropW / 2));
+      const sy = Math.max(0, Math.min(fh - cropH, cy - cropH / 2));
+      octx.drawImage(workCanvas, sx, sy, cropW, cropH, 0, 0, fw, fh);
+    } else {
+      const scaledW = fw * zoom;
+      const scaledH = fh * zoom;
+      const dx = (fw - scaledW) / 2;
+      const dy = (fh - scaledH) / 2;
+      octx.drawImage(workCanvas, 0, 0, fw, fh, dx, dy, scaledW, scaledH);
+    }
+    finalCanvas = out;
+  }
+
+  const blob = await new Promise((resolve) => finalCanvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Could not export edited image.");
+  return new File([blob], `piece-edited-${Date.now()}.png`, { type: "image/png" });
 }
 
 async function analyzeItemPhoto(imageUrl, tasteProfile = null, options = {}) {
@@ -1917,6 +2109,10 @@ export default function App() {
   const [aestheticCandidates, setAestheticCandidates] = useState([]);
   const [aestheticSuggestError, setAestheticSuggestError] = useState("");
   const suggestAestheticsReqRef = useRef(0);
+  const [photoEdit, setPhotoEdit] = useState(DEFAULT_PHOTO_EDIT);
+  const [applyingPhotoEdit, setApplyingPhotoEdit] = useState(false);
+  const [photoEditError, setPhotoEditError] = useState("");
+  const photoPanDragRef = useRef(null);
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
@@ -2500,6 +2696,8 @@ export default function App() {
     setSuggestingAesthetics(false);
     setAestheticCandidates([]);
     setAestheticSuggestError("");
+    setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setPhotoEditError("");
     setAutofillError("");
     setFormError("");
     setActiveTab("closet");
@@ -2543,6 +2741,8 @@ export default function App() {
     setSuggestingAesthetics(false);
     setAestheticCandidates([]);
     setAestheticSuggestError("");
+    setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setPhotoEditError("");
     setAutofillError("");
     setFormError("");
     setActiveTab("closet");
@@ -2792,6 +2992,156 @@ export default function App() {
     }
   };
 
+  const hasPendingPhotoBake =
+    Math.abs(photoEdit.zoom - 1) > 0.001 || photoEdit.rotation !== 0 || photoEdit.flipH;
+
+  const canResetPhoto =
+    hasPendingPhotoBake || hasImageKitEdits(itemForm.image_url);
+
+  const clampPan = (zoom, x, y) => {
+    if (zoom <= 1) return { panX: 0, panY: 0 };
+    const maxOffset = Math.max(0, (zoom - 1) / (2 * zoom));
+    return {
+      panX: Math.max(-maxOffset, Math.min(maxOffset, x)),
+      panY: Math.max(-maxOffset, Math.min(maxOffset, y)),
+    };
+  };
+
+  const handlePhotoZoom = (delta) => {
+    if (!itemForm.image_url || applyingPhotoEdit) return;
+    setPhotoEditError("");
+    setPhotoEdit((prev) => {
+      const nextZoom = Math.max(0.75, Math.min(3, Math.round((prev.zoom + delta) * 100) / 100));
+      const { panX, panY } = clampPan(nextZoom, prev.panX, prev.panY);
+      return { ...prev, zoom: nextZoom, panX, panY };
+    });
+  };
+
+  const handlePhotoRotate = () => {
+    if (!itemForm.image_url || applyingPhotoEdit) return;
+    setPhotoEditError("");
+    if (isImageKitUrl(itemForm.image_url)) {
+      const nextDeg = (getImageKitRotation(itemForm.image_url) + 90) % 360;
+      const nextUrl = buildImageKitUrl(itemForm.image_url, (tokens) => {
+        const rest = tokens.filter((t) => !/^rt-\d+$/.test(t));
+        return nextDeg === 0 ? rest : [...rest, `rt-${nextDeg}`];
+      });
+      setItemForm((prev) => ({ ...prev, image_url: nextUrl }));
+    } else {
+      setPhotoEdit((prev) => ({ ...prev, rotation: (prev.rotation + 90) % 360 }));
+    }
+  };
+
+  const handlePhotoFlipH = () => {
+    if (!itemForm.image_url || applyingPhotoEdit) return;
+    setPhotoEditError("");
+    if (isImageKitUrl(itemForm.image_url)) {
+      const flipped = hasImageKitFlipH(itemForm.image_url);
+      const nextUrl = buildImageKitUrl(itemForm.image_url, (tokens) => {
+        const rest = tokens.filter((t) => t !== "fl-h");
+        return flipped ? rest : [...rest, "fl-h"];
+      });
+      setItemForm((prev) => ({ ...prev, image_url: nextUrl }));
+    } else {
+      setPhotoEdit((prev) => ({ ...prev, flipH: !prev.flipH }));
+    }
+  };
+
+  const handlePhotoAutoTrim = async () => {
+    if (!itemForm.image_url || applyingPhotoEdit) return;
+    setPhotoEditError("");
+    if (isImageKitUrl(itemForm.image_url)) {
+      const trimmed = hasImageKitAutoTrim(itemForm.image_url);
+      const nextUrl = buildImageKitUrl(itemForm.image_url, (tokens) => {
+        const rest = tokens.filter((t) => t !== "t-true" && !/^t-\d+$/.test(t));
+        return trimmed ? rest : [...rest, "t-true"];
+      });
+      setItemForm((prev) => ({ ...prev, image_url: nextUrl }));
+      return;
+    }
+    setApplyingPhotoEdit(true);
+    try {
+      const file = await bakePhotoEditsToFile(itemForm.image_url, {
+        ...photoEdit,
+        trim: true,
+      });
+      const uploadedUrl = await uploadToImageKit(file);
+      const trimmedUrl = buildImageKitUrl(uploadedUrl, (tokens) =>
+        tokens.includes("t-true") ? tokens : [...tokens, "t-true"]
+      );
+      setItemForm((prev) => ({ ...prev, image_url: trimmedUrl }));
+      setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    } catch (err) {
+      setPhotoEditError(err.message || "Could not auto-trim this photo.");
+    } finally {
+      setApplyingPhotoEdit(false);
+    }
+  };
+
+  const handlePhotoResetEdits = () => {
+    if (!itemForm.image_url || applyingPhotoEdit) return;
+    setPhotoEditError("");
+    setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    if (isImageKitUrl(itemForm.image_url)) {
+      const nextUrl = buildImageKitUrl(itemForm.image_url, (tokens) =>
+        tokens.filter((t) => t !== "t-true" && !/^t-\d+$/.test(t) && !/^rt-\d+$/.test(t) && t !== "fl-h")
+      );
+      setItemForm((prev) => ({ ...prev, image_url: nextUrl }));
+    }
+  };
+
+  const commitPendingPhotoEdits = async () => {
+    if (!itemForm.image_url || !hasPendingPhotoBake) return itemForm.image_url;
+    setApplyingPhotoEdit(true);
+    setPhotoEditError("");
+    try {
+      const file = await bakePhotoEditsToFile(itemForm.image_url, photoEdit);
+      const uploadedUrl = await uploadToImageKit(file);
+      setItemForm((prev) => ({ ...prev, image_url: uploadedUrl }));
+      setPhotoEdit(DEFAULT_PHOTO_EDIT);
+      return uploadedUrl;
+    } catch (err) {
+      const msg = err.message || "Could not apply photo adjustments.";
+      setPhotoEditError(msg);
+      throw new Error(msg);
+    } finally {
+      setApplyingPhotoEdit(false);
+    }
+  };
+
+  const handlePhotoPanStart = (e) => {
+    if (photoEdit.zoom <= 1 || applyingPhotoEdit) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    photoPanDragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origPanX: photoEdit.panX,
+      origPanY: photoEdit.panY,
+      width: rect.width || 1,
+      height: rect.height || 1,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handlePhotoPanMove = (e) => {
+    const drag = photoPanDragRef.current;
+    if (!drag) return;
+    const dx = (e.clientX - drag.startX) / (drag.width * photoEdit.zoom);
+    const dy = (e.clientY - drag.startY) / (drag.height * photoEdit.zoom);
+    setPhotoEdit((prev) => {
+      const clamped = clampPan(prev.zoom, drag.origPanX + dx, drag.origPanY + dy);
+      return { ...prev, ...clamped };
+    });
+  };
+
+  const handlePhotoPanEnd = (e) => {
+    if (photoPanDragRef.current) {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+      photoPanDragRef.current = null;
+    }
+  };
+
   const handleRemoveBackgroundNow = () => {
     if (!itemForm.image_url || hasBgRemoved(itemForm.image_url)) return;
     setItemForm((prev) => ({ ...prev, image_url: withTransparentBg(prev.image_url) }));
@@ -2940,7 +3290,9 @@ export default function App() {
     const updated = overrideQueue
       ? overrideQueue
       : sourceQueue.map((q, idx) =>
-          idx === queueIndex ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields) } : q
+          idx === queueIndex
+            ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields), photoEdit }
+            : q
         );
     queueRef.current = updated;
     queueIndexRef.current = nextIdx;
@@ -2949,6 +3301,8 @@ export default function App() {
     const target = updated[nextIdx];
     setItemForm(target.form);
     setAiGeneratedFields(new Set(target.aiFields || []));
+    setPhotoEdit(target.photoEdit || DEFAULT_PHOTO_EDIT);
+    setPhotoEditError("");
     setAutofillError(target.error || "");
     suggestAestheticsReqRef.current += 1;
     setSuggestingAesthetics(false);
@@ -2994,7 +3348,7 @@ export default function App() {
     if (!currentEntry) return;
 
     setFormError("");
-    const { payload, error: validationError } = validateAndBuildItemPayload(itemForm);
+    const { error: validationError } = validateAndBuildItemPayload(itemForm);
     if (validationError) {
       setFormError(validationError);
       return;
@@ -3002,16 +3356,22 @@ export default function App() {
 
     setSavingItem(true);
     try {
+      let formToSave = itemForm;
+      if (hasPendingPhotoBake) {
+        const committedUrl = await commitPendingPhotoEdits();
+        formToSave = { ...itemForm, image_url: committedUrl };
+      }
+      const { payload: finalPayload } = validateAndBuildItemPayload(formToSave);
       const existingId = currentEntry.savedItemId || null;
       const { data, error } = existingId
-        ? await supabase.from("items").update(payload).eq("id", existingId).select().single()
-        : await supabase.from("items").insert([payload]).select().single();
+        ? await supabase.from("items").update(finalPayload).eq("id", existingId).select().single()
+        : await supabase.from("items").insert([finalPayload]).select().single();
       if (error) throw error;
 
       setItems((prev) => (existingId ? prev.map((i) => (i.id === existingId ? data : i)) : [data, ...prev]));
-      recordCorrection(currentEntry.aiOriginal, itemForm);
-      if (itemForm.source) rememberSessionStore(itemForm.source);
-      (itemForm.aesthetics || []).forEach(rememberSessionAesthetic);
+      recordCorrection(currentEntry.aiOriginal, formToSave);
+      if (formToSave.source) rememberSessionStore(formToSave.source);
+      (formToSave.aesthetics || []).forEach(rememberSessionAesthetic);
 
       const updated = queueRef.current.map((q, idx) =>
         idx === queueIndex
@@ -3019,8 +3379,9 @@ export default function App() {
               ...q,
               status: "saved",
               savedItemId: data.id,
-              form: { ...itemForm },
+              form: { ...formToSave },
               aiFields: new Set(aiGeneratedFields),
+              photoEdit: DEFAULT_PHOTO_EDIT,
               error: "",
             }
           : q
@@ -3042,6 +3403,8 @@ export default function App() {
 
   const handleRemovePhoto = () => {
     setItemForm((prev) => ({ ...prev, image_url: "" }));
+    setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setPhotoEditError("");
     setAutofillError("");
   };
 
@@ -3157,6 +3520,8 @@ export default function App() {
     setSuggestingAesthetics(false);
     setAestheticCandidates([]);
     setAestheticSuggestError("");
+    setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setPhotoEditError("");
     setItemForm(EMPTY_PIECE);
   };
 
@@ -3185,7 +3550,9 @@ export default function App() {
     setFormError("");
 
     const snapshot = queueRef.current.map((q, idx) =>
-      idx === queueIndex ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields) } : q
+      idx === queueIndex
+        ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields), photoEdit }
+        : q
     );
 
     const savedRecords = [];
@@ -3196,8 +3563,21 @@ export default function App() {
         const entry = snapshot[i];
         // Skip untouched already-saved items; always upsert unsaved valid items and the active item if valid.
         if (entry.status === "saved" && i !== queueIndex) continue;
-        const { payload, error: validationError } = validateAndBuildItemPayload(entry.form);
+        const { error: validationError } = validateAndBuildItemPayload(entry.form);
         if (validationError) continue; // Drop incomplete items per handoff spec
+
+        let entryForm = entry.form;
+        const entryEdit = entry.photoEdit;
+        if (
+          entryEdit &&
+          entryForm.image_url &&
+          (Math.abs(entryEdit.zoom - 1) > 0.001 || entryEdit.rotation !== 0 || entryEdit.flipH)
+        ) {
+          const file = await bakePhotoEditsToFile(entryForm.image_url, entryEdit);
+          const uploadedUrl = await uploadToImageKit(file);
+          entryForm = { ...entryForm, image_url: uploadedUrl };
+        }
+        const { payload } = validateAndBuildItemPayload(entryForm);
 
         const existingId = entry.savedItemId || null;
         const { data, error } = existingId
@@ -3258,7 +3638,7 @@ export default function App() {
 
   const saveCurrentItemRecord = async ({ stayOpen = false } = {}) => {
     setFormError("");
-    const { payload, error: validationError } = validateAndBuildItemPayload(itemForm);
+    const { error: validationError } = validateAndBuildItemPayload(itemForm);
     if (validationError) {
       setFormError(validationError);
       return false;
@@ -3266,10 +3646,17 @@ export default function App() {
 
     setSavingItem(true);
     try {
+      let formToSave = itemForm;
+      if (hasPendingPhotoBake) {
+        const committedUrl = await commitPendingPhotoEdits();
+        formToSave = { ...itemForm, image_url: committedUrl };
+      }
+      const { payload: finalPayload } = validateAndBuildItemPayload(formToSave);
+
       if (editingItemId) {
         const { data, error } = await supabase
           .from("items")
-          .update(payload)
+          .update(finalPayload)
           .eq("id", editingItemId)
           .select()
           .single();
@@ -3286,15 +3673,15 @@ export default function App() {
       const existingQueueId = currentQueueEntry?.savedItemId || null;
 
       const { data, error } = existingQueueId
-        ? await supabase.from("items").update(payload).eq("id", existingQueueId).select().single()
-        : await supabase.from("items").insert([payload]).select().single();
+        ? await supabase.from("items").update(finalPayload).eq("id", existingQueueId).select().single()
+        : await supabase.from("items").insert([finalPayload]).select().single();
       if (error) throw error;
 
       setItems((prev) => (existingQueueId ? prev.map((i) => (i.id === existingQueueId ? data : i)) : [data, ...prev]));
-      recordCorrection(currentQueueEntry?.aiOriginal || singleAiOriginalRef.current, itemForm);
+      recordCorrection(currentQueueEntry?.aiOriginal || singleAiOriginalRef.current, formToSave);
       singleAiOriginalRef.current = null;
-      if (itemForm.source) rememberSessionStore(itemForm.source);
-      (itemForm.aesthetics || []).forEach(rememberSessionAesthetic);
+      if (formToSave.source) rememberSessionStore(formToSave.source);
+      (formToSave.aesthetics || []).forEach(rememberSessionAesthetic);
 
       if (uploadQueue.length > 0) {
         const updated = queueRef.current.map((q, idx) =>
@@ -3303,8 +3690,9 @@ export default function App() {
                 ...q,
                 status: "saved",
                 savedItemId: data.id,
-                form: { ...itemForm },
+                form: { ...formToSave },
                 aiFields: new Set(aiGeneratedFields),
+                photoEdit: DEFAULT_PHOTO_EDIT,
                 error: "",
               }
             : q
@@ -4591,20 +4979,143 @@ export default function App() {
                   className={`lg:col-span-5 flex flex-col gap-3 rounded-xl border p-4 ${isDraggingFiles ? "border-stone-900 bg-stone-100" : "border-stone-200 bg-stone-50"}`}
                 >
                   <label className="text-xs font-medium text-stone-700">Photo *</label>
-                  <div className="relative flex-1 rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                  <div className="relative flex-1 rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[300px]">
                     {itemForm.image_url ? (
                       <>
-                        <button type="button" onClick={handleRemovePhoto} className="absolute top-2.5 right-2.5 rounded-full bg-white border p-1.5 text-stone-500 hover:text-rose-600" aria-label="Remove photo"><X className="w-3.5 h-3.5" /></button>
-                        <img src={itemForm.image_url} alt="Preview" className="max-h-64 w-auto object-contain" />
+                        <button type="button" onClick={handleRemovePhoto} className="absolute top-2.5 right-2.5 z-20 rounded-full bg-white/95 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-rose-600" aria-label="Remove photo"><X className="w-3.5 h-3.5" /></button>
+                        {photoEdit.zoom > 1 && (
+                          <span className="pointer-events-none absolute top-2.5 left-2.5 z-20 rounded-full bg-stone-900/75 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                            Drag to recenter
+                          </span>
+                        )}
+                        <div className="relative w-full flex-1 flex items-center justify-center min-h-[240px] pb-11">
+                          <div
+                            onPointerDown={handlePhotoPanStart}
+                            onPointerMove={handlePhotoPanMove}
+                            onPointerUp={handlePhotoPanEnd}
+                            onPointerCancel={handlePhotoPanEnd}
+                            className={`relative overflow-hidden rounded-lg flex items-center justify-center max-h-64 max-w-full ${
+                              photoEdit.zoom > 1 ? "cursor-grab active:cursor-grabbing touch-none" : ""
+                            }`}
+                          >
+                            <img
+                              src={itemForm.image_url}
+                              alt="Preview"
+                              draggable={false}
+                              style={{
+                                transform: `scale(${photoEdit.zoom}) translate(${photoEdit.panX * 100}%, ${photoEdit.panY * 100}%) rotate(${photoEdit.rotation}deg) scaleX(${photoEdit.flipH ? -1 : 1})`,
+                              }}
+                              className="max-h-64 w-auto object-contain select-none transition-transform duration-100 ease-out"
+                            />
+                          </div>
+                        </div>
+
+                        {/* Compact photo adjustment toolbar over bottom edge */}
+                        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-0.5 rounded-full border border-stone-200/90 bg-white/95 px-1.5 py-1 shadow-sm backdrop-blur-xs max-w-[calc(100%-1.5rem)]">
+                          <button
+                            type="button"
+                            onClick={() => handlePhotoZoom(-0.15)}
+                            disabled={applyingPhotoEdit || uploading || photoEdit.zoom <= 0.75}
+                            title="Zoom out"
+                            aria-label="Zoom out"
+                            className="rounded-full p-1.5 text-stone-600 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+                          >
+                            <ZoomOut className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPhotoEdit((prev) => ({ ...prev, zoom: 1, panX: 0, panY: 0 }))}
+                            disabled={applyingPhotoEdit || uploading}
+                            title="Reset zoom to 100%"
+                            className="min-w-[38px] text-center text-[11px] font-medium tabular-nums text-stone-700 hover:text-stone-900 disabled:opacity-40"
+                          >
+                            {Math.round(photoEdit.zoom * 100)}%
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handlePhotoZoom(0.15)}
+                            disabled={applyingPhotoEdit || uploading || photoEdit.zoom >= 3}
+                            title="Zoom in"
+                            aria-label="Zoom in"
+                            className="rounded-full p-1.5 text-stone-600 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </button>
+                          <span className="mx-0.5 h-4 w-px bg-stone-200" />
+                          <button
+                            type="button"
+                            onClick={handlePhotoRotate}
+                            disabled={applyingPhotoEdit || uploading}
+                            title="Rotate 90°"
+                            aria-label="Rotate 90 degrees"
+                            className="rounded-full p-1.5 text-stone-600 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-35"
+                          >
+                            <RotateCw className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handlePhotoFlipH}
+                            disabled={applyingPhotoEdit || uploading}
+                            title="Flip horizontally"
+                            aria-label="Flip horizontally"
+                            className={`rounded-full p-1.5 transition disabled:opacity-35 ${
+                              hasImageKitFlipH(itemForm.image_url) || photoEdit.flipH
+                                ? "bg-stone-900 text-white"
+                                : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+                            }`}
+                          >
+                            <FlipHorizontal2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handlePhotoAutoTrim}
+                            disabled={applyingPhotoEdit || uploading}
+                            title={hasImageKitAutoTrim(itemForm.image_url) ? "Remove auto-trim" : "Auto-trim empty margins"}
+                            aria-label="Auto-trim empty margins"
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium transition disabled:opacity-35 ${
+                              hasImageKitAutoTrim(itemForm.image_url)
+                                ? "bg-stone-900 text-white"
+                                : "text-stone-700 hover:bg-stone-100 hover:text-stone-900"
+                            }`}
+                          >
+                            <Crop className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Trim</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handlePhotoResetEdits}
+                            disabled={applyingPhotoEdit || uploading || !canResetPhoto}
+                            title="Reset photo adjustments"
+                            aria-label="Reset photo adjustments"
+                            className="rounded-full p-1.5 text-stone-600 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-30"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                          {hasPendingPhotoBake && (
+                            <>
+                              <span className="mx-0.5 h-4 w-px bg-stone-200" />
+                              <button
+                                type="button"
+                                onClick={() => commitPendingPhotoEdits().catch(() => {})}
+                                disabled={applyingPhotoEdit || uploading}
+                                className="inline-flex items-center gap-1 rounded-full bg-stone-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-stone-700 disabled:opacity-50"
+                              >
+                                <Check className="w-3 h-3" />
+                                {applyingPhotoEdit ? "Applying…" : "Apply"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+
                         {autofillError && !editingItemId && (
-                          <div className="absolute inset-0 bg-white/80 backdrop-blur-[1px] flex flex-col items-center justify-center p-4 text-center">
+                          <div className="absolute inset-0 z-30 bg-white/80 backdrop-blur-[1px] flex flex-col items-center justify-center p-4 text-center">
                             <button type="button" onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, true)} className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white shadow">
                               <RefreshCw className="w-3.5 h-3.5" />
                               Retry
                             </button>
                           </div>
                         )}
-                        <button type="button" onClick={handleRemoveBackgroundNow} disabled={hasBgRemoved(itemForm.image_url)} className="mt-3 w-full rounded-lg border bg-stone-50 px-3 py-2 text-xs font-medium disabled:opacity-50">
+                        <button type="button" onClick={handleRemoveBackgroundNow} disabled={hasBgRemoved(itemForm.image_url)} className="mt-2 w-full rounded-lg border bg-stone-50 px-3 py-2 text-xs font-medium disabled:opacity-50">
                           {hasBgRemoved(itemForm.image_url) ? "Background removed" : "Remove background"}
                         </button>
                       </>
@@ -4615,6 +5126,7 @@ export default function App() {
                       </div>
                     )}
                   </div>
+                  {photoEditError && <p className="text-xs text-rose-700">{photoEditError}</p>}
                   {autofillError && !editingItemId && <p className="text-xs text-amber-800">{autofillError}</p>}
                   <label className="w-full inline-flex items-center justify-center gap-2 cursor-pointer rounded-lg border bg-white px-4 py-2.5 text-sm font-medium">
                     <Upload className="w-4 h-4" />
