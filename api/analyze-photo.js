@@ -56,7 +56,16 @@ const SINGLE_ITEM_PROMPT = `Analyze this fashion/clothing piece image and return
 - "secondary_colors": array of 0 to 2 distinct additional color families from that exact same list (do NOT repeat "color_family" here; use for multi-color prints, trims, or accents)
 - "color_name": specific shade name in sentence case (e.g., "Bright orange", "Coral", "Peach", "Tangerine", "Rust", "Lilac", "Espresso", "Pewter", "Burgundy"). MUST be more specific than "color_family"—do NOT just repeat the bare family name like "Orange", "Blue", or "Purple" unless truly plain. Avoid overly ornate gemstone names.
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
-- "aesthetics": array of 1 to 3 recognized fashion subcultures, vibes, or style eras (e.g., ["Ancient Egypt", "1910s", "Edwardian", "1920s", "1930s", "1940s", "WWII", "Heritage", "Vintage", "Paperboy", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore"]). NEVER put occasion or practicality tags here (no "Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry") and avoid vague adjectives like "Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", or "Cute".
+- "aesthetics": array of 1 to 3 recognized fashion subcultures, vibes, or era tags using this exact scale REGARDLESS of whether the item is a modern recreation:
+  * "Antique" = pre-1900 / earliest historical styles (only if clearly visible).
+  * "Vintage" = pre-mid-century eras (before 1950s, e.g., "1910s", "Edwardian", "1920s", "1930s", "1940s", "WWII").
+  * "Retro" = mid-century eras (1950s, 1960s, 1970s—pair with the decade when clear).
+  * Subcultures/styles: "Heritage", "Paperboy", "Mod", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore".
+  STRICT NEGATIVE RULES:
+  * NEVER put occasion or practicality tags in "aesthetics" ("Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry").
+  * Do NOT use "Y2K" for 1950s–1970s/Retro silhouettes or "Whimsigoth" for crisp white/light pieces unless dark, celestial, or gothic cues are actually present.
+  * Do NOT default berets, cloches, or pillbox hats to "Paperboy" when "1960s", "Mod", or "Retro" fits better.
+  * Avoid vague adjectives like "Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", or "Cute".
 - "occasions": array of 0 to 4 matching tags chosen strictly from: ["Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry"]`;
 
 const OUTFIT_REFERENCE_PROMPT = `You are a fashion editor decomposing a reference outfit or collage photo for closet matching.
@@ -78,8 +87,8 @@ Return ONLY valid JSON with this exact shape:
 Rules:
 - List every distinct garment or accessory visible in the photo as its own entry in "pieces".
 - Do NOT collapse the whole look into one jacket or item.
-- Prefer era/decade and subculture tags (e.g., Ancient Egypt, 1910s, Edwardian, 1920s, 1930s, 1940s, WWII, Heritage, Vintage, Paperboy, Indie sleaze, Whimsigoth) over generic defaults when visual cues support them.
-- Never put occasion or practicality tags (such as Casual, Dressy, Comfy, Layer-friendly, Compact-carry) in "aesthetics".
+- Apply era tags REGARDLESS of whether the pieces are modern recreations: use "Vintage" for pre-1950s eras (1910s–1940s, Edwardian, WWII), "Retro" for mid-century/1950s–1970s vibes, and "Antique" only for pre-1900 cues.
+- Never put occasion or practicality tags (such as Casual, Dressy, Comfy, Layer-friendly, Compact-carry) in "aesthetics", and do not force "Y2K" or "Whimsigoth" onto retro/mid-century looks.
 - Never invent items or categories that are not visible in the photo.`;
 
 function sanitizeColorFamily(raw) {
