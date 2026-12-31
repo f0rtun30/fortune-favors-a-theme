@@ -3715,7 +3715,7 @@ export default function App() {
                   </div>
                   
                   {/* Side-by-side wrapping color chips: Primary + Primary color name | Secondary (hiding primary) + Undertone */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-stone-100">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-stone-200/80">
                     <div className="space-y-3">
                       <div>
                         <label className="block text-xs font-medium text-stone-600 mb-1.5">Primary color *</label>
@@ -3804,7 +3804,7 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-stone-200/80">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1.5">Occasion</label>
                       <div className="flex flex-wrap gap-1.5">
@@ -3822,7 +3822,7 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end pt-4 border-t border-stone-200/80">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1">Store</label>
                       <input list="closet-store-suggestions" type="text" value={itemForm.source || ""} onChange={(e) => setItemForm({ ...itemForm, source: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
