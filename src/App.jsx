@@ -9,6 +9,7 @@ import {
   MapPin,
   Search,
   Upload,
+  Share2,
   RotateCcw,
   RotateCw,
   Undo2,
@@ -18,7 +19,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowLeftRight,
-  SkipForward,
   ZoomIn,
   ZoomOut,
   Image as ImageIcon,
@@ -48,7 +48,6 @@ const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
 const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
 const WEEKLY_TREND_MS = 7 * 24 * 60 * 60 * 1000;
 const BULK_MAX_FILES = 30;
-const ROLLING_ANALYSIS_WINDOW = 3;
 const INFINITE_SCROLL_STEP = 12;
 
 const BRAND_COLORS = {
@@ -437,11 +436,11 @@ function normalizeNameForMatch(raw) {
     .trim();
 }
 
-function buildBuyCue(pieceSpec, aestheticTags = []) {
+function buildBuyCue(pieceSpec) {
   const catLabel = (pieceSpec?.category || "piece").toLowerCase();
-  const vibe = aestheticTags[0] || "vintage";
-  const query = pieceSpec?.query || catLabel;
-  return `No matches in your closet yet — look for a ${vibe} ${catLabel} (${query}).`;
+  const query = (pieceSpec?.query || "").trim();
+  if (query) return `Look for a ${query}`;
+  return `Look for a ${catLabel}`;
 }
 
 function matchDetectedPiecesToCloset(detectedPieces, aesthetics, closetItems) {
@@ -474,7 +473,7 @@ function matchDetectedPiecesToCloset(detectedPieces, aesthetics, closetItems) {
       key: `${cat}-${idx}`,
       spec,
       matches: scored.map((s) => s.item),
-      cue: scored.length === 0 ? buildBuyCue(spec, aesthetics) : null,
+      cue: scored.length === 0 ? buildBuyCue(spec) : null,
     };
   });
 
@@ -563,6 +562,20 @@ function inferSeasons(canvasItems) {
   return Object.entries(scores)
     .filter(([, s]) => s >= Math.max(1, maxScore - 1))
     .map(([season]) => season);
+}
+
+function buildOutfitDescription(canvasItems, seasons = [], aesthetics = []) {
+  if (!canvasItems.length) return "";
+  const colors = Array.from(
+    new Set(canvasItems.map((i) => i.color_name || i.color_family).filter(Boolean))
+  ).slice(0, 3);
+  const tags = Array.from(
+    new Set([...aesthetics, ...canvasItems.flatMap((i) => i.aesthetics || [])])
+  ).slice(0, 2);
+  const seasonPart = seasons.length ? ` built for ${seasons.join(" & ")}` : "";
+  const vibePart = tags.length ? `${tags.join(" / ")} energy` : `${canvasItems.length}-piece mix`;
+  const colorPart = colors.length ? ` anchored in ${colors.join(", ")}` : "";
+  return `${vibePart}${colorPart}${seasonPart}.`;
 }
 
 const COLOR_FAMILY_LUMINANCE = {
@@ -764,7 +777,18 @@ function FabricSwatch({ shades, isMetallic = false, size = 22 }) {
   );
 }
 
-function ActionIcon({ label, onClick, disabled = false, className = "", children }) {
+function ActionIcon({
+  label,
+  onClick,
+  disabled = false,
+  tooltipPosition = "top",
+  className = "",
+  children,
+}) {
+  const posClass =
+    tooltipPosition === "bottom"
+      ? "top-full mt-1.5"
+      : "bottom-full mb-1.5";
   return (
     <div className="relative group/tip flex items-center justify-center">
       <button
@@ -777,7 +801,9 @@ function ActionIcon({ label, onClick, disabled = false, className = "", children
       >
         {children}
       </button>
-      <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900 px-2 py-0.5 text-[10px] font-medium text-white shadow-sm z-50">
+      <span
+        className={`pointer-events-none opacity-0 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 transition-opacity absolute ${posClass} left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900 px-2 py-0.5 text-[10px] font-medium text-white shadow-sm z-50`}
+      >
         {label}
       </span>
     </div>
@@ -938,6 +964,13 @@ const OUTFIT_STATUS_OPTIONS = [
   { label: "On hold", hex: BRAND_COLORS.warmAlert },
 ];
 
+const SEASON_OPTIONS = [
+  { label: "Spring", emoji: "🌸" },
+  { label: "Summer", emoji: "☀️" },
+  { label: "Fall", emoji: "🍂" },
+  { label: "Winter", emoji: "❄️" },
+];
+
 const OUTFIT_STATUS_HEX_FALLBACK = "#a8a29e";
 
 const OCCASION_OPTIONS = [
@@ -998,7 +1031,7 @@ async function exportOutfitCanvasPng({
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return { ok: false, reason: "Canvas unavailable" };
 
   const toneHex =
     canvasBgTone === "white"
@@ -1065,21 +1098,27 @@ async function exportOutfitCanvasPng({
     ctx.restore();
   }
 
-  const link = document.createElement("a");
-  link.download = fileName;
-  link.href = canvas.toDataURL("image/png");
-  link.click();
+  try {
+    const link = document.createElement("a");
+    link.download = fileName;
+    link.href = canvas.toDataURL("image/png");
+    link.click();
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      reason: "Some images blocked browser export (CORS). Try Inspo check or re-uploading via ImageKit.",
+    };
+  }
 }
 
 function buildInsightSnapshot(activeItems, allOutfits) {
   const categoryCounts = {};
-  const colorCounts = {};
   const aestheticCounts = {};
   const occasionCounts = {};
 
   activeItems.forEach((item) => {
     if (item.category) categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1;
-    if (item.color_family) colorCounts[item.color_family] = (colorCounts[item.color_family] || 0) + 1;
     (Array.isArray(item.occasions) ? item.occasions : []).forEach((rawTag) => {
       const t = normalizePracticalityTag(rawTag);
       occasionCounts[t] = (occasionCounts[t] || 0) + 1;
@@ -1089,31 +1128,13 @@ function buildInsightSnapshot(activeItems, allOutfits) {
     });
   });
 
-  const gaps = [];
-  if ((occasionCounts["Office"] || 0) < 2) {
-    gaps.push({
-      label: "Office staples",
-      detail: `${occasionCounts["Office"] || 0} tagged pieces — tailored layers or trousers.`,
-      filterOccasion: "Office",
-    });
-  }
-  if ((categoryCounts["Shoes"] || 0) === 0) {
-    gaps.push({
-      label: "Shoes missing",
-      detail: "No footwear logged yet to pair with outfits.",
-      filterCategory: "Shoes",
-    });
-  }
-
   return {
     id: `ins-${Date.now()}`,
     createdAt: new Date().toISOString(),
     pieceCount: activeItems.length,
     outfitCount: allOutfits.length,
     topCategories: Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]).slice(0, 5),
-    topColors: Object.entries(colorCounts).sort((a, b) => b[1] - a[1]).slice(0, 5),
     topAesthetics: Object.entries(aestheticCounts).sort((a, b) => b[1] - a[1]).slice(0, 6),
-    gaps,
   };
 }
 
@@ -1128,9 +1149,11 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState("");
   const [formError, setFormError] = useState("");
+  const [exportNotice, setExportNotice] = useState("");
 
   const [detailItem, setDetailItem] = useState(null);
   const [reanalyzingDetail, setReanalyzingDetail] = useState(false);
+  const [missingPopoverOutfitId, setMissingPopoverOutfitId] = useState(null);
 
   const [gridCols, setGridCols] = useState(4);
   const [visibleCount, setVisibleCount] = useState(INFINITE_SCROLL_STEP);
@@ -1146,7 +1169,6 @@ export default function App() {
       return [];
     }
   });
-  const [expandedInsightId, setExpandedInsightId] = useState(null);
   const [customTrendCards, setCustomTrendCards] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem("ffat_trend_cards") || "[]");
@@ -1374,12 +1396,14 @@ export default function App() {
   const [refAesthetics, setRefAesthetics] = useState([]);
   const [refAestheticDraft, setRefAestheticDraft] = useState("");
   const [refSeasons, setRefSeasons] = useState([]);
-  const [refSeasonDraft, setRefSeasonDraft] = useState("");
   const [refMatchGroups, setRefMatchGroups] = useState([]);
   const [selectedRefMatchIds, setSelectedRefMatchIds] = useState([]);
   const [compareInspoOpen, setCompareInspoOpen] = useState(false);
   const [draftConflict, setDraftConflict] = useState(null);
 
+  const [editingOutfitId, setEditingOutfitId] = useState(null);
+  const [canvasSeasons, setCanvasSeasons] = useState([]);
+  const [outfitDescription, setOutfitDescription] = useState("");
   const [canvasItems, setCanvasItems] = useState([]);
   const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -1569,22 +1593,59 @@ export default function App() {
   const isItemDeleted = useCallback((item) => Boolean(item?.deleted_at || deletedItemMeta[item?.id]), [deletedItemMeta]);
   const isOutfitDeleted = useCallback((outfit) => Boolean(outfit?.deleted_at || deletedOutfitMeta[outfit?.id]), [deletedOutfitMeta]);
 
+  const itemsById = useMemo(() => Object.fromEntries(items.map((i) => [i.id, i])), [items]);
+
+  // Auto-promote outfits to Completed once all linked pieces are Owned
+  const syncOutfitCompletionForOwnedPieces = useCallback(
+    async (nextItems) => {
+      const map = Object.fromEntries(nextItems.map((i) => [i.id, i]));
+      const toPromote = outfits.filter((o) => {
+        if (isOutfitDeleted(o) || o.status === "Completed" || o.status === "Complete") return false;
+        const linked = (o.outfit_items || []).map((l) => map[l.item_id]).filter(Boolean);
+        return linked.length > 0 && linked.every((p) => p.status === "Owned");
+      });
+      if (!toPromote.length) return;
+      const ids = toPromote.map((o) => o.id);
+      setOutfits((prev) => prev.map((o) => (ids.includes(o.id) ? { ...o, status: "Completed" } : o)));
+      try {
+        await supabase.from("outfits").update({ status: "Completed" }).in("id", ids);
+      } catch {}
+    },
+    [outfits, isOutfitDeleted]
+  );
+
+  const handleMarkPieceOwned = async (pieceId) => {
+    const nextItems = items.map((i) => (i.id === pieceId ? { ...i, status: "Owned" } : i));
+    setItems(nextItems);
+    setCanvasItems((prev) => prev.map((i) => (i.id === pieceId ? { ...i, status: "Owned" } : i)));
+    try {
+      await supabase.from("items").update({ status: "Owned" }).eq("id", pieceId);
+    } catch {}
+    await syncOutfitCompletionForOwnedPieces(nextItems);
+  };
+
+  const handleToggleOutfitComplete = async (outfit) => {
+    const linked = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
+    const missing = linked.filter((p) => p.status !== "Owned");
+    if (missing.length > 0) {
+      setMissingPopoverOutfitId((cur) => (cur === outfit.id ? null : outfit.id));
+      return;
+    }
+    const nextStatus = outfit.status === "Completed" ? "In progress" : "Completed";
+    setOutfits((prev) => prev.map((o) => (o.id === outfit.id ? { ...o, status: nextStatus } : o)));
+    try {
+      await supabase.from("outfits").update({ status: nextStatus }).eq("id", outfit.id);
+    } catch {}
+  };
+
   const handleGenerateInsights = () => {
     const activeItems = items.filter((i) => !archivedSet.has(i.id) && !isItemDeleted(i));
     const activeOutfits = outfits.filter((o) => !isOutfitDeleted(o));
     const snapshot = buildInsightSnapshot(activeItems, activeOutfits);
     const nextHistory = [snapshot, ...insightHistory];
     setInsightHistory(nextHistory);
-    setExpandedInsightId(snapshot.id);
     syncAppState("style_insights_history", nextHistory);
     refreshWeeklyTrendsFromBackend(false);
-  };
-
-  const handleDeleteInsight = (id) => {
-    const nextHistory = insightHistory.filter((entry) => entry.id !== id);
-    setInsightHistory(nextHistory);
-    if (expandedInsightId === id) setExpandedInsightId(null);
-    syncAppState("style_insights_history", nextHistory);
   };
 
   const handleAddTrendCard = (e) => {
@@ -1749,8 +1810,11 @@ export default function App() {
   }, [refPreviewUrl]);
 
   const clearDraft = () => {
+    setEditingOutfitId(null);
     setCanvasItems([]);
     setLayouts({});
+    setCanvasSeasons([]);
+    setOutfitDescription("");
     setSelectedId(null);
     setSelectedCanvasIds([]);
     setOutfitName("");
@@ -1760,12 +1824,13 @@ export default function App() {
     setCanvasHistory([]);
     setHistoryIndex(-1);
     setBackdropGenNotice("");
+    setExportNotice("");
     setCompareInspoOpen(false);
   };
 
   const handleBackFromStyling = () => {
     if (canvasItems.length > 0) {
-      if (!window.confirm("Discard this unsaved look?")) return;
+      if (!window.confirm("Scrap this look?")) return;
       clearDraft();
     }
     setOutfitView("list");
@@ -1859,7 +1924,7 @@ export default function App() {
       color_family: data.color_family || prev.color_family,
       color_name: data.color_name || prev.color_name,
       undertone: data.undertone || prev.undertone,
-      aesthetics: Array.isArray(data.aesthetics) && data.aesthetics.length ? data.aesthetics : prev.aesthetics,
+      aesthetics: Array.isArray(data.aesthetics) && data.aesthetics.length ? data.aesthetics.slice(0, 3) : prev.aesthetics,
       occasions: validOccasions.length ? validOccasions : prev.occasions,
     };
   };
@@ -1906,7 +1971,7 @@ export default function App() {
         color_family: data.color_family || item.color_family,
         color_name: data.color_name || item.color_name,
         undertone: data.undertone || item.undertone,
-        aesthetics: Array.isArray(data.aesthetics) && data.aesthetics.length ? data.aesthetics : item.aesthetics,
+        aesthetics: Array.isArray(data.aesthetics) && data.aesthetics.length ? data.aesthetics.slice(0, 3) : item.aesthetics,
       };
       const { data: updated, error } = await supabase
         .from("items")
@@ -1926,8 +1991,7 @@ export default function App() {
 
   const handleRemoveBackgroundNow = () => {
     if (!itemForm.image_url || hasBgRemoved(itemForm.image_url)) return;
-    const cutoutUrl = withTransparentBg(itemForm.image_url);
-    setItemForm((prev) => ({ ...prev, image_url: cutoutUrl }));
+    setItemForm((prev) => ({ ...prev, image_url: withTransparentBg(prev.image_url) }));
   };
 
   const handleSingleFileReplace = async (file) => {
@@ -2113,8 +2177,10 @@ export default function App() {
       if (editingItemId) {
         const { data, error } = await supabase.from("items").update(payload).eq("id", editingItemId).select().single();
         if (error) throw error;
-        setItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
+        const nextItems = items.map((i) => (i.id === editingItemId ? data : i));
+        setItems(nextItems);
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
+        if (data.status === "Owned") await syncOutfitCompletionForOwnedPieces(nextItems);
         exitQueueToCloset();
       } else {
         const { data, error } = await supabase.from("items").insert([payload]).select().single();
@@ -2155,19 +2221,46 @@ export default function App() {
     return Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || refAesthetics[0] || "";
   }, [canvasItems, refAesthetics]);
 
-  const handleSaveOutfit = async () => {
-    if (!outfitName.trim() || canvasItems.length === 0) return;
+  const persistOutfit = async ({ asDraft = false } = {}) => {
+    if (canvasItems.length === 0) return;
+    const trimmedName = outfitName.trim();
+    if (!asDraft && !trimmedName) return;
+    const finalName = trimmedName || "Blank canvas";
+    const allOwned = canvasItems.every((i) => i.status === "Owned");
+    const nextStatus = asDraft ? "In progress" : allOwned ? "Completed" : "In progress";
+
     setSavingOutfit(true);
     try {
-      const { data: outfitRow, error: outfitErr } = await supabase
-        .from("outfits")
-        .insert([{ name: outfitName.trim(), aesthetics: inferredAesthetic ? [inferredAesthetic] : [], status: "Completed" }])
-        .select()
-        .single();
-      if (outfitErr) throw outfitErr;
-      const joinRows = canvasItems.map((item) => ({ outfit_id: outfitRow.id, item_id: item.id }));
+      let targetOutfitId = editingOutfitId;
+      if (targetOutfitId) {
+        const { error: updErr } = await supabase
+          .from("outfits")
+          .update({
+            name: finalName,
+            aesthetics: inferredAesthetic ? [inferredAesthetic] : [],
+            status: nextStatus,
+          })
+          .eq("id", targetOutfitId);
+        if (updErr) throw updErr;
+        await supabase.from("outfit_items").delete().eq("outfit_id", targetOutfitId);
+      } else {
+        const { data: outfitRow, error: outfitErr } = await supabase
+          .from("outfits")
+          .insert([{
+            name: finalName,
+            aesthetics: inferredAesthetic ? [inferredAesthetic] : [],
+            status: nextStatus,
+          }])
+          .select()
+          .single();
+        if (outfitErr) throw outfitErr;
+        targetOutfitId = outfitRow.id;
+      }
+
+      const joinRows = canvasItems.map((item) => ({ outfit_id: targetOutfitId, item_id: item.id }));
       const { error: joinErr } = await supabase.from("outfit_items").insert(joinRows);
       if (joinErr) throw joinErr;
+
       await fetchCloset(false);
       clearDraft();
       setOutfitView("list");
@@ -2177,6 +2270,15 @@ export default function App() {
     } finally {
       setSavingOutfit(false);
     }
+  };
+
+  const openOutfitInCanvas = (outfit) => {
+    const linkedPieces = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
+    setEditingOutfitId(outfit.id);
+    setOutfitName(outfit.name || "Blank canvas");
+    setOutfitDescription(buildOutfitDescription(linkedPieces, inferSeasons(linkedPieces), outfit.aesthetics || []));
+    setCanvasSeasons(inferSeasons(linkedPieces));
+    loadItemsIntoMoodboard(linkedPieces, outfit.name || "Blank canvas");
   };
 
   const handleDuplicateOutfit = async (outfit) => {
@@ -2231,6 +2333,16 @@ export default function App() {
     return CITY_SUGGESTIONS.filter((c) => c.toLowerCase().includes(q) && !tripDestinations.includes(c)).slice(0, 6);
   }, [cityQuery, tripDestinations]);
 
+  const addDestination = (city) => {
+    const clean = (city || "").trim();
+    if (!clean || tripDestinations.includes(clean)) return;
+    setTripDestinations((prev) => [...prev, clean]);
+    setCityQuery("");
+    setCityDropdownOpen(false);
+  };
+
+  const removeDestination = (city) => setTripDestinations((prev) => prev.filter((c) => c !== city));
+
   const handleSaveTrip = async (e) => {
     e.preventDefault();
     if (!tripDestinations.length) return;
@@ -2267,23 +2379,17 @@ export default function App() {
     return trips.filter((t) => (t.title || "").toLowerCase().includes(q) || (t.destinations || []).some((d) => d.toLowerCase().includes(q)));
   }, [trips, tripSearch]);
 
-  const { upcomingTrips, pastTrips, activeTripCount } = useMemo(() => {
+  const { upcomingTrips, pastTrips } = useMemo(() => {
     const todayIso = getLocalTodayIso();
     const upcoming = [];
     const past = [];
-    let activeCount = 0;
     filteredTrips.forEach((t) => {
       const compareDate = t.endDate || t.startDate;
       if (compareDate && compareDate < todayIso) past.push(t);
-      else {
-        upcoming.push(t);
-        if (isTripActive(t, todayIso)) activeCount += 1;
-      }
+      else upcoming.push(t);
     });
-    return { upcomingTrips: upcoming, pastTrips: past, activeTripCount: activeCount };
+    return { upcomingTrips: upcoming, pastTrips: past };
   }, [filteredTrips]);
-
-  const itemsById = useMemo(() => Object.fromEntries(items.map((i) => [i.id, i])), [items]);
 
   const outfitCountByItemId = useMemo(() => {
     const counts = {};
@@ -2470,6 +2576,7 @@ export default function App() {
     setLayouts(nextLayouts);
     setSelectedId(item.id);
     setSelectedCanvasIds([item.id]);
+    if (!canvasSeasons.length) setCanvasSeasons(inferSeasons(nextItems));
     pushHistory(nextItems, nextLayouts);
   };
 
@@ -2489,8 +2596,11 @@ export default function App() {
     setLayouts(nextLayouts);
     setSelectedId(pieceList[0]?.id || null);
     setSelectedCanvasIds(pieceList[0] ? [pieceList[0].id] : []);
-    const fallbackTitle = suggestedTitle || pickWordplayTitles(pieceList, refAesthetics)[0] || "On Pointe";
+    const fallbackTitle = suggestedTitle || pickWordplayTitles(pieceList, refAesthetics)[0] || "Blank canvas";
     setOutfitName(fallbackTitle);
+    const seasons = inferSeasons(pieceList);
+    setCanvasSeasons(seasons);
+    setOutfitDescription((prev) => prev || buildOutfitDescription(pieceList, seasons, refAesthetics));
     setCanvasHistory([{ canvasItems: pieceList, layouts: nextLayouts }]);
     setHistoryIndex(0);
     setOutfitView("style");
@@ -2504,7 +2614,7 @@ export default function App() {
       setTranslateError("");
       try {
         const data = await analyzeItemPhoto(imageUrl, closetTasteProfile, { mode: "outfit_reference" });
-        const aesthetics = overrideAesthetics || (Array.isArray(data?.aesthetics) && data.aesthetics.length ? data.aesthetics : ["Vintage"]);
+        const aesthetics = overrideAesthetics || (Array.isArray(data?.aesthetics) && data.aesthetics.length ? data.aesthetics.slice(0, 3) : ["Vintage"]);
         const seasons = Array.isArray(data?.seasons) && data.seasons.length ? data.seasons : ["Fall"];
         const summary = data?.styleSummary || data?.name || "Curated look with distinct silhouette and era cues.";
         const pieces =
@@ -2566,7 +2676,23 @@ export default function App() {
     setSelectedRefMatchIds(precheckedIds);
   };
 
+  const categoryOrder = useMemo(
+    () => new Map(CATEGORIES.map((c, idx) => [c.name, idx])),
+    []
+  );
+
+  const orderedRefMatchGroups = useMemo(
+    () =>
+      [...refMatchGroups].sort(
+        (a, b) =>
+          (categoryOrder.get(a.spec?.category) ?? 999) -
+          (categoryOrder.get(b.spec?.category) ?? 999)
+      ),
+    [refMatchGroups, categoryOrder]
+  );
+
   const applyTranslatedLook = (matched, mode = "replace") => {
+    if (refSeasons.length) setCanvasSeasons(refSeasons);
     if (mode === "append" && canvasItems.length > 0) {
       const existingIds = new Set(canvasItems.map((i) => i.id));
       const additions = matched.filter((m) => !existingIds.has(m.id));
@@ -2607,7 +2733,7 @@ export default function App() {
     setGeneratingBackdrop(true);
     setBackdropGenNotice("");
     const colorSummary = Array.from(new Set(canvasItems.map((i) => i.color_name || i.color_family).filter(Boolean))).join(", ");
-    const prompt = `Editorial fashion photography backdrop for "${outfitName.trim() || "Styled Look"}" (${inferredAesthetic || "eclectic"}), mood colors ${colorSummary || "neutral"}. Variation #${nextVariation}.`;
+    const prompt = `Editorial fashion photography backdrop for "${outfitName.trim() || "Blank canvas"}" (${inferredAesthetic || "eclectic"}), mood colors ${colorSummary || "neutral"}. Variation #${nextVariation}.`;
     try {
       const res = await fetch("/api/generate-backdrop", {
         method: "POST",
@@ -2626,6 +2752,19 @@ export default function App() {
     } finally {
       setGeneratingBackdrop(false);
     }
+  };
+
+  const handleExportCanvasShare = async () => {
+    setExportNotice("");
+    const result = await exportOutfitCanvasPng({
+      canvasItems,
+      layouts,
+      canvasBgUrl,
+      canvasBgTone,
+      stickerOutline,
+      fileName: `${(outfitName.trim() || "styled-look").toLowerCase().replace(/\s+/g, "-")}.png`,
+    });
+    if (result && !result.ok) setExportNotice(result.reason);
   };
 
   const openAddDrawer = (preselectCategory = "All") => {
@@ -2787,7 +2926,7 @@ export default function App() {
   const navTabs = [
     { id: "closet", label: "Closet", icon: HangerIcon },
     { id: "outfits", label: "Outfits", icon: Shirt },
-    { id: "insights", label: "Insights", icon: BarChart3 },
+    { id: "insights", label: "Style forecast", icon: BarChart3 },
     { id: "trips", label: "Trips", icon: MapPin },
   ];
 
@@ -2837,19 +2976,19 @@ export default function App() {
           </div>
         )}
 
-        {/* INSIGHTS TAB */}
+        {/* INSIGHTS / STYLE FORECAST TAB */}
         {activeTab === "insights" && (
           <div className="space-y-6 text-left w-full">
             <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
-                <h2 className="text-lg font-semibold">Style insights</h2>
+                <h2 className="text-lg font-semibold">Style forecast</h2>
                 <p className="text-xs text-stone-500 mt-0.5">
-                  Closet snapshots, gap checks, weekly trends and reference links
+                  Your closet breakdown, missing pieces, and weekly trend radar.
                 </p>
               </div>
               <button type="button" onClick={handleGenerateInsights} className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-stone-700">
                 <Sparkles className="w-4 h-4" />
-                Get insights
+                Style forecast
               </button>
             </div>
             {insightHistory.length > 0 && (
@@ -2858,7 +2997,7 @@ export default function App() {
                   <div key={snap.id} className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-semibold">{formatInsightTimestamp(snap.createdAt)}</span>
-                      <button type="button" onClick={() => handleDeleteInsight(snap.id)} className="text-stone-400 hover:text-rose-600">
+                      <button type="button" onClick={() => setInsightHistory((prev) => prev.filter((x) => x.id !== snap.id))} className="text-stone-400 hover:text-rose-600">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -2904,7 +3043,7 @@ export default function App() {
               </div>
             </section>
             <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-4">
-              <h3 className="text-base font-semibold">Trend bridge</h3>
+              <h3 className="text-base font-semibold">Mood radar</h3>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {trendCards.map((card) => (
                   <a key={card.id} href={card.sourceUrl} target="_blank" rel="noreferrer" className="rounded-2xl border border-stone-200 bg-stone-50 overflow-hidden">
@@ -2949,9 +3088,9 @@ export default function App() {
             <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left space-y-4">
                 <div className="flex items-center justify-between">
-  <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
-</div>
-                 <div className="flex flex-wrap gap-1.5">
+                  <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
                   <button type="button" onClick={() => setFavoritesOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
                   <button type="button" onClick={() => setSetsOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Sets</button>
                   <button type="button" onClick={() => { setArchivedOnly((v) => !v); setDeletedItemsOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${archivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
@@ -2974,15 +3113,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Status</p>
                   <div className="flex flex-wrap gap-1.5">
                     {ITEM_STATUS_OPTIONS.map(({ label, hex }) => (
-                      <button
-                        key={label}
-                        onClick={() => setStatusFilters((prev) => toggleInArray(prev, label))}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
-                          statusFilters.includes(label)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
+                      <button key={label} onClick={() => setStatusFilters((prev) => toggleInArray(prev, label))} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${statusFilters.includes(label) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
                         <ColorDot hex={hex} />
                         <span>{label}</span>
                       </button>
@@ -2994,15 +3125,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Color</p>
                   <div className="flex flex-wrap gap-1.5">
                     {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
-                      <button
-                        key={name}
-                        onClick={() => setColorFamilyFilters((prev) => toggleInArray(prev, name))}
-                        className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border ${
-                          colorFamilyFilters.includes(name)
-                            ? "border-stone-900 bg-stone-900 text-white"
-                            : "border-stone-200 bg-white text-stone-700"
-                        }`}
-                      >
+                      <button key={name} onClick={() => setColorFamilyFilters((prev) => toggleInArray(prev, name))} className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border ${colorFamilyFilters.includes(name) ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700"}`}>
                         <FabricSwatch shades={shades} isMetallic={isMetallic} size={16} />
                         <span>{name}</span>
                       </button>
@@ -3014,15 +3137,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Undertone</p>
                   <div className="flex flex-wrap gap-1.5">
                     {UNDERTONE_OPTIONS.map(({ label, hex }) => (
-                      <button
-                        key={label}
-                        onClick={() => setUndertoneFilters((prev) => toggleInArray(prev, label))}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
-                          undertoneFilters.includes(label)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
+                      <button key={label} onClick={() => setUndertoneFilters((prev) => toggleInArray(prev, label))} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${undertoneFilters.includes(label) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
                         <ColorDot hex={hex} />
                         <span>{label}</span>
                       </button>
@@ -3034,17 +3149,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
                     {OCCASION_OPTIONS.map((tag) => (
-                      <button
-                        key={tag}
-                        onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))}
-                        className={`rounded-full px-2.5 py-1 text-xs ${
-                          occasionFilters.includes(tag)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
-                        {tag}
-                      </button>
+                      <button key={tag} onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${occasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
                     ))}
                   </div>
                 </div>
@@ -3053,17 +3158,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Practicality</p>
                   <div className="flex flex-wrap gap-1.5">
                     {PRACTICALITY_OPTIONS.map((tag) => (
-                      <button
-                        key={tag}
-                        onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))}
-                        className={`rounded-full px-2.5 py-1 text-xs ${
-                          occasionFilters.includes(tag)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
-                        {tag}
-                      </button>
+                      <button key={tag} onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${occasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
                     ))}
                   </div>
                 </div>
@@ -3167,7 +3262,7 @@ export default function App() {
                   <button type="button" disabled={queueIndex === 0} onClick={() => selectQueueIndex(queueIndex - 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Previous</button>
                   <button type="button" onClick={handleSkipQueueItem} className="rounded-lg border px-2.5 py-1">Skip</button>
                   <button type="button" disabled={queueIndex >= uploadQueue.length - 1} onClick={() => selectQueueIndex(queueIndex + 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Next</button>
-                  {skippedEntries.length > 0 && <button type="button" onClick={() => setShowReviewSkippedPrompt(true)} className="rounded-full bg-amber-600 text-white px-3 py-1">Review skipped ({skippedEntries.length})</button>}
+                  {skippedEntries.length > 0 && <button type="button" onClick={() => setShowReviewSkippedPrompt(true)} className="rounded-full bg-amber-600 text-white px-3 py-1">Revisit skipped pieces? ({skippedEntries.length})</button>}
                 </div>
               </div>
             )}
@@ -3188,11 +3283,7 @@ export default function App() {
                         <img src={itemForm.image_url} alt="Preview" className="max-h-64 w-auto object-contain" />
                         {autofillError && !editingItemId && (
                           <div className="absolute inset-0 bg-white/80 backdrop-blur-[1px] flex flex-col items-center justify-center p-4 text-center">
-                            <button
-                              type="button"
-                              onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, true)}
-                              className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white shadow"
-                            >
+                            <button type="button" onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, true)} className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white shadow">
                               <RefreshCw className="w-3.5 h-3.5" />
                               Retry
                             </button>
@@ -3307,7 +3398,7 @@ export default function App() {
                   </div>
                   {duplicateMatch && !duplicateWarningDismissed && (
                     <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5"><AlertTriangle className="w-4 h-4 text-rose-600" /> Possible duplicate: <strong>{duplicateMatch.matchName}</strong></span>
+                      <span className="inline-flex items-center gap-1.5"><AlertTriangle className="w-4 h-4 text-rose-600" /> Looks familiar? <strong>{duplicateMatch.matchName}</strong></span>
                       <button type="button" onClick={() => setDuplicateWarningDismissed(true)} className="rounded border bg-white px-2.5 py-1">Add anyway</button>
                     </div>
                   )}
@@ -3343,7 +3434,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input type="text" placeholder="Search outfits" value={outfitSearch} onChange={(e) => setOutfitSearch(e.target.value)} className="w-full rounded-full border border-stone-300 bg-white pl-9 pr-9 py-2 text-sm" />
               </div>
-              <button onClick={() => setOutfitView("style")} className="shrink-0 inline-flex items-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-700">
+              <button onClick={() => { clearDraft(); setOutfitView("style"); }} className="shrink-0 inline-flex items-center gap-2 rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white hover:bg-stone-700">
                 <Sparkles className="w-4 h-4" />
                 Style a look
               </button>
@@ -3352,8 +3443,8 @@ export default function App() {
             <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left space-y-4">
                 <div className="flex items-center justify-between">
-  <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
-</div>
+                  <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
+                </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" onClick={() => setOutfitFavoritesOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${outfitFavoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
                   <button type="button" onClick={() => { setOutfitArchivedOnly((v) => !v); setOutfitDeletedOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${outfitArchivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
@@ -3364,15 +3455,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Status</p>
                   <div className="flex flex-wrap gap-1.5">
                     {OUTFIT_STATUS_OPTIONS.map(({ label, hex }) => (
-                      <button
-                        key={label}
-                        onClick={() => setOutfitStatusFilters((prev) => toggleInArray(prev, label))}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
-                          outfitStatusFilters.includes(label)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
+                      <button key={label} onClick={() => setOutfitStatusFilters((prev) => toggleInArray(prev, label))} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${outfitStatusFilters.includes(label) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
                         <ColorDot hex={hex} />
                         <span>{label}</span>
                       </button>
@@ -3384,15 +3467,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Color</p>
                   <div className="flex flex-wrap gap-1.5">
                     {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
-                      <button
-                        key={name}
-                        onClick={() => setOutfitColorFilters((prev) => toggleInArray(prev, name))}
-                        className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border ${
-                          outfitColorFilters.includes(name)
-                            ? "border-stone-900 bg-stone-900 text-white"
-                            : "border-stone-200 bg-white text-stone-700"
-                        }`}
-                      >
+                      <button key={name} onClick={() => setOutfitColorFilters((prev) => toggleInArray(prev, name))} className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border ${outfitColorFilters.includes(name) ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700"}`}>
                         <FabricSwatch shades={shades} isMetallic={isMetallic} size={16} />
                         <span>{name}</span>
                       </button>
@@ -3404,15 +3479,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Undertone</p>
                   <div className="flex flex-wrap gap-1.5">
                     {UNDERTONE_OPTIONS.map(({ label, hex }) => (
-                      <button
-                        key={label}
-                        onClick={() => setOutfitUndertoneFilters((prev) => toggleInArray(prev, label))}
-                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
-                          outfitUndertoneFilters.includes(label)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
+                      <button key={label} onClick={() => setOutfitUndertoneFilters((prev) => toggleInArray(prev, label))} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${outfitUndertoneFilters.includes(label) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
                         <ColorDot hex={hex} />
                         <span>{label}</span>
                       </button>
@@ -3424,17 +3491,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
                     {OCCASION_OPTIONS.map((tag) => (
-                      <button
-                        key={tag}
-                        onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))}
-                        className={`rounded-full px-2.5 py-1 text-xs ${
-                          outfitOccasionFilters.includes(tag)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
-                        {tag}
-                      </button>
+                      <button key={tag} onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${outfitOccasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
                     ))}
                   </div>
                 </div>
@@ -3443,17 +3500,7 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Practicality</p>
                   <div className="flex flex-wrap gap-1.5">
                     {PRACTICALITY_OPTIONS.map((tag) => (
-                      <button
-                        key={tag}
-                        onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))}
-                        className={`rounded-full px-2.5 py-1 text-xs ${
-                          outfitOccasionFilters.includes(tag)
-                            ? "bg-stone-900 text-white"
-                            : "bg-stone-50 border border-stone-200 text-stone-600"
-                        }`}
-                      >
-                        {tag}
-                      </button>
+                      <button key={tag} onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${outfitOccasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
                     ))}
                   </div>
                 </div>
@@ -3480,25 +3527,41 @@ export default function App() {
                   <div className="rounded-2xl border bg-white p-10 text-center">
                     <Shirt className="w-8 h-8 text-stone-300 mx-auto mb-3" />
                     <p className="text-sm text-stone-500 mb-4">No outfits yet</p>
-                    <button onClick={() => setOutfitView("style")} className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white">Style a look</button>
+                    <button onClick={() => { clearDraft(); setOutfitView("style"); }} className="inline-flex items-center gap-2 rounded-full bg-stone-900 px-4 py-2 text-sm font-medium text-white">Style a look</button>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5">
                     {filteredAndSortedOutfits.map((outfit) => {
                       const linkedPieces = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
+                      const missingPieces = linkedPieces.filter((p) => p.status !== "Owned");
+                      const isCompleted = outfit.status === "Completed" || (linkedPieces.length > 0 && missingPieces.length === 0);
                       const isDeleted = isOutfitDeleted(outfit);
                       return (
-                        <div key={outfit.id} className="rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col gap-3">
+                        <div key={outfit.id} className="relative rounded-2xl border bg-white p-5 shadow-sm text-left flex flex-col gap-3">
                           <div className="flex items-center justify-between">
-                            <span className="inline-flex items-center gap-1.5 text-xs text-stone-600">
-                              <ColorDot hex={OUTFIT_STATUS_HEX[outfit.status] || OUTFIT_STATUS_HEX_FALLBACK} />
-                              {linkedPieces.length} pieces · {outfit.status}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleToggleOutfitComplete(outfit)}
+                              title={missingPieces.length > 0 ? `${missingPieces.length} piece(s) not owned yet` : "Toggle completed"}
+                              className="inline-flex items-center gap-1.5 text-xs text-stone-600 hover:text-stone-900"
+                            >
+                              <span
+                                className="h-3.5 w-3.5 rounded-full border flex items-center justify-center"
+                                style={{
+                                  backgroundColor: isCompleted ? BRAND_COLORS.owned : "transparent",
+                                  borderColor: isCompleted ? BRAND_COLORS.owned : BRAND_COLORS.purchased,
+                                }}
+                              >
+                                {isCompleted && <Check className="w-2.5 h-2.5 text-white stroke-[3]" />}
+                              </span>
+                              <span>{linkedPieces.length} pieces · {isCompleted ? "Completed" : "In progress"}</span>
+                            </button>
                             <div className="flex items-center gap-0.5">
                               {isDeleted ? (
                                 <ActionIcon label="Restore" onClick={() => restoreOutfits([outfit])}><RotateCcw className="w-3.5 h-3.5" /></ActionIcon>
                               ) : (
                                 <>
+                                  <ActionIcon label="Open in canvas" onClick={() => openOutfitInCanvas(outfit)}><Shirt className="w-3.5 h-3.5" /></ActionIcon>
                                   <ActionIcon label="Duplicate" onClick={() => handleDuplicateOutfit(outfit)}><Copy className="w-3.5 h-3.5" /></ActionIcon>
                                   <ActionIcon label="Edit" onClick={() => openEditOutfitModal(outfit)}><Pencil className="w-3.5 h-3.5" /></ActionIcon>
                                   <ActionIcon label="Delete" onClick={() => handleDeleteOutfit(outfit)}><Trash2 className="w-3.5 h-3.5" /></ActionIcon>
@@ -3506,11 +3569,37 @@ export default function App() {
                               )}
                             </div>
                           </div>
-                          <h3 className="text-base font-medium">{outfit.name}</h3>
+
+                          {missingPopoverOutfitId === outfit.id && missingPieces.length > 0 && (
+                            <div className="rounded-xl border border-amber-200 bg-amber-50/90 p-2.5 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between font-medium text-stone-800">
+                                <span>Missing from closet ({missingPieces.length})</span>
+                                <button type="button" onClick={() => setMissingPopoverOutfitId(null)}><X className="w-3.5 h-3.5" /></button>
+                              </div>
+                              {missingPieces.map((mp) => (
+                                <div key={mp.id} className="flex items-center justify-between gap-2">
+                                  <span className="truncate text-stone-700">{mp.name} ({mp.status})</span>
+                                  <button type="button" onClick={() => handleMarkPieceOwned(mp.id)} className="shrink-0 rounded-full bg-stone-900 text-white px-2 py-0.5 text-[10px]">Mark owned</button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          <button type="button" onClick={() => openOutfitInCanvas(outfit)} className="text-left">
+                            <h3 className="text-base font-medium hover:underline">{outfit.name}</h3>
+                          </button>
+
                           {linkedPieces.length > 0 && (
                             <div className="mt-auto flex items-center gap-2 overflow-x-auto no-scrollbar pt-2 border-t border-stone-100">
                               {linkedPieces.map((piece) => (
-                                <img key={piece.id} src={piece.image_url} alt={piece.name} className="h-12 w-12 rounded-lg border bg-stone-50 object-contain p-0.5 shrink-0" />
+                                <div key={piece.id} className="relative shrink-0">
+                                  <img src={piece.image_url} alt={piece.name} className="h-12 w-12 rounded-lg border bg-stone-50 object-contain p-0.5" />
+                                  <span
+                                    className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-white"
+                                    style={{ backgroundColor: ITEM_STATUS_HEX[piece.status] || BRAND_COLORS.owned }}
+                                    title={`${piece.name}: ${piece.status || "Owned"}`}
+                                  />
+                                </div>
                               ))}
                             </div>
                           )}
@@ -3553,11 +3642,11 @@ export default function App() {
                   className={`lg:col-span-6 space-y-3 rounded-xl border p-4 ${isDraggingRefFiles ? "border-stone-900 bg-stone-100" : "border-stone-200 bg-stone-50"}`}
                 >
                   <label className="block text-xs font-medium text-stone-700">Reference outfit</label>
-                  <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[260px]">
+                  <div className="relative w-full aspect-[4/5] max-h-[680px] rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center overflow-hidden">
                     {activeRefImage ? (
                       <>
-                        <button type="button" onClick={clearReferenceImage} aria-label="Remove reference outfit" className="absolute top-2.5 right-2.5 rounded-full bg-white border p-1.5 text-stone-500 hover:text-rose-600"><X className="w-3.5 h-3.5" /></button>
-                        <img src={activeRefImage} alt="Reference outfit" className="max-h-60 w-auto object-contain rounded-lg" />
+                        <button type="button" onClick={clearReferenceImage} aria-label="Remove reference outfit" className="absolute top-2.5 right-2.5 z-10 rounded-full bg-white border p-1.5 text-stone-500 hover:text-rose-600"><X className="w-3.5 h-3.5" /></button>
+                        <img src={activeRefImage} alt="Reference outfit" className="h-full w-full object-contain rounded-lg" />
                         {translateError && (
                           <div className="absolute inset-0 bg-white/80 flex items-center justify-center p-4">
                             <button type="button" onClick={() => runReferenceAnalysis(activeRefImage)} className="inline-flex items-center gap-1.5 rounded-full bg-stone-900 px-4 py-2 text-xs font-medium text-white shadow">
@@ -3597,25 +3686,17 @@ export default function App() {
                 </div>
 
                 <div className="lg:col-span-6 rounded-xl border border-stone-200 bg-stone-50 p-4 space-y-4">
-                  <h3 className="text-sm font-semibold">Closet matches</h3>
+                  <h3 className="text-sm font-semibold">Outfit recipe</h3>
                   {translatingRef ? (
                     <p className="text-xs text-stone-500">Analyzing look…</p>
-                  ) : !refMatchGroups.length && !refStyleSummary ? (
+                  ) : !orderedRefMatchGroups.length && !refStyleSummary ? (
                     <p className="text-xs text-stone-500">Add a photo to see matches</p>
                   ) : (
                     <>
                       {refStyleSummary && <p className="text-xs text-stone-700 leading-relaxed">{refStyleSummary}</p>}
 
                       <div className="space-y-1.5">
-                        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Aesthetics and eras</p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {refAesthetics.map((tag) => (
-                            <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-stone-900 text-white px-2.5 py-0.5 text-xs">
-                              {tag}
-                              <button type="button" onClick={() => { const next = refAesthetics.filter((t) => t !== tag); setRefAesthetics(next); recomputeMatchesForTags(next); }}><X className="w-3 h-3" /></button>
-                            </span>
-                          ))}
-                        </div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Aesthetics</p>
                         <input
                           type="text"
                           placeholder="Type an aesthetic and press enter"
@@ -3634,44 +3715,53 @@ export default function App() {
                           }}
                           className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs"
                         />
+                        <div className="flex flex-wrap gap-1.5">
+                          {refAesthetics.map((tag) => (
+                            <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-stone-900 text-white px-2.5 py-0.5 text-xs">
+                              {tag}
+                              <button type="button" onClick={() => { const next = refAesthetics.filter((t) => t !== tag); setRefAesthetics(next); recomputeMatchesForTags(next); }}><X className="w-3 h-3" /></button>
+                            </span>
+                          ))}
+                        </div>
                       </div>
 
                       <div className="space-y-1.5">
                         <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Seasons</p>
                         <div className="flex flex-wrap gap-1.5">
-                          {refSeasons.map((season) => (
-                            <span key={season} className="inline-flex items-center gap-1 rounded-full bg-white border px-2.5 py-0.5 text-xs">
-                              {season}
-                              <button type="button" onClick={() => setRefSeasons((prev) => prev.filter((s) => s !== season))}><X className="w-3 h-3" /></button>
-                            </span>
-                          ))}
+                          {SEASON_OPTIONS.map(({ label, emoji }) => {
+                            const active = refSeasons.includes(label);
+                            return (
+                              <button
+                                key={label}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => setRefSeasons((prev) => toggleInArray(prev, label))}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs border transition ${
+                                  active
+                                    ? "bg-stone-900 text-white border-stone-900"
+                                    : "bg-white text-stone-700 border-stone-200 hover:border-stone-400"
+                                }`}
+                              >
+                                <span>{emoji}</span>
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
                         </div>
-                        <input
-                          type="text"
-                          placeholder="Add season and press enter"
-                          value={refSeasonDraft}
-                          onChange={(e) => setRefSeasonDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              const clean = refSeasonDraft.trim();
-                              if (!clean) return;
-                              setRefSeasons((prev) => Array.from(new Set([...prev, clean])));
-                              setRefSeasonDraft("");
-                            }
-                          }}
-                          className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs"
-                        />
                       </div>
 
                       <div className="space-y-3">
-                        {refMatchGroups.map((group) => (
-                          <div key={group.key} className="space-y-1.5">
-                            <p className="text-xs font-medium text-stone-800">{group.spec.category}</p>
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-stone-500">Closet matches</p>
+                        {orderedRefMatchGroups.map((group) => (
+                          <div key={group.key} className="space-y-1">
+                            <p className="text-xs font-medium text-stone-900">{group.spec.category}</p>
                             {group.matches.length === 0 ? (
-                              <p className="text-xs text-stone-500">{group.cue}</p>
+                              <div className="text-xs text-stone-600 space-y-0.5">
+                                <p className="italic text-stone-500">No matches</p>
+                                <p>{group.cue || buildBuyCue(group.spec)}</p>
+                              </div>
                             ) : (
-                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-0.5">
                                 {group.matches.map((item, idx) => {
                                   const checked = selectedRefMatchIds.includes(item.id);
                                   const diffTag = idx === 0 ? "Top pick" : (item.occasions || [])[0] || item.color_family;
@@ -3719,7 +3809,7 @@ export default function App() {
               {activeRefImage && (
                 <button type="button" onClick={() => setCompareInspoOpen(true)} className="inline-flex items-center gap-1.5 rounded-full border bg-white px-3.5 py-1.5 text-xs font-medium">
                   <Columns3 className="w-3.5 h-3.5" />
-                  Compare inspo
+                  Inspo check
                 </button>
               )}
             </div>
@@ -3738,7 +3828,7 @@ export default function App() {
                   />
                 ) : (
                   <h2 onClick={() => setEditingOutfitTitle(true)} className="text-xl sm:text-2xl font-semibold cursor-text">
-                    {outfitName.trim() || "Untitled look"}
+                    {outfitName.trim() || "Blank canvas"}
                   </h2>
                 )}
                 {suggestedOutfitNames.length > 0 && (
@@ -3758,9 +3848,51 @@ export default function App() {
                     className={`relative w-full aspect-[4/5] max-h-[680px] mx-auto rounded-2xl overflow-hidden border select-none touch-none ${canvasToneClass}`}
                     style={canvasBgUrl ? { backgroundImage: `url(${canvasBgUrl})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}
                   >
-                    <div onPointerDown={(e) => e.stopPropagation()} className="absolute top-3 right-3 z-40">
-                      <ActionIcon label="Add pieces" onClick={() => openAddDrawer("All")} className="bg-white/90 border text-stone-900 shadow"><Plus className="w-4 h-4" /></ActionIcon>
+                    <div onPointerDown={(e) => e.stopPropagation()} className="absolute top-3 left-3 z-40">
+                      <ActionIcon
+                        label="Export PNG"
+                        tooltipPosition="bottom"
+                        disabled={canvasItems.length === 0}
+                        onClick={handleExportCanvasShare}
+                        className="bg-white/90 border text-stone-900 shadow"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </ActionIcon>
                     </div>
+                    <div onPointerDown={(e) => e.stopPropagation()} className="absolute top-3 right-3 z-40">
+                      <ActionIcon
+                        label="Add pieces"
+                        tooltipPosition="bottom"
+                        onClick={() => openAddDrawer("All")}
+                        className="bg-white/90 border text-stone-900 shadow"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </ActionIcon>
+                    </div>
+
+                    {activeRefImage && (
+                      <div onPointerDown={(e) => e.stopPropagation()} className="absolute bottom-3 left-3 z-40">
+                        <button
+                          type="button"
+                          onClick={() => setCompareInspoOpen(true)}
+                          title="Compare side by side"
+                          className="relative h-14 w-14 rounded-xl border-2 border-white bg-white overflow-hidden shadow-lg hover:scale-105 transition"
+                        >
+                          <img src={activeRefImage} alt="Reference inspo" className="h-full w-full object-cover" />
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            aria-label="Remove reference inspo"
+                            onClick={(e) => { e.stopPropagation(); clearReferenceImage(); }}
+                            onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); clearReferenceImage(); } }}
+                            className="absolute top-0.5 right-0.5 rounded-full bg-white/90 p-0.5 text-stone-600 hover:text-rose-600"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </span>
+                        </button>
+                      </div>
+                    )}
+
                     <div onPointerDown={(e) => e.stopPropagation()} className="absolute bottom-3 right-3 z-40 flex items-center gap-1 rounded-full border bg-white/85 backdrop-blur-md p-1 shadow">
                       <ActionIcon label="Undo" disabled={!canUndo} onClick={handleUndo}><Undo2 className="w-3.5 h-3.5" /></ActionIcon>
                       <ActionIcon label="Redo" disabled={!canRedo} onClick={handleRedo}><Redo2 className="w-3.5 h-3.5" /></ActionIcon>
@@ -3769,7 +3901,7 @@ export default function App() {
                     {canvasItems.length === 0 ? (
                       <div className="absolute inset-0 flex flex-col items-center justify-center text-sm text-stone-500 p-6 text-center">
                         <p className="mb-3">Add pieces or a reference photo to start</p>
-                        <button type="button" onClick={(e) => { e.stopPropagation(); openAddDrawer("All"); }} className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white">Add pieces</button>
+                        <button type="button" onClick={(e) => { e.stopPropagation(); openAddDrawer("All"); }} className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white">Add a piece</button>
                       </div>
                     ) : (
                       canvasItems.map((item) => {
@@ -3819,18 +3951,7 @@ export default function App() {
                     )}
                   </div>
 
-                  {activeRefImage && (
-                    <div className="flex items-center justify-between gap-3 rounded-xl border bg-stone-50 p-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="relative h-12 w-12 shrink-0 rounded-lg border bg-white overflow-hidden">
-                          <img src={activeRefImage} alt="Reference outfit" className="h-full w-full object-cover" />
-                          <button type="button" onClick={clearReferenceImage} aria-label="Clear reference outfit and backdrop" className="absolute top-0.5 right-0.5 rounded-full bg-white border p-0.5 text-stone-600 hover:text-rose-600"><X className="w-2.5 h-2.5" /></button>
-                        </div>
-                        <button type="button" onClick={() => setCompareInspoOpen(true)} className="text-xs underline text-stone-700">Compare side by side</button>
-                      </div>
-                      <button type="button" onClick={clearReferenceImage} className="rounded-full border bg-white px-2.5 py-1 text-[11px]">Remove</button>
-                    </div>
-                  )}
+                  {exportNotice && <p className="text-xs text-amber-800">{exportNotice}</p>}
 
                   <button type="button" onClick={() => setOutfitView("translate")} className="w-full inline-flex items-center justify-center gap-2 rounded-lg border bg-white py-2.5 text-sm font-medium">
                     <Upload className="w-4 h-4" />
@@ -3839,30 +3960,63 @@ export default function App() {
                   <input type="url" placeholder="Or paste photo URL from the web" value={refUrl} onChange={(e) => setRefUrl(e.target.value)} className="w-full rounded-lg border bg-white px-3 py-2 text-xs" />
                 </section>
 
-                <aside className="lg:col-span-4 rounded-xl border bg-stone-50 p-4 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span><strong>{canvasItems.length}</strong> pieces</span>
-                      {inferredSeasons.map((s) => <span key={s} className="rounded-full bg-white border px-2 py-0.5 text-[10.5px]">{s}</span>)}
+                {/* RECIPE CARD RIGHT PANEL */}
+                <aside className="lg:col-span-4 rounded-2xl border border-stone-200/90 bg-[#fcfaf7] p-4 space-y-4">
+                  {/* 1. Top bar */}
+                  <div className="flex items-center justify-between gap-2 text-xs text-stone-700">
+                    <div className="flex items-center gap-2">
+                      <span className="tabular-nums">
+                        <strong>{canvasItems.length}</strong> {canvasItems.length === 1 ? "piece" : "pieces"}
+                      </span>
+                      {canvasItems.length > 0 && (
+                        <button type="button" onClick={autoRearrangeAll} className="rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] hover:border-stone-400">
+                          Auto-arrange
+                        </button>
+                      )}
                     </div>
                     {canvasItems.length > 0 && (
-                      <div className="flex items-center gap-1">
-                        <button type="button" onClick={autoRearrangeAll} className="rounded-full border bg-white px-2.5 py-1">Auto-arrange</button>
-                        <button type="button" onClick={() => { if (window.confirm("Clear draft?")) clearDraft(); }} className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-rose-700">Clear</button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => { if (window.confirm("Scrap this look?")) clearDraft(); }}
+                        className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] text-rose-700 hover:bg-rose-100"
+                      >
+                        Clear
+                      </button>
                     )}
                   </div>
 
-                  <button type="button" onClick={() => openAddDrawer("All")} className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 py-2 text-xs font-medium text-white">
+                  {/* 2. Description with bottom-right Generate */}
+                  <div className="relative">
+                    <textarea
+                      rows={2}
+                      placeholder="Add a styling note, vibe, or occasion…"
+                      value={outfitDescription}
+                      onChange={(e) => setOutfitDescription(e.target.value)}
+                      className="w-full rounded-xl border border-stone-200 bg-white px-3 py-2 pb-7 text-xs text-stone-800 resize-none focus:outline-none focus:border-stone-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={canvasItems.length === 0}
+                      onClick={() => setOutfitDescription(buildOutfitDescription(canvasItems, canvasSeasons, refAesthetics))}
+                      className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700 hover:bg-stone-200 disabled:opacity-40"
+                    >
+                      <Sparkles className="w-2.5 h-2.5" />
+                      Generate
+                    </button>
+                  </div>
+
+                  {/* 3. Add pieces */}
+                  <button type="button" onClick={() => openAddDrawer("All")} className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 py-2 text-xs font-medium text-white hover:bg-stone-700">
                     <Plus className="w-3.5 h-3.5" />
                     Add pieces
                   </button>
 
-                  <div className="space-y-2.5 pt-2 border-t text-xs">
-                    <p className="font-medium text-stone-700">Backdrop</p>
+                  {/* 4. Backdrop */}
+                  <div className="space-y-2 pt-3 border-t border-stone-200/80 text-xs">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-wider text-stone-500">Backdrop</p>
                     <div className="flex flex-wrap gap-1.5">
                       {[{ id: "paper", label: "Warm paper" }, { id: "white", label: "Studio white" }, { id: "charcoal", label: "Moody dark" }].map((opt) => (
-                        <button key={opt.id} type="button" onClick={() => { setCanvasBgTone(opt.id); setCanvasBgUrl(""); setBackdropGenNotice(""); }} className={`rounded-full px-2.5 py-1 border ${canvasBgTone === opt.id && !canvasBgUrl ? "bg-stone-900 text-white" : "bg-white"}`}>{opt.label}</button>
+                        <button key={opt.id} type="button" onClick={() => { setCanvasBgTone(opt.id); setCanvasBgUrl(""); setBackdropGenNotice(""); }} className={`rounded-full px-2.5 py-1 border ${canvasBgTone === opt.id && !canvasBgUrl ? "bg-stone-900 text-white border-stone-900" : "bg-white border-stone-200"}`}>{opt.label}</button>
                       ))}
                       {canvasItems.length >= 2 && (
                         <button type="button" disabled={generatingBackdrop} onClick={handleGenerateBackdrop} className="rounded-full px-2.5 py-1 border border-amber-300 bg-amber-50 text-amber-900 inline-flex items-center gap-1">
@@ -3872,61 +4026,85 @@ export default function App() {
                       )}
                     </div>
                     {backdropGenNotice && <p className="text-[11px] text-amber-800">{backdropGenNotice}</p>}
-                    <input type="url" placeholder="Or paste photo URL from the web" value={canvasBgUrl} onChange={(e) => setCanvasBgUrl(e.target.value)} className="w-full rounded-lg border bg-white px-3 py-1.5 text-xs" />
+                    <input type="url" placeholder="Or paste photo URL from the web" value={canvasBgUrl} onChange={(e) => setCanvasBgUrl(e.target.value)} className="w-full rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs" />
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t">
-                    <span className="text-xs font-medium">White sticker edge</span>
+                  {/* 5. White sticker edge */}
+                  <div className="flex items-center justify-between pt-3 border-t border-stone-200/80">
+                    <span className="text-xs font-medium text-stone-700">White sticker edge</span>
                     <button type="button" role="switch" aria-checked={stickerOutline} onClick={() => setStickerOutline((v) => !v)} className={`relative inline-flex h-6 w-11 items-center rounded-full ${stickerOutline ? "bg-stone-900" : "bg-stone-300"}`}>
                       <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition ${stickerOutline ? "translate-x-6" : "translate-x-1"}`} />
                     </button>
                   </div>
 
-                  {canvasItems.length > 0 && missingOutfitChecklist.length > 0 && (
-                    <div className="pt-2 border-t space-y-2">
-                      <p className="text-xs font-medium text-stone-700">Complete the outfit:</p>
-                      <div className="flex flex-wrap gap-1.5">
-                        {missingOutfitChecklist.map((cat) => (
-                          <button key={cat} type="button" onClick={() => openAddDrawer(cat)} className="rounded-full border bg-white px-2.5 py-1 text-[11px]">+ {cat}</button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {canvasItems.length > 0 && suggestedPieces.length > 0 && (
-                    <div className="pt-2 border-t space-y-2">
-                      <p className="text-xs font-medium text-stone-700">Suggested finishing touches</p>
-                      <div className="grid grid-cols-3 gap-2">
-                        {suggestedPieces.map(({ category, item }) => (
-                          <button key={`${category}-${item.id}`} type="button" onClick={() => addToCanvas(item)} className="aspect-square rounded-xl border bg-white p-1.5 flex items-center justify-center">
-                            <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
+                  {/* 6. Seasons */}
+                  <div className="space-y-1.5 pt-3 border-t border-stone-200/80">
+                    <p className="text-[10.5px] font-semibold uppercase tracking-wider text-stone-500">Seasons</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SEASON_OPTIONS.map(({ label, emoji }) => {
+                        const active = canvasSeasons.includes(label);
+                        return (
+                          <button
+                            key={label}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setCanvasSeasons((prev) => toggleInArray(prev, label))}
+                            className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border transition ${
+                              active ? "bg-stone-900 text-white border-stone-900" : "bg-white text-stone-700 border-stone-200"
+                            }`}
+                          >
+                            <span>{emoji}</span>
+                            <span>{label}</span>
                           </button>
-                        ))}
-                      </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 7. Combined Finish the look + finishing touches */}
+                  {canvasItems.length > 0 && (missingOutfitChecklist.length > 0 || suggestedPieces.length > 0) && (
+                    <div className="pt-3 border-t border-stone-200/80 space-y-2.5">
+                      <p className="text-xs font-medium text-stone-800">Finish the look</p>
+                      {missingOutfitChecklist.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {missingOutfitChecklist.map((cat) => (
+                            <button key={cat} type="button" onClick={() => openAddDrawer(cat)} className="rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] hover:border-stone-400">
+                              + {cat}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {suggestedPieces.length > 0 && (
+                        <div className="grid grid-cols-3 gap-2">
+                          {suggestedPieces.map(({ category, item }) => (
+                            <button key={`${category}-${item.id}`} type="button" onClick={() => addToCanvas(item)} title={`Add ${item.name}`} className="aspect-square rounded-xl border border-stone-200 bg-white p-1.5 flex items-center justify-center hover:border-stone-400">
+                              <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  <button type="button" disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0} onClick={handleSaveOutfit} className="w-full rounded-lg bg-emerald-700 py-2.5 text-sm font-medium text-white disabled:bg-stone-300">
-                    {savingOutfit ? "Saving" : "Save outfit"}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={canvasItems.length === 0}
-                    onClick={() =>
-                      exportOutfitCanvasPng({
-                        canvasItems,
-                        layouts,
-                        canvasBgUrl,
-                        canvasBgTone,
-                        stickerOutline,
-                        fileName: `${(outfitName.trim() || "styled-look").toLowerCase().replace(/\s+/g, "-")}.png`,
-                      })
-                    }
-                    className="w-full rounded-lg border border-stone-300 bg-white py-2 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-40"
-                  >
-                    Export PNG
-                  </button>
+                  {/* 8. Footer: secondary left, primary right */}
+                  <div className="grid grid-cols-2 gap-2 pt-2">
+                    <button
+                      type="button"
+                      disabled={savingOutfit || canvasItems.length === 0}
+                      onClick={() => persistOutfit({ asDraft: true })}
+                      className="rounded-lg border border-stone-300 bg-white py-2.5 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-40"
+                    >
+                      Save as draft
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0}
+                      onClick={() => persistOutfit({ asDraft: false })}
+                      className="rounded-lg bg-emerald-700 py-2.5 text-xs font-medium text-white hover:bg-emerald-800 disabled:bg-stone-300"
+                    >
+                      {savingOutfit ? "Saving" : "Save outfit"}
+                    </button>
+                  </div>
                 </aside>
               </div>
             </div>
@@ -3999,7 +4177,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setCompareInspoOpen(false)}>
           <div onClick={(e) => e.stopPropagation()} className="w-full max-w-4xl rounded-2xl bg-white p-6 shadow-2xl space-y-4 text-left">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold">Compare inspo and your outfit</h3>
+              <h3 className="text-base font-semibold">Inspo check</h3>
               <button type="button" onClick={() => setCompareInspoOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -4043,9 +4221,9 @@ export default function App() {
       {draftConflict && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setDraftConflict(null)}>
           <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl text-left space-y-4">
-            <h3 className="text-base font-semibold">You already have a draft look open</h3>
+            <h3 className="text-base font-semibold">Stay in this draft</h3>
             <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={() => setDraftConflict(null)} className="rounded-lg border px-3 py-2 text-xs">Cancel</button>
+              <button type="button" onClick={() => setDraftConflict(null)} className="rounded-lg border px-3 py-2 text-xs">Stay in this draft</button>
               <button type="button" onClick={() => applyTranslatedLook(draftConflict.matched, "append")} className="rounded-lg border border-stone-900 px-3 py-2 text-xs font-medium">Add to draft</button>
               <button type="button" onClick={() => applyTranslatedLook(draftConflict.matched, "replace")} className="rounded-lg bg-stone-900 text-white px-3 py-2 text-xs font-medium">Replace draft</button>
             </div>
@@ -4057,10 +4235,10 @@ export default function App() {
       {showReviewSkippedPrompt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={exitQueueToCloset}>
           <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl text-left space-y-4">
-            <h3 className="text-base font-semibold">Review skipped pieces?</h3>
+            <h3 className="text-base font-semibold">Revisit skipped pieces?</h3>
             <div className="flex items-center justify-end gap-2">
               <button type="button" onClick={exitQueueToCloset} className="rounded-lg border px-4 py-2 text-xs">Back to closet</button>
-              <button type="button" onClick={() => { const idx = uploadQueue.findIndex((q) => q.status === "skipped"); setShowReviewSkippedPrompt(false); if (idx !== -1) selectQueueIndex(idx); }} className="rounded-lg bg-stone-900 text-white px-4 py-2 text-xs">Review skipped</button>
+              <button type="button" onClick={() => { const idx = uploadQueue.findIndex((q) => q.status === "skipped"); setShowReviewSkippedPrompt(false); if (idx !== -1) selectQueueIndex(idx); }} className="rounded-lg bg-stone-900 text-white px-4 py-2 text-xs">Revisit skipped pieces?</button>
             </div>
           </div>
         </div>
@@ -4115,7 +4293,7 @@ export default function App() {
         </div>
       )}
 
-      {/* COLLAPSIBLE ADD / SWAP DRAWER WITH CENTER EDGE HANDLE */}
+      {/* SLIDING COLLAPSIBLE ADD / SWAP DRAWER WITH CENTER EDGE HANDLE */}
       {drawerOpen && drawerCollapsed && (
         <button
           type="button"
@@ -4128,72 +4306,82 @@ export default function App() {
         </button>
       )}
 
-      {drawerOpen && !drawerCollapsed && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
-          <div className="relative w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left">
-            <button
-              type="button"
-              onClick={() => setDrawerCollapsed(true)}
-              title="Collapse drawer"
-              aria-label="Collapse drawer"
-              className="hidden sm:flex items-center justify-center absolute -left-7 top-1/2 -translate-y-1/2 h-12 w-7 rounded-l-xl border border-r-0 border-stone-300 bg-white text-stone-700 shadow-md hover:bg-stone-50 transition"
-            >
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+      <div
+        className={`fixed inset-0 z-50 flex justify-end transition-opacity duration-300 ${
+          drawerOpen && !drawerCollapsed
+            ? "bg-black/30 opacity-100 pointer-events-auto"
+            : "bg-black/0 opacity-0 pointer-events-none"
+        }`}
+        onClick={closeDrawer}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`relative w-full max-w-md bg-white h-full p-5 shadow-xl flex flex-col text-left transition-transform duration-300 ease-out ${
+            drawerOpen && !drawerCollapsed ? "translate-x-0" : "translate-x-full"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setDrawerCollapsed(true)}
+            title="Collapse drawer"
+            aria-label="Collapse drawer"
+            className="hidden sm:flex items-center justify-center absolute -left-7 top-1/2 -translate-y-1/2 h-12 w-7 rounded-l-xl border border-r-0 border-stone-300 bg-white text-stone-700 shadow-md hover:bg-stone-50 transition"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
 
-            <div className="flex items-center justify-between border-b pb-3 mb-3">
-              <h3 className="text-base font-medium">{drawerMode === "swap" ? "Swap piece" : "Add pieces"}</h3>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setDrawerCollapsed(true)}
-                  className="sm:hidden rounded-full p-1 hover:bg-stone-100"
-                  aria-label="Collapse drawer"
-                >
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-                <button type="button" onClick={closeDrawer} className="rounded-full p-1 hover:bg-stone-100" aria-label="Close drawer">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
+          <div className="flex items-center justify-between border-b pb-3 mb-3">
+            <h3 className="text-base font-medium">{drawerMode === "swap" ? "Swap piece" : "Add pieces"}</h3>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setDrawerCollapsed(true)}
+                className="sm:hidden rounded-full p-1 hover:bg-stone-100"
+                aria-label="Collapse drawer"
+              >
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button type="button" onClick={closeDrawer} className="rounded-full p-1 hover:bg-stone-100" aria-label="Close drawer">
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <div className="space-y-2 mb-3">
-              <input type="text" placeholder="Search pieces" value={drawerSearch} onChange={(e) => setDrawerSearch(e.target.value)} className="w-full rounded-full border bg-stone-50 px-4 py-1.5 text-xs" />
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-                {[{ name: "All", emoji: "✨" }, ...CATEGORIES].map(({ name, emoji }) => (
-                  <button key={name} type="button" onClick={() => setDrawerCategory(name)} className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] ${drawerCategory === name ? "bg-stone-900 text-white" : "bg-stone-50 border"}`}>{emoji} {name}</button>
-                ))}
-              </div>
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-                <button type="button" onClick={() => setDrawerColorFilter("All")} className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] ${drawerColorFilter === "All" ? "bg-stone-900 text-white" : "bg-stone-50 border"}`}>All colors</button>
-                {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
-                  <button key={name} type="button" onClick={() => setDrawerColorFilter(name)} className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] border ${drawerColorFilter === name ? "bg-stone-900 text-white" : "bg-white"}`}>
-                    <FabricSwatch shades={shades} isMetallic={isMetallic} size={12} />
-                    <span>{name}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="grid grid-cols-3 gap-2 overflow-y-auto no-scrollbar flex-1 content-start">
-              {filteredDrawerItems.map((item) => {
-                const onCanvas = canvasIds.has(item.id);
-                const isPreviewing = drawerMode === "swap" && previewSwapItemId === item.id;
-                return (
-                  <button key={item.id} type="button" disabled={drawerMode === "add" && onCanvas} onClick={() => (drawerMode === "swap" ? setPreviewSwapItemId(item.id) : addToCanvas(item))} className={`relative aspect-square rounded-xl border p-1.5 flex items-center justify-center ${isPreviewing ? "border-emerald-600 ring-2 ring-emerald-600" : "border-stone-200 bg-white"}`}>
-                    <img src={item.image_url} alt={item.name} className={`h-full w-full object-contain ${onCanvas && drawerMode === "add" ? "opacity-45" : ""}`} />
-                  </button>
-                );
-              })}
-            </div>
-            {drawerMode === "swap" && (
-              <div className="pt-3 mt-3 border-t flex items-center gap-2">
-                <button type="button" onClick={closeDrawer} className="flex-1 rounded-lg border py-2 text-xs">Cancel</button>
-                <button type="button" disabled={!previewSwapItemId} onClick={confirmSwapItem} className="flex-1 rounded-lg bg-emerald-700 text-white py-2 text-xs font-medium disabled:bg-stone-300">Confirm swap</button>
-              </div>
-            )}
           </div>
+          <div className="space-y-2 mb-3">
+            <input type="text" placeholder="Search pieces" value={drawerSearch} onChange={(e) => setDrawerSearch(e.target.value)} className="w-full rounded-full border bg-stone-50 px-4 py-1.5 text-xs" />
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              {[{ name: "All", emoji: "✨" }, ...CATEGORIES].map(({ name, emoji }) => (
+                <button key={name} type="button" onClick={() => setDrawerCategory(name)} className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] ${drawerCategory === name ? "bg-stone-900 text-white" : "bg-stone-50 border"}`}>{emoji} {name}</button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+              <button type="button" onClick={() => setDrawerColorFilter("All")} className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] ${drawerColorFilter === "All" ? "bg-stone-900 text-white" : "bg-stone-50 border"}`}>All colors</button>
+              {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
+                <button key={name} type="button" onClick={() => setDrawerColorFilter(name)} className={`shrink-0 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] border ${drawerColorFilter === name ? "bg-stone-900 text-white" : "bg-white"}`}>
+                  <FabricSwatch shades={shades} isMetallic={isMetallic} size={12} />
+                  <span>{name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2 overflow-y-auto no-scrollbar flex-1 content-start">
+            {filteredDrawerItems.map((item) => {
+              const onCanvas = canvasIds.has(item.id);
+              const isPreviewing = drawerMode === "swap" && previewSwapItemId === item.id;
+              return (
+                <button key={item.id} type="button" disabled={drawerMode === "add" && onCanvas} onClick={() => (drawerMode === "swap" ? setPreviewSwapItemId(item.id) : addToCanvas(item))} className={`relative aspect-square rounded-xl border p-1.5 flex items-center justify-center ${isPreviewing ? "border-emerald-600 ring-2 ring-emerald-600" : "border-stone-200 bg-white"}`}>
+                  <img src={item.image_url} alt={item.name} className={`h-full w-full object-contain ${onCanvas && drawerMode === "add" ? "opacity-45" : ""}`} />
+                </button>
+              );
+            })}
+          </div>
+          {drawerMode === "swap" && (
+            <div className="pt-3 mt-3 border-t flex items-center gap-2">
+              <button type="button" onClick={closeDrawer} className="flex-1 rounded-lg border py-2 text-xs">Cancel</button>
+              <button type="button" disabled={!previewSwapItemId} onClick={confirmSwapItem} className="flex-1 rounded-lg bg-emerald-700 text-white py-2 text-xs font-medium disabled:bg-stone-300">Confirm swap</button>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
