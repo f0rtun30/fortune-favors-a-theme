@@ -28,6 +28,27 @@ const VALID_COLOR_FAMILIES = [
   "Metallic",
 ];
 
+const NON_AESTHETIC_TAGS = new Set(
+  [
+    "Casual",
+    "Dressy",
+    "Night out",
+    "Office",
+    "Vacation",
+    "Errands",
+    "Comfy",
+    "All day",
+    "All-day walk",
+    "Layer-friendly",
+    "Travel-friendly",
+    "Compact-carry",
+    "Formal",
+    "Everyday",
+    "Workwear",
+    "Utility",
+  ].map((t) => t.toLowerCase())
+);
+
 const SINGLE_ITEM_PROMPT = `Analyze this fashion/clothing piece image and return ONLY a JSON object with these exact keys:
 - "name": concise, descriptive piece name in sentence case (e.g., "Silver metallic pleated mini skirt")
 - "category": MUST be one of: ["Tops", "Bottoms", "Dresses", "Jumpsuits", "Outerwear", "Shoes", "Bags", "Glasses", "Earrings", "Jewelry", "Miscellaneous"]
@@ -35,14 +56,14 @@ const SINGLE_ITEM_PROMPT = `Analyze this fashion/clothing piece image and return
 - "secondary_colors": array of 0 to 2 distinct additional color families from that exact same list (do NOT repeat "color_family" here; use for multi-color prints, trims, or accents)
 - "color_name": specific shade name in sentence case (e.g., "Bright orange", "Coral", "Peach", "Tangerine", "Rust", "Lilac", "Espresso", "Pewter", "Burgundy"). MUST be more specific than "color_family"—do NOT just repeat the bare family name like "Orange", "Blue", or "Purple" unless truly plain. Avoid overly ornate gemstone names.
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
-- "aesthetics": array of 1 to 3 recognized fashion subcultures or style eras (e.g., ["Ancient Egypt", "1910s", "Edwardian", "1920s", "1930s", "1940s", "WWII", "Heritage", "Vintage", "Paperboy", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore"]). Do NOT use generic adjectives or vague labels like "Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", or "Cute".
+- "aesthetics": array of 1 to 3 recognized fashion subcultures, vibes, or style eras (e.g., ["Ancient Egypt", "1910s", "Edwardian", "1920s", "1930s", "1940s", "WWII", "Heritage", "Vintage", "Paperboy", "Indie sleaze", "Whimsigoth", "Y2K", "Moto", "Balletcore"]). NEVER put occasion or practicality tags here (no "Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry") and avoid vague adjectives like "Statement", "Baddie", "Trendy", "Chic", "Edgy", "Bold", or "Cute".
 - "occasions": array of 0 to 4 matching tags chosen strictly from: ["Casual", "Dressy", "Night out", "Office", "Vacation", "Errands", "Comfy", "All day", "Layer-friendly", "Travel-friendly", "Compact-carry"]`;
 
 const OUTFIT_REFERENCE_PROMPT = `You are a fashion editor decomposing a reference outfit or collage photo for closet matching.
 Return ONLY valid JSON with this exact shape:
 {
   "styleSummary": "One concise sentence describing the overall vibe, era, and styling.",
-  "aesthetics": ["1 to 3 specific aesthetic or era tags, e.g. Paperboy, 1930s, Vintage, Indie sleaze, Whimsigoth"],
+  "aesthetics": ["1 to 3 specific aesthetic, vibe, or era tags, e.g. Paperboy, 1930s, Vintage, Indie sleaze, Whimsigoth"],
   "seasons": ["Inferred seasons from Fall, Winter, Spring, Summer"],
   "pieces": [
     {
@@ -58,12 +79,29 @@ Rules:
 - List every distinct garment or accessory visible in the photo as its own entry in "pieces".
 - Do NOT collapse the whole look into one jacket or item.
 - Prefer era/decade and subculture tags (e.g., Ancient Egypt, 1910s, Edwardian, 1920s, 1930s, 1940s, WWII, Heritage, Vintage, Paperboy, Indie sleaze, Whimsigoth) over generic defaults when visual cues support them.
+- Never put occasion or practicality tags (such as Casual, Dressy, Comfy, Layer-friendly, Compact-carry) in "aesthetics".
 - Never invent items or categories that are not visible in the photo.`;
 
 function sanitizeColorFamily(raw) {
   if (!raw || typeof raw !== "string") return "";
   const hit = VALID_COLOR_FAMILIES.find((c) => c.toLowerCase() === raw.trim().toLowerCase());
   return hit || "";
+}
+
+function sanitizeAesthetics(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const entry of rawList) {
+    const clean = String(entry || "").trim();
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (NON_AESTHETIC_TAGS.has(lower) || seen.has(lower)) continue;
+    seen.add(lower);
+    result.push(clean);
+    if (result.length >= 3) break;
+  }
+  return result;
 }
 
 function normalizeAnalysisPayload(parsed, mode) {
@@ -88,7 +126,11 @@ function normalizeAnalysisPayload(parsed, mode) {
           };
         })
       : [];
-    return { ...parsed, pieces };
+    return {
+      ...parsed,
+      aesthetics: sanitizeAesthetics(parsed.aesthetics),
+      pieces,
+    };
   }
 
   const primary = sanitizeColorFamily(parsed.color_family);
@@ -105,6 +147,7 @@ function normalizeAnalysisPayload(parsed, mode) {
     category: VALID_CATEGORIES.includes(parsed.category) ? parsed.category : parsed.category,
     color_family: primary || parsed.color_family,
     secondary_colors: secondaryColors,
+    aesthetics: sanitizeAesthetics(parsed.aesthetics),
   };
 }
 
