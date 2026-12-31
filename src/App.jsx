@@ -920,6 +920,24 @@ const COLOR_FAMILY_DATA = [
   { name: "Metallic", shades: ["#d4d4d8", "#eab308", "#b45309"], isMetallic: true },
 ];
 
+const UNDERTONE_OPTIONS = [
+  { label: "Cool", hex: "#38bdf8" },
+  { label: "Warm", hex: BRAND_COLORS.warmAlert },
+  { label: "Neutral", hex: "#a8a29e" },
+];
+
+const ITEM_STATUS_OPTIONS = [
+  { label: "Owned", emoji: "✅", hex: BRAND_COLORS.owned },
+  { label: "Purchased", emoji: "🛍️", hex: BRAND_COLORS.purchased },
+  { label: "Wishlist", emoji: "💜", hex: BRAND_COLORS.wishlist },
+];
+
+const OUTFIT_STATUS_OPTIONS = [
+  { label: "Completed", hex: BRAND_COLORS.owned },
+  { label: "In progress", hex: BRAND_COLORS.purchased },
+  { label: "On hold", hex: BRAND_COLORS.warmAlert },
+];
+
 const OUTFIT_STATUS_HEX_FALLBACK = "#a8a29e";
 
 const OCCASION_OPTIONS = [
@@ -965,6 +983,93 @@ const EMPTY_PIECE = {
 
 const STICKER_FILTER =
   "drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 6px 14px rgba(24,24,27,0.18))";
+
+async function exportOutfitCanvasPng({
+  canvasItems,
+  layouts,
+  canvasBgUrl,
+  canvasBgTone,
+  stickerOutline,
+  fileName = "styled-look.png",
+}) {
+  const width = 1200;
+  const height = 1500;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const toneHex =
+    canvasBgTone === "white"
+      ? "#ffffff"
+      : canvasBgTone === "charcoal"
+      ? "#292524"
+      : "#f6f1ea";
+  ctx.fillStyle = toneHex;
+  ctx.fillRect(0, 0, width, height);
+
+  const loadImg = (src) =>
+    new Promise((resolve) => {
+      if (!src) return resolve(null);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => resolve(null);
+      img.src = src;
+    });
+
+  if (canvasBgUrl) {
+    const bgImg = await loadImg(canvasBgUrl);
+    if (bgImg) {
+      const scale = Math.max(width / bgImg.width, height / bgImg.height);
+      const dw = bgImg.width * scale;
+      const dh = bgImg.height * scale;
+      ctx.drawImage(bgImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
+    }
+  }
+
+  const ordered = [...canvasItems].sort(
+    (a, b) => (layouts[a.id]?.z || 20) - (layouts[b.id]?.z || 20)
+  );
+
+  for (const item of ordered) {
+    if (!item.image_url) continue;
+    const img = await loadImg(item.image_url);
+    if (!img) continue;
+    const pos = layouts[item.id] || { x: 50, y: 50, width: 28, rotation: 0 };
+    const drawW = (pos.width / 100) * width;
+    const drawH = drawW * (img.naturalHeight / Math.max(1, img.naturalWidth));
+
+    ctx.save();
+    ctx.translate((pos.x / 100) * width, (pos.y / 100) * height);
+    ctx.rotate(((pos.rotation || 0) * Math.PI) / 180);
+    if (stickerOutline) {
+      ctx.shadowColor = "#ffffff";
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 0;
+      for (const [ox, oy] of [
+        [-4, 0],
+        [4, 0],
+        [0, -4],
+        [0, 4],
+      ]) {
+        ctx.drawImage(img, -drawW / 2 + ox, -drawH / 2 + oy, drawW, drawH);
+      }
+      ctx.shadowColor = "rgba(24,24,27,0.18)";
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 12;
+    }
+    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.restore();
+  }
+
+  const link = document.createElement("a");
+  link.download = fileName;
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+}
 
 function buildInsightSnapshot(activeItems, allOutfits) {
   const categoryCounts = {};
@@ -1257,7 +1362,6 @@ export default function App() {
   const editingItemIdRef = useRef(null);
   editingItemIdRef.current = editingItemId;
 
-  // Outfit Translator staging + editable tags
   const [editingOutfitTitle, setEditingOutfitTitle] = useState(false);
   const [refQueue, setRefQueue] = useState([]);
   const [refQueueIndex, setRefQueueIndex] = useState(0);
@@ -1276,7 +1380,6 @@ export default function App() {
   const [compareInspoOpen, setCompareInspoOpen] = useState(false);
   const [draftConflict, setDraftConflict] = useState(null);
 
-  // Moodboard canvas state + undo/redo + backdrop
   const [canvasItems, setCanvasItems] = useState([]);
   const [layouts, setLayouts] = useState({});
   const [selectedId, setSelectedId] = useState(null);
@@ -1293,7 +1396,6 @@ export default function App() {
   const [canvasHistory, setCanvasHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
 
-  // Collapsible edge-handled drawer state
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerCollapsed, setDrawerCollapsed] = useState(false);
   const [drawerMode, setDrawerMode] = useState("add");
@@ -2852,6 +2954,7 @@ export default function App() {
                   <button type="button" onClick={() => { setArchivedOnly((v) => !v); setDeletedItemsOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${archivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
                   <button type="button" onClick={() => { setDeletedItemsOnly((v) => !v); setArchivedOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${deletedItemsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
                 </div>
+
                 <div>
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Item</p>
                   <div className="flex flex-wrap gap-1.5">
@@ -2859,6 +2962,104 @@ export default function App() {
                       <button key={name} onClick={() => setCategoryFilters((prev) => toggleInArray(prev, name))} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${categoryFilters.includes(name) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
                         <span>{emoji}</span>
                         <span>{name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Status</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {ITEM_STATUS_OPTIONS.map(({ label, hex }) => (
+                      <button
+                        key={label}
+                        onClick={() => setStatusFilters((prev) => toggleInArray(prev, label))}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+                          statusFilters.includes(label)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        <ColorDot hex={hex} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Color</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
+                      <button
+                        key={name}
+                        onClick={() => setColorFamilyFilters((prev) => toggleInArray(prev, name))}
+                        className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border ${
+                          colorFamilyFilters.includes(name)
+                            ? "border-stone-900 bg-stone-900 text-white"
+                            : "border-stone-200 bg-white text-stone-700"
+                        }`}
+                      >
+                        <FabricSwatch shades={shades} isMetallic={isMetallic} size={16} />
+                        <span>{name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Undertone</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {UNDERTONE_OPTIONS.map(({ label, hex }) => (
+                      <button
+                        key={label}
+                        onClick={() => setUndertoneFilters((prev) => toggleInArray(prev, label))}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+                          undertoneFilters.includes(label)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        <ColorDot hex={hex} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Occasion</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OCCASION_OPTIONS.map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))}
+                        className={`rounded-full px-2.5 py-1 text-xs ${
+                          occasionFilters.includes(tag)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Practicality</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PRACTICALITY_OPTIONS.map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))}
+                        className={`rounded-full px-2.5 py-1 text-xs ${
+                          occasionFilters.includes(tag)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        {tag}
                       </button>
                     ))}
                   </div>
@@ -3152,11 +3353,113 @@ export default function App() {
                   <button type="button" onClick={() => { setOutfitArchivedOnly((v) => !v); setOutfitDeletedOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${outfitArchivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
                   <button type="button" onClick={() => { setOutfitDeletedOnly((v) => !v); setOutfitArchivedOnly(false); }} className={`rounded-full px-2.5 py-1 text-xs border ${outfitDeletedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
                 </div>
-                {availableOutfitAesthetics.length > 0 && (
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Status</p>
                   <div className="flex flex-wrap gap-1.5">
-                    {availableOutfitAesthetics.map((aes) => (
-                      <button key={aes} onClick={() => setOutfitAestheticFilters((prev) => toggleInArray(prev, aes))} className={`rounded-full px-2.5 py-1 text-xs ${outfitAestheticFilters.includes(aes) ? "bg-stone-900 text-white" : "bg-stone-50 border text-stone-600"}`}>{aes}</button>
+                    {OUTFIT_STATUS_OPTIONS.map(({ label, hex }) => (
+                      <button
+                        key={label}
+                        onClick={() => setOutfitStatusFilters((prev) => toggleInArray(prev, label))}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+                          outfitStatusFilters.includes(label)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        <ColorDot hex={hex} />
+                        <span>{label}</span>
+                      </button>
                     ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Color</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => (
+                      <button
+                        key={name}
+                        onClick={() => setOutfitColorFilters((prev) => toggleInArray(prev, name))}
+                        className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border ${
+                          outfitColorFilters.includes(name)
+                            ? "border-stone-900 bg-stone-900 text-white"
+                            : "border-stone-200 bg-white text-stone-700"
+                        }`}
+                      >
+                        <FabricSwatch shades={shades} isMetallic={isMetallic} size={16} />
+                        <span>{name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Undertone</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {UNDERTONE_OPTIONS.map(({ label, hex }) => (
+                      <button
+                        key={label}
+                        onClick={() => setOutfitUndertoneFilters((prev) => toggleInArray(prev, label))}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
+                          outfitUndertoneFilters.includes(label)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        <ColorDot hex={hex} />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Occasion</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {OCCASION_OPTIONS.map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))}
+                        className={`rounded-full px-2.5 py-1 text-xs ${
+                          outfitOccasionFilters.includes(tag)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="text-xs font-medium text-stone-700 mb-1.5">Practicality</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PRACTICALITY_OPTIONS.map((tag) => (
+                      <button
+                        key={tag}
+                        onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))}
+                        className={`rounded-full px-2.5 py-1 text-xs ${
+                          outfitOccasionFilters.includes(tag)
+                            ? "bg-stone-900 text-white"
+                            : "bg-stone-50 border border-stone-200 text-stone-600"
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {availableOutfitAesthetics.length > 0 && (
+                  <div>
+                    <p className="text-xs font-medium text-stone-700 mb-1.5">Aesthetic</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableOutfitAesthetics.map((aes) => (
+                        <button key={aes} onClick={() => setOutfitAestheticFilters((prev) => toggleInArray(prev, aes))} className={`rounded-full px-2.5 py-1 text-xs ${outfitAestheticFilters.includes(aes) ? "bg-stone-900 text-white" : "bg-stone-50 border text-stone-600"}`}>{aes}</button>
+                      ))}
+                    </div>
                   </div>
                 )}
               </aside>
@@ -3599,6 +3902,24 @@ export default function App() {
 
                   <button type="button" disabled={savingOutfit || !outfitName.trim() || canvasItems.length === 0} onClick={handleSaveOutfit} className="w-full rounded-lg bg-emerald-700 py-2.5 text-sm font-medium text-white disabled:bg-stone-300">
                     {savingOutfit ? "Saving" : "Save outfit"}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={canvasItems.length === 0}
+                    onClick={() =>
+                      exportOutfitCanvasPng({
+                        canvasItems,
+                        layouts,
+                        canvasBgUrl,
+                        canvasBgTone,
+                        stickerOutline,
+                        fileName: `${(outfitName.trim() || "styled-look").toLowerCase().replace(/\s+/g, "-")}.png`,
+                      })
+                    }
+                    className="w-full rounded-lg border border-stone-300 bg-white py-2 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-40"
+                  >
+                    Export PNG
                   </button>
                 </aside>
               </div>
