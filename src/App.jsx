@@ -2173,8 +2173,18 @@ export default function App() {
       nextAiFields.add("secondary_colors");
     }
 
-    if (data.color_name && (!next.color_name || nextAiFields.has("color_name"))) {
-      next.color_name = data.color_name;
+    const incomingShade = (data.color_name || "").trim();
+    const isBareDuplicate =
+      incomingShade &&
+      next.color_family &&
+      incomingShade.toLowerCase() === next.color_family.toLowerCase();
+
+    if (
+      incomingShade &&
+      !isBareDuplicate &&
+      (!next.color_name || nextAiFields.has("color_name"))
+    ) {
+      next.color_name = incomingShade;
       nextAiFields.add("color_name");
     }
 
