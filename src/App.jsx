@@ -9,7 +9,7 @@ import {
   MapPin,
   Search,
   Upload,
-  Share2,
+  Download,
   RotateCcw,
   RotateCw,
   Undo2,
@@ -564,18 +564,23 @@ function inferSeasons(canvasItems) {
     .map(([season]) => season);
 }
 
-function buildOutfitDescription(canvasItems, seasons = [], aesthetics = []) {
+// Canvas-only description (no seasons or aesthetics)
+function buildOutfitDescription(canvasItems) {
   if (!canvasItems.length) return "";
   const colors = Array.from(
     new Set(canvasItems.map((i) => i.color_name || i.color_family).filter(Boolean))
   ).slice(0, 3);
-  const tags = Array.from(
-    new Set([...aesthetics, ...canvasItems.flatMap((i) => i.aesthetics || [])])
-  ).slice(0, 2);
-  const seasonPart = seasons.length ? ` built for ${seasons.join(" & ")}` : "";
-  const vibePart = tags.length ? `${tags.join(" / ")} energy` : `${canvasItems.length}-piece mix`;
-  const colorPart = colors.length ? ` anchored in ${colors.join(", ")}` : "";
-  return `${vibePart}${colorPart}${seasonPart}.`;
+  const categories = Array.from(
+    new Set(canvasItems.map((i) => i.category).filter(Boolean))
+  );
+
+  const pieceSummary =
+    categories.length <= 3
+      ? categories.map((c) => c.toLowerCase()).join(", ")
+      : `${canvasItems.length} layered pieces`;
+
+  const colorPart = colors.length ? ` in ${colors.join(" and ")}` : "";
+  return `${pieceSummary}${colorPart}.`.replace(/^./, (ch) => ch.toUpperCase());
 }
 
 const COLOR_FAMILY_LUMINANCE = {
@@ -1099,11 +1104,36 @@ async function exportOutfitCanvasPng({
   }
 
   try {
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) return { ok: false, reason: "Could not encode PNG." };
+
+    const isMobile =
+      typeof navigator !== "undefined" &&
+      (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.maxTouchPoints > 1 && window.innerWidth < 1024));
+
+    const file = new File([blob], fileName, { type: "image/png" });
+    if (
+      isMobile &&
+      typeof navigator.share === "function" &&
+      typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [file] })
+    ) {
+      try {
+        await navigator.share({ files: [file], title: fileName });
+        return { ok: true, destination: "Ready to save to Photos" };
+      } catch (err) {
+        if (err?.name === "AbortError") return { ok: true, destination: "" };
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.download = fileName;
-    link.href = canvas.toDataURL("image/png");
+    link.href = url;
     link.click();
-    return { ok: true };
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return { ok: true, destination: "Saved to Downloads" };
   } catch {
     return {
       ok: false,
@@ -1115,14 +1145,9 @@ async function exportOutfitCanvasPng({
 function buildInsightSnapshot(activeItems, allOutfits) {
   const categoryCounts = {};
   const aestheticCounts = {};
-  const occasionCounts = {};
 
   activeItems.forEach((item) => {
     if (item.category) categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1;
-    (Array.isArray(item.occasions) ? item.occasions : []).forEach((rawTag) => {
-      const t = normalizePracticalityTag(rawTag);
-      occasionCounts[t] = (occasionCounts[t] || 0) + 1;
-    });
     (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((a) => {
       aestheticCounts[a] = (aestheticCounts[a] || 0) + 1;
     });
@@ -1149,7 +1174,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [dbError, setDbError] = useState("");
   const [formError, setFormError] = useState("");
-  const [exportNotice, setExportNotice] = useState("");
+  const [exportToast, setExportToast] = useState("");
 
   const [detailItem, setDetailItem] = useState(null);
   const [reanalyzingDetail, setReanalyzingDetail] = useState(false);
@@ -1229,6 +1254,12 @@ export default function App() {
   useEffect(() => { try { localStorage.setItem("ffat_deleted_items", JSON.stringify(deletedItemMeta)); } catch {} }, [deletedItemMeta]);
   useEffect(() => { try { localStorage.setItem("ffat_deleted_outfits", JSON.stringify(deletedOutfitMeta)); } catch {} }, [deletedOutfitMeta]);
   useEffect(() => { try { localStorage.setItem("ffat_item_sets", JSON.stringify(itemSets)); } catch {} }, [itemSets]);
+
+  useEffect(() => {
+    if (!exportToast) return;
+    const t = setTimeout(() => setExportToast(""), 3200);
+    return () => clearTimeout(t);
+  }, [exportToast]);
 
   const syncAppState = useCallback(async (key, value) => {
     try {
@@ -1316,6 +1347,31 @@ export default function App() {
   const [closetSortBy, setClosetSortBy] = useState("recent");
   const [closetSortDir, setClosetSortDir] = useState("desc");
 
+  const hasClosetFilters =
+    Boolean(searchQuery.trim()) ||
+    favoritesOnly ||
+    setsOnly ||
+    archivedOnly ||
+    deletedItemsOnly ||
+    categoryFilters.length > 0 ||
+    colorFamilyFilters.length > 0 ||
+    undertoneFilters.length > 0 ||
+    statusFilters.length > 0 ||
+    occasionFilters.length > 0;
+
+  const clearAllClosetFilters = () => {
+    setSearchQuery("");
+    setFavoritesOnly(false);
+    setSetsOnly(false);
+    setArchivedOnly(false);
+    setDeletedItemsOnly(false);
+    setCategoryFilters([]);
+    setColorFamilyFilters([]);
+    setUndertoneFilters([]);
+    setStatusFilters([]);
+    setOccasionFilters([]);
+  };
+
   const [outfitSearch, setOutfitSearch] = useState("");
   const [outfitColorFilters, setOutfitColorFilters] = useState([]);
   const [outfitAestheticFilters, setOutfitAestheticFilters] = useState([]);
@@ -1328,6 +1384,31 @@ export default function App() {
   const [outfitDeletedOnly, setOutfitDeletedOnly] = useState(false);
   const [outfitSortBy, setOutfitSortBy] = useState("recent");
   const [outfitSortDir, setOutfitSortDir] = useState("desc");
+
+  const hasOutfitFilters =
+    Boolean(outfitSearch.trim()) ||
+    outfitFavoritesOnly ||
+    outfitArchivedOnly ||
+    outfitDeletedOnly ||
+    Boolean(outfitPieceFilterId) ||
+    outfitColorFilters.length > 0 ||
+    outfitAestheticFilters.length > 0 ||
+    outfitUndertoneFilters.length > 0 ||
+    outfitStatusFilters.length > 0 ||
+    outfitOccasionFilters.length > 0;
+
+  const clearAllOutfitFilters = () => {
+    setOutfitSearch("");
+    setOutfitFavoritesOnly(false);
+    setOutfitArchivedOnly(false);
+    setOutfitDeletedOnly(false);
+    setOutfitPieceFilterId(null);
+    setOutfitColorFilters([]);
+    setOutfitAestheticFilters([]);
+    setOutfitUndertoneFilters([]);
+    setOutfitStatusFilters([]);
+    setOutfitOccasionFilters([]);
+  };
 
   const handleSortSelect = (key, currentBy, currentDir, setBy, setDir) => {
     if (key === currentBy) setDir(currentDir === "asc" ? "desc" : "asc");
@@ -1364,6 +1445,7 @@ export default function App() {
 
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
+  const [aiGeneratedFields, setAiGeneratedFields] = useState(() => new Set());
   const [aestheticDraft, setAestheticDraft] = useState("");
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -1595,20 +1677,40 @@ export default function App() {
 
   const itemsById = useMemo(() => Object.fromEntries(items.map((i) => [i.id, i])), [items]);
 
-  // Auto-promote outfits to Completed once all linked pieces are Owned
-  const syncOutfitCompletionForOwnedPieces = useCallback(
+  // Two-way outfit status sync: promote to Completed when all Owned, demote Completed -> In progress if any non-Owned
+  const syncOutfitStatusesWithItems = useCallback(
     async (nextItems) => {
       const map = Object.fromEntries(nextItems.map((i) => [i.id, i]));
-      const toPromote = outfits.filter((o) => {
-        if (isOutfitDeleted(o) || o.status === "Completed" || o.status === "Complete") return false;
+      const promoteIds = [];
+      const demoteIds = [];
+
+      outfits.forEach((o) => {
+        if (isOutfitDeleted(o)) return;
         const linked = (o.outfit_items || []).map((l) => map[l.item_id]).filter(Boolean);
-        return linked.length > 0 && linked.every((p) => p.status === "Owned");
+        if (!linked.length) return;
+        const allOwned = linked.every((p) => p.status === "Owned");
+        const isCompleted = o.status === "Completed" || o.status === "Complete";
+        if (allOwned && !isCompleted) promoteIds.push(o.id);
+        if (!allOwned && isCompleted) demoteIds.push(o.id);
       });
-      if (!toPromote.length) return;
-      const ids = toPromote.map((o) => o.id);
-      setOutfits((prev) => prev.map((o) => (ids.includes(o.id) ? { ...o, status: "Completed" } : o)));
+
+      if (!promoteIds.length && !demoteIds.length) return;
+
+      setOutfits((prev) =>
+        prev.map((o) => {
+          if (promoteIds.includes(o.id)) return { ...o, status: "Completed" };
+          if (demoteIds.includes(o.id)) return { ...o, status: "In progress" };
+          return o;
+        })
+      );
+
       try {
-        await supabase.from("outfits").update({ status: "Completed" }).in("id", ids);
+        if (promoteIds.length) {
+          await supabase.from("outfits").update({ status: "Completed" }).in("id", promoteIds);
+        }
+        if (demoteIds.length) {
+          await supabase.from("outfits").update({ status: "In progress" }).in("id", demoteIds);
+        }
       } catch {}
     },
     [outfits, isOutfitDeleted]
@@ -1621,7 +1723,7 @@ export default function App() {
     try {
       await supabase.from("items").update({ status: "Owned" }).eq("id", pieceId);
     } catch {}
-    await syncOutfitCompletionForOwnedPieces(nextItems);
+    await syncOutfitStatusesWithItems(nextItems);
   };
 
   const handleToggleOutfitComplete = async (outfit) => {
@@ -1824,7 +1926,7 @@ export default function App() {
     setCanvasHistory([]);
     setHistoryIndex(-1);
     setBackdropGenNotice("");
-    setExportNotice("");
+    setExportToast("");
     setCompareInspoOpen(false);
   };
 
@@ -1849,6 +1951,7 @@ export default function App() {
     shouldRestoreScrollRef.current = false;
     setEditingItemId(null);
     setItemForm(EMPTY_PIECE);
+    setAiGeneratedFields(new Set());
     setUploadQueue([]);
     setQueueIndex(0);
     setShowReviewSkippedPrompt(false);
@@ -1871,6 +1974,7 @@ export default function App() {
     setDuplicateWarningDismissed(false);
     activeAnalysisIdsRef.current.clear();
     setEditingItemId(item.id);
+    setAiGeneratedFields(new Set());
     setItemForm({
       name: item.name || "",
       category: item.category || "",
@@ -1896,6 +2000,7 @@ export default function App() {
     shouldRestoreScrollRef.current = false;
     setDetailItem(null);
     setEditingItemId(null);
+    setAiGeneratedFields(new Set());
     setItemForm({
       name: item.name ? `${item.name} (copy)` : "",
       category: item.category || "",
@@ -1913,40 +2018,106 @@ export default function App() {
     setIsAddingPiece(true);
   };
 
-  const applyAnalysisToForm = (data, prev) => {
+  const markFormFieldManual = (field) => {
+    setAiGeneratedFields((prev) => {
+      if (!prev.has(field)) return prev;
+      const next = new Set(prev);
+      next.delete(field);
+      return next;
+    });
+  };
+
+  // Smart analysis merge: never overwrites name on re-analyze; preserves manual overrides; merges occasion/practicality pills
+  const applyAnalysisToForm = (data, prev, { isReanalyze = false, aiFields = new Set() } = {}) => {
     const validOccasions = Array.isArray(data.occasions)
       ? data.occasions.map(normalizePracticalityTag).filter((t) => ALL_OCCASION_AND_PRACTICALITY_TAGS.includes(t))
       : [];
-    return {
-      ...prev,
-      name: data.name || prev.name,
-      category: data.category || prev.category,
-      color_family: data.color_family || prev.color_family,
-      color_name: data.color_name || prev.color_name,
-      undertone: data.undertone || prev.undertone,
-      aesthetics: Array.isArray(data.aesthetics) && data.aesthetics.length ? data.aesthetics.slice(0, 3) : prev.aesthetics,
-      occasions: validOccasions.length ? validOccasions : prev.occasions,
-    };
+
+    const nextAiFields = new Set(aiFields);
+    const next = { ...prev };
+
+    if (!isReanalyze && !next.name && data.name) {
+      next.name = data.name;
+    }
+
+    if (data.category && (!next.category || nextAiFields.has("category"))) {
+      next.category = data.category;
+      nextAiFields.add("category");
+    }
+
+    if (data.color_family && (!next.color_family || nextAiFields.has("color_family"))) {
+      next.color_family = data.color_family;
+      nextAiFields.add("color_family");
+    }
+
+    if (data.color_name && (!next.color_name || nextAiFields.has("color_name"))) {
+      next.color_name = data.color_name;
+      nextAiFields.add("color_name");
+    }
+
+    if (data.undertone && (!next.undertone || nextAiFields.has("undertone"))) {
+      next.undertone = data.undertone;
+      nextAiFields.add("undertone");
+    }
+
+    if (Array.isArray(data.aesthetics) && data.aesthetics.length) {
+      const capped = data.aesthetics.slice(0, 3);
+      if (!next.aesthetics.length || nextAiFields.has("aesthetics")) {
+        next.aesthetics = capped;
+        nextAiFields.add("aesthetics");
+      } else if (isReanalyze) {
+        const merged = [...next.aesthetics];
+        capped.forEach((tag) => {
+          if (!merged.some((t) => t.toLowerCase() === tag.toLowerCase()) && merged.length < 3) {
+            merged.push(tag);
+          }
+        });
+        next.aesthetics = merged;
+      }
+    }
+
+    if (validOccasions.length) {
+      if (!next.occasions.length) {
+        next.occasions = validOccasions;
+      } else {
+        const mergedOcc = Array.from(new Set([...next.occasions, ...validOccasions]));
+        next.occasions = mergedOcc;
+      }
+      nextAiFields.add("occasions");
+    }
+
+    return { nextForm: next, nextAiFields };
   };
 
   const runAutoFill = async (imageUrl, queueEntryId = null, force = false) => {
-    if (!imageUrl || (editingItemIdRef.current && !force)) return;
+    if (!imageUrl) return;
     setAutofillError("");
     try {
       setAnalyzing(true);
       const data = await analyzeItemPhoto(imageUrl, closetTasteProfile, { mode: "single_item" });
-      if (editingItemIdRef.current && !force) return;
       if (queueEntryId) {
         setUploadQueue((prev) =>
-          prev.map((q) =>
-            q.id === queueEntryId ? { ...q, analysisState: "done", error: "", form: applyAnalysisToForm(data, q.form) } : q
-          )
+          prev.map((q) => {
+            if (q.id !== queueEntryId) return q;
+            const { nextForm } = applyAnalysisToForm(data, q.form, {
+              isReanalyze: force,
+              aiFields: q.aiFields || new Set(),
+            });
+            return { ...q, analysisState: "done", error: "", form: nextForm };
+          })
         );
         if (queueRef.current[queueIndexRef.current]?.id === queueEntryId) {
-          setItemForm((prev) => applyAnalysisToForm(data, prev));
+          setItemForm((prev) => applyAnalysisToForm(data, prev, { isReanalyze: force, aiFields: aiGeneratedFields }).nextForm);
         }
       } else {
-        setItemForm((prev) => applyAnalysisToForm(data, prev));
+        setItemForm((prev) => {
+          const { nextForm, nextAiFields } = applyAnalysisToForm(data, prev, {
+            isReanalyze: force,
+            aiFields: aiGeneratedFields,
+          });
+          setAiGeneratedFields(nextAiFields);
+          return nextForm;
+        });
       }
     } catch (err) {
       const msg = err.message || "Autofill failed";
@@ -1966,7 +2137,6 @@ export default function App() {
     try {
       const data = await analyzeItemPhoto(item.image_url, closetTasteProfile, { mode: "single_item" });
       const patch = {
-        name: data.name || item.name,
         category: data.category || item.category,
         color_family: data.color_family || item.color_family,
         color_name: data.color_name || item.color_name,
@@ -1982,7 +2152,6 @@ export default function App() {
       if (!error && updated) {
         setItems((prev) => prev.map((i) => (i.id === item.id ? updated : i)));
         setDetailItem(updated);
-        if (editingItemId === item.id) setItemForm((prev) => applyAnalysisToForm(data, prev));
       }
     } finally {
       setReanalyzingDetail(false);
@@ -2048,6 +2217,7 @@ export default function App() {
       status: "pending",
       analysisState: "idle",
       error: "",
+      aiFields: new Set(),
       form: { ...EMPTY_PIECE },
     }));
     const startIdx = uploadQueue.length;
@@ -2056,19 +2226,23 @@ export default function App() {
     queueIndexRef.current = startIdx;
     setUploadQueue(merged);
     setQueueIndex(startIdx);
+    setAiGeneratedFields(new Set());
     setItemForm(newEntries[0].form);
     await analyzeQueueEntry(newEntries[0]);
   };
 
   const selectQueueIndex = (nextIdx) => {
     if (nextIdx < 0 || nextIdx >= uploadQueue.length) return;
-    const updated = uploadQueue.map((q, idx) => (idx === queueIndex ? { ...q, form: itemForm } : q));
+    const updated = uploadQueue.map((q, idx) =>
+      idx === queueIndex ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields) } : q
+    );
     queueRef.current = updated;
     queueIndexRef.current = nextIdx;
     setUploadQueue(updated);
     setQueueIndex(nextIdx);
     const target = updated[nextIdx];
     setItemForm(target.form);
+    setAiGeneratedFields(new Set(target.aiFields || []));
     setAutofillError(target.error || "");
     if (target.status !== "saved" && target.analysisState === "idle") {
       analyzeQueueEntry(target);
@@ -2115,6 +2289,7 @@ export default function App() {
   const addAestheticTag = (raw) => {
     const clean = raw.trim();
     if (!clean) return;
+    markFormFieldManual("aesthetics");
     setItemForm((prev) =>
       prev.aesthetics.some((a) => a.toLowerCase() === clean.toLowerCase())
         ? prev
@@ -2124,12 +2299,18 @@ export default function App() {
     setFormError("");
   };
 
-  const removeAestheticTag = (tag) => setItemForm((prev) => ({ ...prev, aesthetics: prev.aesthetics.filter((a) => a !== tag) }));
-  const toggleItemOccasion = (tag) =>
+  const removeAestheticTag = (tag) => {
+    markFormFieldManual("aesthetics");
+    setItemForm((prev) => ({ ...prev, aesthetics: prev.aesthetics.filter((a) => a !== tag) }));
+  };
+
+  const toggleItemOccasion = (tag) => {
+    markFormFieldManual("occasions");
     setItemForm((prev) => ({
       ...prev,
       occasions: prev.occasions.includes(tag) ? prev.occasions.filter((t) => t !== tag) : [...prev.occasions, tag],
     }));
+  };
 
   const savedQueueForms = useMemo(
     () => uploadQueue.filter((q, idx) => idx !== queueIndex && q.status === "saved").map((q) => q.form).filter((f) => f?.name),
@@ -2146,6 +2327,7 @@ export default function App() {
     setQueueIndex(0);
     setIsAddingPiece(false);
     setEditingItemId(null);
+    setAiGeneratedFields(new Set());
     setItemForm(EMPTY_PIECE);
   };
 
@@ -2180,7 +2362,7 @@ export default function App() {
         const nextItems = items.map((i) => (i.id === editingItemId ? data : i));
         setItems(nextItems);
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
-        if (data.status === "Owned") await syncOutfitCompletionForOwnedPieces(nextItems);
+        await syncOutfitStatusesWithItems(nextItems);
         exitQueueToCloset();
       } else {
         const { data, error } = await supabase.from("items").insert([payload]).select().single();
@@ -2276,7 +2458,7 @@ export default function App() {
     const linkedPieces = (outfit.outfit_items || []).map((l) => itemsById[l.item_id]).filter(Boolean);
     setEditingOutfitId(outfit.id);
     setOutfitName(outfit.name || "Blank canvas");
-    setOutfitDescription(buildOutfitDescription(linkedPieces, inferSeasons(linkedPieces), outfit.aesthetics || []));
+    setOutfitDescription(buildOutfitDescription(linkedPieces));
     setCanvasSeasons(inferSeasons(linkedPieces));
     loadItemsIntoMoodboard(linkedPieces, outfit.name || "Blank canvas");
   };
@@ -2598,9 +2780,8 @@ export default function App() {
     setSelectedCanvasIds(pieceList[0] ? [pieceList[0].id] : []);
     const fallbackTitle = suggestedTitle || pickWordplayTitles(pieceList, refAesthetics)[0] || "Blank canvas";
     setOutfitName(fallbackTitle);
-    const seasons = inferSeasons(pieceList);
-    setCanvasSeasons(seasons);
-    setOutfitDescription((prev) => prev || buildOutfitDescription(pieceList, seasons, refAesthetics));
+    setCanvasSeasons(inferSeasons(pieceList));
+    setOutfitDescription((prev) => prev || buildOutfitDescription(pieceList));
     setCanvasHistory([{ canvasItems: pieceList, layouts: nextLayouts }]);
     setHistoryIndex(0);
     setOutfitView("style");
@@ -2754,8 +2935,8 @@ export default function App() {
     }
   };
 
-  const handleExportCanvasShare = async () => {
-    setExportNotice("");
+  const handleExportCanvasDownload = async () => {
+    setExportToast("");
     const result = await exportOutfitCanvasPng({
       canvasItems,
       layouts,
@@ -2764,7 +2945,8 @@ export default function App() {
       stickerOutline,
       fileName: `${(outfitName.trim() || "styled-look").toLowerCase().replace(/\s+/g, "-")}.png`,
     });
-    if (result && !result.ok) setExportNotice(result.reason);
+    if (result?.ok && result.destination) setExportToast(result.destination);
+    else if (result && !result.ok) setExportToast(result.reason);
   };
 
   const openAddDrawer = (preselectCategory = "All") => {
@@ -2976,6 +3158,12 @@ export default function App() {
           </div>
         )}
 
+        {exportToast && (
+          <div className="fixed bottom-5 right-5 z-50 rounded-full bg-stone-900 text-white px-4 py-2 text-xs font-medium shadow-lg">
+            {exportToast}
+          </div>
+        )}
+
         {/* INSIGHTS / STYLE FORECAST TAB */}
         {activeTab === "insights" && (
           <div className="space-y-6 text-left w-full">
@@ -3089,6 +3277,11 @@ export default function App() {
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
+                  {hasClosetFilters && (
+                    <button type="button" onClick={clearAllClosetFilters} className="text-xs font-medium text-stone-500 hover:text-stone-900">
+                      Clear all
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" onClick={() => setFavoritesOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
@@ -3242,32 +3435,42 @@ export default function App() {
                 <ArrowLeft className="w-4 h-4" />
                 Back to closet
               </button>
-              {editingItemId && (
-                <button
-                  type="button"
-                  disabled={reanalyzingDetail || !itemForm.image_url}
-                  onClick={() => handleReanalyzeExistingPiece({ ...itemForm, id: editingItemId })}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${reanalyzingDetail ? "animate-spin" : ""}`} />
-                  Re-analyze
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={analyzing || !itemForm.image_url}
+                onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, true)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${analyzing ? "animate-spin" : ""}`} />
+                Re-analyze
+              </button>
             </div>
 
-            {uploadQueue.length > 1 && (
-              <div className="rounded-2xl border border-stone-200 bg-white p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-medium tabular-nums">Upload queue · {queueIndex + 1} of {uploadQueue.length}</span>
-                <div className="flex items-center gap-1.5">
-                  <button type="button" disabled={queueIndex === 0} onClick={() => selectQueueIndex(queueIndex - 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Previous</button>
-                  <button type="button" onClick={handleSkipQueueItem} className="rounded-lg border px-2.5 py-1">Skip</button>
-                  <button type="button" disabled={queueIndex >= uploadQueue.length - 1} onClick={() => selectQueueIndex(queueIndex + 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Next</button>
-                  {skippedEntries.length > 0 && <button type="button" onClick={() => setShowReviewSkippedPrompt(true)} className="rounded-full bg-amber-600 text-white px-3 py-1">Revisit skipped pieces? ({skippedEntries.length})</button>}
-                </div>
-              </div>
-            )}
-
             <form onSubmit={handleSaveItem} className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
+              {uploadQueue.length > 1 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-stone-100 text-xs">
+                  <span className="font-medium tabular-nums">Upload queue · {queueIndex + 1} of {uploadQueue.length}</span>
+                  <div className="flex items-center gap-1.5">
+                    <button type="button" disabled={queueIndex === 0} onClick={() => selectQueueIndex(queueIndex - 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Previous</button>
+                    <button type="button" onClick={handleSkipQueueItem} className="rounded-lg border px-2.5 py-1">Skip</button>
+                    <button type="button" disabled={queueIndex >= uploadQueue.length - 1} onClick={() => selectQueueIndex(queueIndex + 1)} className="rounded-lg border px-2.5 py-1 disabled:opacity-40">Next</button>
+                    {skippedEntries.length > 0 && <button type="button" onClick={() => setShowReviewSkippedPrompt(true)} className="rounded-full bg-amber-600 text-white px-3 py-1">Revisit skipped pieces? ({skippedEntries.length})</button>}
+                  </div>
+                </div>
+              ) : editingItemId && editNavIndex !== -1 ? (
+                <div className="flex items-center justify-between pb-4 border-b border-stone-100 text-xs">
+                  <button type="button" disabled={editNavIndex <= 0} onClick={() => stepEditPiece(-1)} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40">
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    Previous piece
+                  </button>
+                  <span className="text-stone-500 tabular-nums">{editNavIndex + 1} of {activeClosetPool.length}</span>
+                  <button type="button" disabled={editNavIndex >= activeClosetPool.length - 1} onClick={() => stepEditPiece(1)} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40">
+                    Next piece
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div
                   onDragOver={(e) => { e.preventDefault(); setIsDraggingFiles(true); }}
@@ -3312,12 +3515,12 @@ export default function App() {
                 <div className="lg:col-span-7 space-y-4">
                   <div>
                     <label className="block text-xs font-medium text-stone-600 mb-1">Piece name *</label>
-                    <input required type="text" value={itemForm.name} onChange={(e) => setItemForm({ ...itemForm, name: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
+                    <input required type="text" value={itemForm.name} onChange={(e) => { markFormFieldManual("name"); setItemForm({ ...itemForm, name: e.target.value }); }} className="w-full rounded-lg border px-3 py-2 text-sm" />
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1">Category *</label>
-                      <select required value={itemForm.category} onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
+                      <select required value={itemForm.category} onChange={(e) => { markFormFieldManual("category"); setItemForm({ ...itemForm, category: e.target.value }); }} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
                         <option value="">Select category</option>
                         {CATEGORIES.map((c) => <option key={c.name} value={c.name}>{c.emoji} {c.name}</option>)}
                       </select>
@@ -3338,18 +3541,18 @@ export default function App() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1">Color *</label>
-                      <select required value={itemForm.color_family} onChange={(e) => setItemForm({ ...itemForm, color_family: e.target.value })} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
+                      <select required value={itemForm.color_family} onChange={(e) => { markFormFieldManual("color_family"); setItemForm({ ...itemForm, color_family: e.target.value }); }} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
                         <option value="">Select color</option>
                         {COLOR_FAMILY_DATA.map(({ name }) => <option key={name} value={name}>{name}</option>)}
                       </select>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1">Color name</label>
-                      <input type="text" value={itemForm.color_name} onChange={(e) => setItemForm({ ...itemForm, color_name: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
+                      <input type="text" value={itemForm.color_name} onChange={(e) => { markFormFieldManual("color_name"); setItemForm({ ...itemForm, color_name: e.target.value }); }} className="w-full rounded-lg border px-3 py-2 text-sm" />
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1">Undertone</label>
-                      <select value={itemForm.undertone} onChange={(e) => setItemForm({ ...itemForm, undertone: e.target.value })} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
+                      <select value={itemForm.undertone} onChange={(e) => { markFormFieldManual("undertone"); setItemForm({ ...itemForm, undertone: e.target.value }); }} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
                         <option value="">Select undertone</option>
                         <option value="Cool">Cool</option>
                         <option value="Warm">Warm</option>
@@ -3409,20 +3612,6 @@ export default function App() {
                 </div>
               </div>
             </form>
-
-            {editingItemId && editNavIndex !== -1 && (
-              <div className="flex items-center justify-between rounded-2xl border border-stone-200 bg-white px-4 py-2.5 text-xs">
-                <button type="button" disabled={editNavIndex <= 0} onClick={() => stepEditPiece(-1)} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40">
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  Previous piece
-                </button>
-                <span className="text-stone-500 tabular-nums">{editNavIndex + 1} of {activeClosetPool.length}</span>
-                <button type="button" disabled={editNavIndex >= activeClosetPool.length - 1} onClick={() => stepEditPiece(1)} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40">
-                  Next piece
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
           </div>
         )}
 
@@ -3444,6 +3633,11 @@ export default function App() {
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
+                  {hasOutfitFilters && (
+                    <button type="button" onClick={clearAllOutfitFilters} className="text-xs font-medium text-stone-500 hover:text-stone-900">
+                      Clear all
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" onClick={() => setOutfitFavoritesOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${outfitFavoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
@@ -3853,10 +4047,10 @@ export default function App() {
                         label="Export PNG"
                         tooltipPosition="bottom"
                         disabled={canvasItems.length === 0}
-                        onClick={handleExportCanvasShare}
+                        onClick={handleExportCanvasDownload}
                         className="bg-white/90 border text-stone-900 shadow"
                       >
-                        <Share2 className="w-4 h-4" />
+                        <Download className="w-4 h-4" />
                       </ActionIcon>
                     </div>
                     <div onPointerDown={(e) => e.stopPropagation()} className="absolute top-3 right-3 z-40">
@@ -3951,8 +4145,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {exportNotice && <p className="text-xs text-amber-800">{exportNotice}</p>}
-
                   <button type="button" onClick={() => setOutfitView("translate")} className="w-full inline-flex items-center justify-center gap-2 rounded-lg border bg-white py-2.5 text-sm font-medium">
                     <Upload className="w-4 h-4" />
                     Upload reference photo(s)
@@ -3985,7 +4177,7 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* 2. Description with bottom-right Generate */}
+                  {/* 2. Description with bottom-right Generate (click-only overwrite) */}
                   <div className="relative">
                     <textarea
                       rows={2}
@@ -3997,7 +4189,7 @@ export default function App() {
                     <button
                       type="button"
                       disabled={canvasItems.length === 0}
-                      onClick={() => setOutfitDescription(buildOutfitDescription(canvasItems, canvasSeasons, refAesthetics))}
+                      onClick={() => setOutfitDescription(buildOutfitDescription(canvasItems))}
                       className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-medium text-stone-700 hover:bg-stone-200 disabled:opacity-40"
                     >
                       <Sparkles className="w-2.5 h-2.5" />
