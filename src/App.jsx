@@ -5883,14 +5883,25 @@ export default function App() {
                 )}
               </div>
             </div>
-            <div className="flex items-center justify-center">
+            <div className="flex items-center justify-center gap-2.5">
+              <button
+                type="button"
+                disabled={exitingQueueSave}
+                onClick={() => {
+                  setShowExitQueueDialog(false);
+                  setPendingExitAction(null);
+                }}
+                className="rounded-lg border border-stone-200 bg-white px-5 py-2.5 text-xs font-medium text-stone-700 hover:bg-stone-50 disabled:opacity-40"
+              >
+                Cancel
+              </button>
               <button
                 type="button"
                 disabled={exitingQueueSave}
                 onClick={handleSaveAndExitQueue}
                 className="rounded-lg bg-stone-900 px-5 py-2.5 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-400"
               >
-                {exitingQueueSave ? "Saving…" : "Exit queue"}
+                {exitingQueueSave ? "Saving…" : "Exit"}
               </button>
             </div>
           </div>
