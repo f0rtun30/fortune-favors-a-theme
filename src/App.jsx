@@ -3056,13 +3056,18 @@ export default function App() {
         const rest = tokens.filter((t) => t !== "t-true" && !/^t-\d+$/.test(t));
         return trimmed ? rest : [...rest, "t-true"];
       });
+      setPhotoEdit((prev) => ({ ...prev, zoom: 1, panX: 0, panY: 0 }));
       setItemForm((prev) => ({ ...prev, image_url: nextUrl }));
       return;
     }
     setApplyingPhotoEdit(true);
     try {
       const file = await bakePhotoEditsToFile(itemForm.image_url, {
-        ...photoEdit,
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        rotation: photoEdit.rotation,
+        flipH: photoEdit.flipH,
         trim: true,
       });
       const uploadedUrl = await uploadToImageKit(file);
@@ -4976,25 +4981,25 @@ export default function App() {
                   onDragOver={(e) => { e.preventDefault(); setIsDraggingFiles(true); }}
                   onDragLeave={() => setIsDraggingFiles(false)}
                   onDrop={(e) => { e.preventDefault(); setIsDraggingFiles(false); processFilesIntoQueue(e.dataTransfer.files); }}
-                  className={`lg:col-span-5 flex flex-col gap-3 rounded-xl border p-4 ${isDraggingFiles ? "border-stone-900 bg-stone-100" : "border-stone-200 bg-stone-50"}`}
+                  className={`lg:col-span-5 lg:sticky lg:top-6 self-start flex flex-col gap-3 rounded-xl border p-4 ${isDraggingFiles ? "border-stone-900 bg-stone-100" : "border-stone-200 bg-stone-50"}`}
                 >
                   <label className="text-xs font-medium text-stone-700">Photo *</label>
-                  <div className="relative flex-1 rounded-xl border border-dashed border-stone-300 bg-white p-4 flex flex-col items-center justify-center min-h-[300px]">
+                  <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-3 flex flex-col items-center gap-3 min-h-[280px]">
                     {itemForm.image_url ? (
                       <>
-                        <button type="button" onClick={handleRemovePhoto} className="absolute top-2.5 right-2.5 z-20 rounded-full bg-white/95 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-rose-600" aria-label="Remove photo"><X className="w-3.5 h-3.5" /></button>
-                        {photoEdit.zoom > 1 && (
-                          <span className="pointer-events-none absolute top-2.5 left-2.5 z-20 rounded-full bg-stone-900/75 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
-                            Drag to recenter
-                          </span>
-                        )}
-                        <div className="relative w-full flex-1 flex items-center justify-center min-h-[240px] pb-11">
+                        <div className="relative w-full h-[340px] flex items-center justify-center">
+                          <button type="button" onClick={handleRemovePhoto} className="absolute top-0 right-0 z-20 rounded-full bg-white/95 border border-stone-200 p-1.5 text-stone-500 shadow-sm hover:text-rose-600" aria-label="Remove photo"><X className="w-3.5 h-3.5" /></button>
+                          {photoEdit.zoom > 1 && (
+                            <span className="pointer-events-none absolute top-0 left-0 z-20 rounded-full bg-stone-900/75 px-2.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
+                              Drag to recenter
+                            </span>
+                          )}
                           <div
                             onPointerDown={handlePhotoPanStart}
                             onPointerMove={handlePhotoPanMove}
                             onPointerUp={handlePhotoPanEnd}
                             onPointerCancel={handlePhotoPanEnd}
-                            className={`relative overflow-hidden rounded-lg flex items-center justify-center max-h-64 max-w-full ${
+                            className={`relative overflow-hidden rounded-lg flex items-center justify-center max-h-full max-w-full ${
                               photoEdit.zoom > 1 ? "cursor-grab active:cursor-grabbing touch-none" : ""
                             }`}
                           >
@@ -5005,13 +5010,13 @@ export default function App() {
                               style={{
                                 transform: `scale(${photoEdit.zoom}) translate(${photoEdit.panX * 100}%, ${photoEdit.panY * 100}%) rotate(${photoEdit.rotation}deg) scaleX(${photoEdit.flipH ? -1 : 1})`,
                               }}
-                              className="max-h-64 w-auto object-contain select-none transition-transform duration-100 ease-out"
+                              className="max-h-[340px] max-w-full w-auto h-auto object-contain select-none transition-transform duration-100 ease-out"
                             />
                           </div>
                         </div>
 
-                        {/* Compact photo adjustment toolbar over bottom edge */}
-                        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-0.5 rounded-full border border-stone-200/90 bg-white/95 px-1.5 py-1 shadow-sm backdrop-blur-xs max-w-[calc(100%-1.5rem)]">
+                        {/* Compact photo adjustment toolbar right under the image */}
+                        <div className="flex flex-wrap items-center justify-center gap-0.5 rounded-full border border-stone-200/90 bg-stone-50/95 px-1.5 py-1 shadow-xs max-w-full">
                           <button
                             type="button"
                             onClick={() => handlePhotoZoom(-0.15)}
