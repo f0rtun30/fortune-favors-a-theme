@@ -3752,47 +3752,7 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div>
-                        <label className="block text-xs font-medium text-stone-600 mb-1">Primary color name</label>
-                        <input
-                          type="text"
-                          placeholder="e.g., Lilac, Espresso, Oxblood"
-                          value={itemForm.color_name}
-                          onChange={(e) => { markFormFieldManual("color_name"); setItemForm({ ...itemForm, color_name: e.target.value }); }}
-                          className="w-full rounded-lg border px-3 py-2 text-sm"
-                        />
-                      </div>
-                    </div>
 
-                    <div className="space-y-3">
-                      <div>
-                        <div className="flex items-center justify-between mb-1.5">
-                          <label className="text-xs font-medium text-stone-600">Secondary colors (up to {MAX_SECONDARY_COLORS})</label>
-                          <span className="text-[11px] text-stone-400 tabular-nums">
-                            {(itemForm.secondary_colors || []).length}/{MAX_SECONDARY_COLORS}
-                          </span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
-                          {secondaryColorOptions.map(({ name, shades, isMetallic }) => {
-                            const active = (itemForm.secondary_colors || []).includes(name);
-                            const atCap = !active && (itemForm.secondary_colors || []).length >= MAX_SECONDARY_COLORS;
-                            return (
-                              <button
-                                key={name}
-                                type="button"
-                                disabled={atCap}
-                                onClick={() => toggleSecondaryColor(name)}
-                                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border text-left transition disabled:opacity-35 ${
-                                  active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
-                                }`}
-                              >
-                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={14} />
-                                <span className="truncate">{name}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
                       <div>
                         <label className="block text-xs font-medium text-stone-600 mb-1.5">Undertone</label>
                         <div className="flex flex-wrap gap-1.5">
