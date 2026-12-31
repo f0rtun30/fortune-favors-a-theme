@@ -1210,7 +1210,7 @@ function validateAndBuildItemPayload(form) {
     return { error: "Please upload a photo or paste a photo URL before saving" };
   }
   if (!form.name?.trim() || !form.category || !form.status || !form.color_family) {
-    return { error: "Please fill out Name, Category, Status and Color" };
+    return { error: "Please fill out Name, Category, Status and Primary color" };
   }
   if (!Array.isArray(form.aesthetics) || form.aesthetics.length === 0) {
     return { error: "Please add at least one aesthetic tag before saving" };
@@ -1234,6 +1234,7 @@ function validateAndBuildItemPayload(form) {
       aesthetics: form.aesthetics,
       occasions: (form.occasions || []).map(normalizePracticalityTag),
       image_url: form.image_url.trim(),
+      metadata_version: 2,
     },
   };
 }
@@ -1241,7 +1242,7 @@ function validateAndBuildItemPayload(form) {
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
-  const [outfitView, setOutfitView] = useState("list"); // "list" | "style" | "translate"
+  const [outfitView, setOutfitView] = useState("list");
   const [isPlanningTrip, setIsPlanningTrip] = useState(false);
 
   const [items, setItems] = useState([]);
@@ -2107,6 +2108,15 @@ export default function App() {
       next.delete(field);
       return next;
     });
+  };
+
+  const selectPrimaryColor = (colorName) => {
+    markFormFieldManual("color_family");
+    setItemForm((prev) => ({
+      ...prev,
+      color_family: colorName,
+      secondary_colors: (prev.secondary_colors || []).filter((c) => c !== colorName),
+    }));
   };
 
   const toggleSecondaryColor = (colorName) => {
@@ -3227,6 +3237,11 @@ export default function App() {
     }));
   }, [items, archivedSet, isItemDeleted, weeklyTrends, trendTierFilter]);
 
+  const secondaryColorOptions = useMemo(
+    () => COLOR_FAMILY_DATA.filter((c) => c.name !== itemForm.color_family),
+    [itemForm.color_family]
+  );
+
   return (
     <div className="min-h-screen w-full overflow-x-clip bg-stone-50 text-stone-900 font-sans pb-24">
       <header className="sticky top-0 z-30 w-full border-b border-stone-200 bg-white/95 backdrop-blur">
@@ -3647,16 +3662,32 @@ export default function App() {
                     <label className="block text-xs font-medium text-stone-600 mb-1">Piece name *</label>
                     <input required type="text" value={itemForm.name} onChange={(e) => { markFormFieldManual("name"); setItemForm({ ...itemForm, name: e.target.value }); }} className="w-full rounded-lg border px-3 py-2 text-sm" />
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+
+                  {/* Category chips + Aesthetics */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Category *</label>
-                      <select required value={itemForm.category} onChange={(e) => { markFormFieldManual("category"); setItemForm({ ...itemForm, category: e.target.value }); }} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
-                        <option value="">Select category</option>
-                        {CATEGORIES.map((c) => <option key={c.name} value={c.name}>{c.emoji} {c.name}</option>)}
-                      </select>
+                      <label className="block text-xs font-medium text-stone-600 mb-1.5">Category *</label>
+                      <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                        {CATEGORIES.map(({ name, emoji }) => {
+                          const active = itemForm.category === name;
+                          return (
+                            <button
+                              key={name}
+                              type="button"
+                              onClick={() => { markFormFieldManual("category"); setItemForm({ ...itemForm, category: name }); }}
+                              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs border text-left transition ${
+                                active ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-400"
+                              }`}
+                            >
+                              <span>{emoji}</span>
+                              <span className="truncate">{name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Aesthetics *</label>
+                      <label className="block text-xs font-medium text-stone-600 mb-1.5">Aesthetics *</label>
                       <input type="text" placeholder="Type an aesthetic and press enter" value={aestheticDraft} onChange={(e) => setAestheticDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAestheticTag(aestheticDraft); } }} className="w-full rounded-lg border px-3 py-2 text-sm" />
                       <div className="flex flex-wrap gap-1.5 mt-2">
                         {itemForm.aesthetics.map((tag) => (
@@ -3668,69 +3699,93 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Primary color *</label>
-                      <select
-                        required
-                        value={itemForm.color_family}
-                        onChange={(e) => {
-                          const nextPrimary = e.target.value;
-                          markFormFieldManual("color_family");
-                          setItemForm((prev) => ({
-                            ...prev,
-                            color_family: nextPrimary,
-                            secondary_colors: (prev.secondary_colors || []).filter((c) => c !== nextPrimary),
-                          }));
-                        }}
-                        className="w-full rounded-lg border bg-white px-3 py-2 text-sm"
-                      >
-                        <option value="">Select color</option>
-                        {COLOR_FAMILY_DATA.map(({ name }) => <option key={name} value={name}>{name}</option>)}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Color name</label>
-                      <input type="text" value={itemForm.color_name} onChange={(e) => { markFormFieldManual("color_name"); setItemForm({ ...itemForm, color_name: e.target.value }); }} className="w-full rounded-lg border px-3 py-2 text-sm" />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Undertone</label>
-                      <select value={itemForm.undertone} onChange={(e) => { markFormFieldManual("undertone"); setItemForm({ ...itemForm, undertone: e.target.value }); }} className="w-full rounded-lg border bg-white px-3 py-2 text-sm">
-                        <option value="">Select undertone</option>
-                        <option value="Cool">Cool</option>
-                        <option value="Warm">Warm</option>
-                        <option value="Neutral">Neutral</option>
-                      </select>
-                    </div>
-                  </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-medium text-stone-600">Secondary colors (up to {MAX_SECONDARY_COLORS})</label>
-                      <span className="text-[11px] text-stone-400 tabular-nums">
-                        {(itemForm.secondary_colors || []).length}/{MAX_SECONDARY_COLORS}
-                      </span>
+                  {/* Side-by-side vertical color chips: Primary + Primary color name | Secondary (hiding primary) + Undertone */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-stone-100">
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1.5">Primary color *</label>
+                        <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                          {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
+                            const active = itemForm.color_family === name;
+                            return (
+                              <button
+                                key={name}
+                                type="button"
+                                onClick={() => selectPrimaryColor(name)}
+                                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border text-left transition ${
+                                  active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
+                                }`}
+                              >
+                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={14} />
+                                <span className="truncate">{name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1">Primary color name</label>
+                        <input
+                          type="text"
+                          placeholder="e.g., Lilac, Espresso, Oxblood"
+                          value={itemForm.color_name}
+                          onChange={(e) => { markFormFieldManual("color_name"); setItemForm({ ...itemForm, color_name: e.target.value }); }}
+                          className="w-full rounded-lg border px-3 py-2 text-sm"
+                        />
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
-                        const isPrimary = itemForm.color_family === name;
-                        const active = (itemForm.secondary_colors || []).includes(name);
-                        const atCap = !active && (itemForm.secondary_colors || []).length >= MAX_SECONDARY_COLORS;
-                        return (
-                          <button
-                            key={name}
-                            type="button"
-                            disabled={isPrimary || atCap}
-                            onClick={() => toggleSecondaryColor(name)}
-                            className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border transition disabled:opacity-35 ${
-                              active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700"
-                            }`}
-                          >
-                            <FabricSwatch shades={shades} isMetallic={isMetallic} size={14} />
-                            <span>{name}</span>
-                          </button>
-                        );
-                      })}
+
+                    <div className="space-y-3">
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-xs font-medium text-stone-600">Secondary colors (up to {MAX_SECONDARY_COLORS})</label>
+                          <span className="text-[11px] text-stone-400 tabular-nums">
+                            {(itemForm.secondary_colors || []).length}/{MAX_SECONDARY_COLORS}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                          {secondaryColorOptions.map(({ name, shades, isMetallic }) => {
+                            const active = (itemForm.secondary_colors || []).includes(name);
+                            const atCap = !active && (itemForm.secondary_colors || []).length >= MAX_SECONDARY_COLORS;
+                            return (
+                              <button
+                                key={name}
+                                type="button"
+                                disabled={atCap}
+                                onClick={() => toggleSecondaryColor(name)}
+                                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border text-left transition disabled:opacity-35 ${
+                                  active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
+                                }`}
+                              >
+                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={14} />
+                                <span className="truncate">{name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1.5">Undertone</label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {UNDERTONE_OPTIONS.map(({ label, hex }) => {
+                            const active = itemForm.undertone === label;
+                            return (
+                              <button
+                                key={label}
+                                type="button"
+                                onClick={() => { markFormFieldManual("undertone"); setItemForm({ ...itemForm, undertone: active ? "" : label }); }}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs border transition ${
+                                  active ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-400"
+                                }`}
+                              >
+                                <ColorDot hex={hex} />
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   </div>
 
