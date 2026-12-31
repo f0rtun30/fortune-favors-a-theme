@@ -48,7 +48,7 @@ const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
 const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
 const WEEKLY_TREND_MS = 7 * 24 * 60 * 60 * 1000;
 const BULK_MAX_FILES = 30;
-const INFINITE_SCROLL_STEP = 12;
+const INFINITE_SCROLL_STEP = 48;
 const MAX_SECONDARY_COLORS = 2;
 
 const BRAND_COLORS = {
@@ -3572,7 +3572,18 @@ export default function App() {
                         );
                       })}
                     </div>
-                    {visibleCount < filteredAndSortedItems.length && <div ref={loadMoreSentinelRef} className="h-10 w-full" />}
+                    {visibleCount < filteredAndSortedItems.length && (
+                      <div className="mt-6 flex flex-col items-center gap-2">
+                        <div ref={loadMoreSentinelRef} className="h-4 w-full" />
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount(filteredAndSortedItems.length)}
+                          className="rounded-full border border-stone-300 bg-white px-4 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                        >
+                          Show all ({filteredAndSortedItems.length - visibleCount} more)
+                        </button>
+                      </div>
+                    )}
                   </>
                 )}
               </div>
