@@ -1250,6 +1250,7 @@ const EMPTY_PIECE = {
   color_name: "",
   undertone: "",
   source: "",
+  brand: "",
   is_thrifted: false,
   is_diy: false,
   aesthetics: [],
@@ -1846,6 +1847,15 @@ export default function App() {
       return {};
     }
   });
+  const [itemBrands, setItemBrands] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("ffat_item_brands") || "{}");
+    } catch {
+      return {};
+    }
+  });
+  const itemBrandsRef = useRef({});
+  itemBrandsRef.current = itemBrands;
 
   useEffect(() => { try { localStorage.setItem("ffat_insights_history", JSON.stringify(insightHistory)); } catch {} }, [insightHistory]);
   useEffect(() => { try { localStorage.setItem("ffat_trend_cards", JSON.stringify(customTrendCards)); } catch {} }, [customTrendCards]);
@@ -1854,6 +1864,7 @@ export default function App() {
   useEffect(() => { try { localStorage.setItem("ffat_deleted_items", JSON.stringify(deletedItemMeta)); } catch {} }, [deletedItemMeta]);
   useEffect(() => { try { localStorage.setItem("ffat_deleted_outfits", JSON.stringify(deletedOutfitMeta)); } catch {} }, [deletedOutfitMeta]);
   useEffect(() => { try { localStorage.setItem("ffat_item_sets", JSON.stringify(itemSets)); } catch {} }, [itemSets]);
+  useEffect(() => { try { localStorage.setItem("ffat_item_brands", JSON.stringify(itemBrands)); } catch {} }, [itemBrands]);
 
   useEffect(() => {
     if (!exportToast) return;
@@ -1911,6 +1922,14 @@ export default function App() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [items]);
 
+  const existingBrandSuggestions = useMemo(() => {
+    const set = new Set();
+    Object.values(itemBrands || {}).forEach((val) => {
+      if (val && String(val).trim()) set.add(String(val).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [itemBrands]);
+
   const [correctionMemory, setCorrectionMemory] = useState({ events: [] });
   const correctionMemoryRef = useRef({ events: [] });
   correctionMemoryRef.current = correctionMemory;
@@ -1918,6 +1937,7 @@ export default function App() {
   const sessionAestheticTagsRef = useRef([]);
   sessionAestheticTagsRef.current = sessionAestheticTags;
   const [sessionStoreTags, setSessionStoreTags] = useState([]);
+  const [sessionBrandTags, setSessionBrandTags] = useState([]);
   const singleAiOriginalRef = useRef(null);
 
   const closetTasteProfile = useMemo(() => {
@@ -1960,6 +1980,38 @@ export default function App() {
     if (!clean) return;
     setSessionStoreTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 30));
   }, []);
+
+  const rememberSessionBrand = useCallback((raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return;
+    setSessionBrandTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 30));
+  }, []);
+
+  const saveItemBrandsBatch = useCallback(
+    (entries) => {
+      if (!Array.isArray(entries) || entries.length === 0) return;
+      const next = { ...(itemBrandsRef.current || {}) };
+      let changed = false;
+      entries.forEach(({ id, brand }) => {
+        if (!id) return;
+        const clean = String(brand || "").trim();
+        if (clean) {
+          if (next[id] !== clean) {
+            next[id] = clean;
+            changed = true;
+          }
+        } else if (Object.prototype.hasOwnProperty.call(next, id)) {
+          delete next[id];
+          changed = true;
+        }
+      });
+      if (!changed) return;
+      itemBrandsRef.current = next;
+      setItemBrands(next);
+      syncAppState("item_brands", next);
+    },
+    [syncAppState]
+  );
 
   const rememberSessionAesthetic = useCallback((raw) => {
     const clean = String(raw || "").trim();
@@ -2136,6 +2188,16 @@ export default function App() {
       ...existingStoreSuggestions,
     ]);
   }, [sessionStoreTags, itemForm.source, uploadQueue, existingStoreSuggestions]);
+
+  const liveBrandSuggestions = useMemo(() => {
+    const queueBrands = uploadQueue.map((q) => q.form?.brand).filter(Boolean);
+    return dedupeCaseInsensitive([
+      ...sessionBrandTags,
+      itemForm.brand,
+      ...queueBrands,
+      ...existingBrandSuggestions,
+    ]);
+  }, [sessionBrandTags, itemForm.brand, uploadQueue, existingBrandSuggestions]);
 
   const liveAestheticSuggestions = useMemo(() => {
     const queueTags = uploadQueue.flatMap((q) => (Array.isArray(q.form?.aesthetics) ? q.form.aesthetics : []));
@@ -2321,6 +2383,7 @@ export default function App() {
             .select("key, value")
             .in("key", [
               "item_sets",
+              "item_brands",
               "style_insights_history",
               "trend_cards",
               "weekly_trend_feed",
@@ -2328,6 +2391,10 @@ export default function App() {
             ]);
           (stateRows || []).forEach((row) => {
             if (row.key === "item_sets" && row.value && typeof row.value === "object") setItemSets(row.value);
+            if (row.key === "item_brands" && row.value && typeof row.value === "object") {
+              itemBrandsRef.current = row.value;
+              setItemBrands(row.value);
+            }
             if (row.key === "style_insights_history" && Array.isArray(row.value)) setInsightHistory(row.value);
             if (row.key === "trend_cards" && Array.isArray(row.value)) setCustomTrendCards(row.value);
             if (row.key === "weekly_trend_feed" && row.value && typeof row.value === "object") {
@@ -2730,6 +2797,7 @@ export default function App() {
       color_name: item.color_name || "",
       undertone: item.undertone || "",
       source: item.source || "",
+      brand: itemBrandsRef.current?.[item.id] || "",
       is_thrifted: Boolean(item.is_thrifted),
       is_diy: Boolean(item.is_diy),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
@@ -2766,6 +2834,7 @@ export default function App() {
       color_name: item.color_name || "",
       undertone: item.undertone || "",
       source: item.source || "",
+      brand: itemBrandsRef.current?.[item.id] || "",
       is_thrifted: Boolean(item.is_thrifted),
       is_diy: Boolean(item.is_diy),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
@@ -3374,8 +3443,10 @@ export default function App() {
       if (error) throw error;
 
       setItems((prev) => (existingId ? prev.map((i) => (i.id === existingId ? data : i)) : [data, ...prev]));
+      saveItemBrandsBatch([{ id: data.id, brand: formToSave.brand }]);
       recordCorrection(currentEntry.aiOriginal, formToSave);
       if (formToSave.source) rememberSessionStore(formToSave.source);
+      if (formToSave.brand) rememberSessionBrand(formToSave.brand);
       (formToSave.aesthetics || []).forEach(rememberSessionAesthetic);
 
       const updated = queueRef.current.map((q, idx) =>
@@ -3561,6 +3632,7 @@ export default function App() {
     );
 
     const savedRecords = [];
+    const savedBrandEntries = [];
     let savedCount = 0;
 
     try {
@@ -3589,11 +3661,17 @@ export default function App() {
           ? await supabase.from("items").update(payload).eq("id", existingId).select().single()
           : await supabase.from("items").insert([payload]).select().single();
         if (error) throw error;
-        recordCorrection(entry.aiOriginal, entry.form);
-        if (entry.form?.source) rememberSessionStore(entry.form.source);
-        (entry.form?.aesthetics || []).forEach(rememberSessionAesthetic);
+        recordCorrection(entry.aiOriginal, entryForm);
+        if (entryForm?.source) rememberSessionStore(entryForm.source);
+        if (entryForm?.brand) rememberSessionBrand(entryForm.brand);
+        (entryForm?.aesthetics || []).forEach(rememberSessionAesthetic);
+        savedBrandEntries.push({ id: data.id, brand: entryForm.brand });
         savedRecords.push({ data, isUpdate: Boolean(existingId) });
         if (!existingId || entry.status !== "saved") savedCount += 1;
+      }
+
+      if (savedBrandEntries.length > 0) {
+        saveItemBrandsBatch(savedBrandEntries);
       }
 
       if (savedRecords.length > 0) {
@@ -3666,6 +3744,9 @@ export default function App() {
           .select()
           .single();
         if (error) throw error;
+        saveItemBrandsBatch([{ id: data.id, brand: formToSave.brand }]);
+        if (formToSave.source) rememberSessionStore(formToSave.source);
+        if (formToSave.brand) rememberSessionBrand(formToSave.brand);
         const nextItems = items.map((i) => (i.id === editingItemId ? data : i));
         setItems(nextItems);
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
@@ -3683,9 +3764,11 @@ export default function App() {
       if (error) throw error;
 
       setItems((prev) => (existingQueueId ? prev.map((i) => (i.id === existingQueueId ? data : i)) : [data, ...prev]));
+      saveItemBrandsBatch([{ id: data.id, brand: formToSave.brand }]);
       recordCorrection(currentQueueEntry?.aiOriginal || singleAiOriginalRef.current, formToSave);
       singleAiOriginalRef.current = null;
       if (formToSave.source) rememberSessionStore(formToSave.source);
+      if (formToSave.brand) rememberSessionBrand(formToSave.brand);
       (formToSave.aesthetics || []).forEach(rememberSessionAesthetic);
 
       if (uploadQueue.length > 0) {
@@ -3972,6 +4055,7 @@ export default function App() {
         (item.color_name || "").toLowerCase().includes(q) ||
         getItemColorFamilies(item).some((c) => c.toLowerCase().includes(q)) ||
         (item.source || "").toLowerCase().includes(q) ||
+        (itemBrands[item.id] || "").toLowerCase().includes(q) ||
         (groupSet?.name || "").toLowerCase().includes(q) ||
         (item.aesthetics || []).some((a) => a.toLowerCase().includes(q))
       );
@@ -3986,7 +4070,7 @@ export default function App() {
       }
       return ((a.created_at ? new Date(a.created_at).getTime() : 0) - (b.created_at ? new Date(b.created_at).getTime() : 0)) * dir;
     });
-  }, [activeClosetPool, favoritesOnly, favoriteSet, setsOnly, setByItemId, categoryFilters, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, searchQuery, closetSortBy, closetSortDir]);
+  }, [activeClosetPool, favoritesOnly, favoriteSet, setsOnly, setByItemId, categoryFilters, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, searchQuery, closetSortBy, closetSortDir, itemBrands]);
 
   useEffect(() => setVisibleCount(INFINITE_SCROLL_STEP), [searchQuery, categoryFilters, setsOnly, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, favoritesOnly, archivedOnly, deletedItemsOnly, closetSortBy, closetSortDir, activeTab]);
   const visibleClosetItems = useMemo(() => filteredAndSortedItems.slice(0, visibleCount), [filteredAndSortedItems, visibleCount]);
@@ -4984,7 +5068,7 @@ export default function App() {
                   className={`lg:col-span-5 lg:sticky lg:top-6 self-start flex flex-col gap-3 rounded-xl border p-4 ${isDraggingFiles ? "border-stone-900 bg-stone-100" : "border-stone-200 bg-stone-50"}`}
                 >
                   <label className="text-xs font-medium text-stone-700">Photo *</label>
-                  <div className="relative rounded-xl border border-dashed border-stone-300 bg-white p-3 flex flex-col items-center gap-3 min-h-[280px]">
+                  <div className={`relative rounded-xl border border-dashed border-stone-300 bg-white p-3 flex flex-col items-center gap-3 min-h-[280px] ${itemForm.image_url ? "" : "justify-center"}`}>
                     {itemForm.image_url ? (
                       <>
                         <div className="relative w-full h-[340px] flex items-center justify-center">
@@ -5359,20 +5443,36 @@ export default function App() {
                       </div>
                     </div>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end pt-4 border-t border-stone-200/80">
-                    <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1">Store / Brand</label>
-                      <TagTypeahead
-                        value={itemForm.source || ""}
-                        onChange={(val) => setItemForm({ ...itemForm, source: val })}
-                        onSelect={(val) => {
-                          rememberSessionStore(val);
-                          setItemForm({ ...itemForm, source: val });
-                        }}
-                        options={liveStoreSuggestions}
-                        placeholder="Start typing a store or brand"
-                        customLabel="Use store / brand"
-                      />
+                  <div className="space-y-3 pt-4 border-t border-stone-200/80">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1">Store</label>
+                        <TagTypeahead
+                          value={itemForm.source || ""}
+                          onChange={(val) => setItemForm({ ...itemForm, source: val })}
+                          onSelect={(val) => {
+                            rememberSessionStore(val);
+                            setItemForm({ ...itemForm, source: val });
+                          }}
+                          options={liveStoreSuggestions}
+                          placeholder="Where you bought it"
+                          customLabel="Use store"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1">Brand</label>
+                        <TagTypeahead
+                          value={itemForm.brand || ""}
+                          onChange={(val) => setItemForm({ ...itemForm, brand: val })}
+                          onSelect={(val) => {
+                            rememberSessionBrand(val);
+                            setItemForm({ ...itemForm, brand: val });
+                          }}
+                          options={liveBrandSuggestions}
+                          placeholder="Who made it"
+                          customLabel="Use brand"
+                        />
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <label className="inline-flex items-center gap-2 rounded-lg border bg-stone-50 px-3.5 py-2 text-xs font-medium">
@@ -6448,6 +6548,16 @@ export default function App() {
               {(detailItem.aesthetics || []).map((t) => (
                 <span key={t} className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs">{t}</span>
               ))}
+              {detailItem.source && (
+                <span className="rounded-full bg-stone-50 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-600">
+                  Store: {detailItem.source}
+                </span>
+              )}
+              {itemBrands[detailItem.id] && (
+                <span className="rounded-full bg-stone-50 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-600">
+                  Brand: {itemBrands[detailItem.id]}
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2 pt-2 border-t">
               <button
