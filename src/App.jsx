@@ -3664,10 +3664,9 @@ export default function App() {
                   </div>
 
                   {/* Category chips + Aesthetics */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-stone-600 mb-1.5">Category *</label>
-                      <div className="grid grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                      <div className="flex flex-wrap gap-1.5">
                         {CATEGORIES.map(({ name, emoji }) => {
                           const active = itemForm.category === name;
                           return (
@@ -3675,37 +3674,24 @@ export default function App() {
                               key={name}
                               type="button"
                               onClick={() => { markFormFieldManual("category"); setItemForm({ ...itemForm, category: name }); }}
-                              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs border text-left transition ${
+                              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] border transition ${
                                 active ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-400"
                               }`}
                             >
                               <span>{emoji}</span>
-                              <span className="truncate">{name}</span>
+                              <span>{name}</span>
                             </button>
                           );
                         })}
                       </div>
                     </div>
-                    <div>
-                      <label className="block text-xs font-medium text-stone-600 mb-1.5">Aesthetics *</label>
-                      <input type="text" placeholder="Type an aesthetic and press enter" value={aestheticDraft} onChange={(e) => setAestheticDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAestheticTag(aestheticDraft); } }} className="w-full rounded-lg border px-3 py-2 text-sm" />
-                      <div className="flex flex-wrap gap-1.5 mt-2">
-                        {itemForm.aesthetics.map((tag) => (
-                          <span key={tag} className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-1 text-xs">
-                            {tag}
-                            <button type="button" onClick={() => removeAestheticTag(tag)}><X className="w-3 h-3" /></button>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
 
-                  {/* Side-by-side vertical color chips: Primary + Primary color name | Secondary (hiding primary) + Undertone */}
+                  {/* Side-by-side wrapping color chips: Primary + Primary color name | Secondary (hiding primary) + Undertone */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-stone-100">
                     <div className="space-y-3">
                       <div>
                         <label className="block text-xs font-medium text-stone-600 mb-1.5">Primary color *</label>
-                        <div className="grid grid-cols-2 gap-1.5 max-h-52 overflow-y-auto pr-1">
+                        <div className="flex flex-wrap gap-1.5">
                           {COLOR_FAMILY_DATA.map(({ name, shades, isMetallic }) => {
                             const active = itemForm.color_family === name;
                             return (
@@ -3713,17 +3699,59 @@ export default function App() {
                                 key={name}
                                 type="button"
                                 onClick={() => selectPrimaryColor(name)}
-                                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-2.5 py-1 text-xs border text-left transition ${
+                                className={`inline-flex items-center gap-1 rounded-full pl-1 pr-2 py-0.5 text-[11px] border transition ${
                                   active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
                                 }`}
                               >
-                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={14} />
-                                <span className="truncate">{name}</span>
+                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={11} />
+                                <span>{name}</span>
                               </button>
                             );
                           })}
                         </div>
                       </div>
+                      <div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1">Primary color name</label>
+                        <input
+                          type="text"
+                          placeholder="e.g., Lilac, Espresso, Oxblood"
+                          value={itemForm.color_name}
+                          onChange={(e) => { markFormFieldManual("color_name"); setItemForm({ ...itemForm, color_name: e.target.value }); }}
+                          className="w-full rounded-lg border px-3 py-2 text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-xs font-medium text-stone-600">Secondary colors (up to {MAX_SECONDARY_COLORS})</label>
+                          <span className="text-[11px] text-stone-400 tabular-nums">
+                            {(itemForm.secondary_colors || []).length}/{MAX_SECONDARY_COLORS}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {secondaryColorOptions.map(({ name, shades, isMetallic }) => {
+                            const active = (itemForm.secondary_colors || []).includes(name);
+                            const atCap = !active && (itemForm.secondary_colors || []).length >= MAX_SECONDARY_COLORS;
+                            return (
+                              <button
+                                key={name}
+                                type="button"
+                                disabled={atCap}
+                                onClick={() => toggleSecondaryColor(name)}
+                                className={`inline-flex items-center gap-1 rounded-full pl-1 pr-2 py-0.5 text-[11px] border transition disabled:opacity-35 ${
+                                  active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
+                                }`}
+                              >
+                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={11} />
+                                <span>{name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
                       <div>
                         <label className="block text-xs font-medium text-stone-600 mb-1">Primary color name</label>
                         <input
