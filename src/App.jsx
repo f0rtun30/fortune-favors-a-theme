@@ -2122,13 +2122,21 @@ export default function App() {
   const toggleSecondaryColor = (colorName) => {
     markFormFieldManual("secondary_colors");
     setItemForm((prev) => {
-      if (colorName === prev.color_family) return prev;
-      const current = Array.isArray(prev.secondary_colors) ? prev.secondary_colors : [];
-      if (current.includes(colorName)) {
-        return { ...prev, secondary_colors: current.filter((c) => c !== colorName) };
-      }
-      if (current.length >= MAX_SECONDARY_COLORS) return prev;
-      return { ...prev, secondary_colors: [...current, colorName] };
+      const primary = prev.color_family;
+      if (!colorName || colorName === primary) return prev;
+      const current = Array.isArray(prev.secondary_colors)
+        ? prev.secondary_colors.filter((c) => c && c !== primary)
+        : [];
+      const nextSecondary = current.includes(colorName)
+        ? current.filter((c) => c !== colorName)
+        : current.length >= MAX_SECONDARY_COLORS
+        ? current
+        : [...current, colorName];
+      return {
+        ...prev,
+        color_family: primary,
+        secondary_colors: nextSecondary,
+      };
     });
   };
 
@@ -3759,23 +3767,31 @@ export default function App() {
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {secondaryColorOptions.map(({ name, shades, isMetallic }) => {
-                            const active = (itemForm.secondary_colors || []).includes(name);
-                            const atCap = !active && (itemForm.secondary_colors || []).length >= MAX_SECONDARY_COLORS;
-                            return (
-                              <button
-                                key={name}
-                                type="button"
-                                onClick={() => selectPrimaryColor(name)}
-                                className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-3 py-1 text-xs border transition ${
-                                  active ? "border-stone-900 bg-stone-900 text-white" : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
-                                }`}
-                              >
-                                <FabricSwatch shades={shades} isMetallic={isMetallic} size={15} />
-                                <span>{name}</span>
-                              </button>
-                            );
-                          })}
+{secondaryColorOptions.map(({ name, shades, isMetallic }) => {
+  const active = (itemForm.secondary_colors || []).includes(name);
+  const atCap = !active && (itemForm.secondary_colors || []).length >= MAX_SECONDARY_COLORS;
+  return (
+    <button
+      key={name}
+      type="button"
+      disabled={atCap}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleSecondaryColor(name);
+      }}
+      className={`inline-flex items-center gap-1.5 rounded-full pl-1.5 pr-3 py-1 text-xs border transition disabled:opacity-35 ${
+        active
+          ? "border-stone-900 bg-stone-900 text-white"
+          : "border-stone-200 bg-white text-stone-700 hover:border-stone-400"
+      }`}
+    >
+      <FabricSwatch shades={shades} isMetallic={isMetallic} size={15} />
+      <span>{name}</span>
+    </button>
+  );
+})}
+
                         </div>
                       </div>
 
