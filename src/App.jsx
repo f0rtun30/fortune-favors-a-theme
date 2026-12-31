@@ -3656,7 +3656,7 @@ export default function App() {
                       </button>
                     )}
                   </div>
-                  <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  <div className="flex items-center gap-2.5 overflow-x-auto no-scrollbar p-1">
                     {uploadQueue.map((entry, idx) => {
                       const isCurrent = idx === queueIndex;
                       const thumb = queueThumbUrls[entry.id];
@@ -3665,10 +3665,10 @@ export default function App() {
                           key={entry.id}
                           type="button"
                           onClick={() => selectQueueIndex(idx)}
-                          className={`relative shrink-0 h-16 w-16 rounded-xl border bg-stone-50 p-1 overflow-hidden transition ${
+                          className={`relative shrink-0 h-16 w-16 rounded-xl bg-stone-50 p-1 overflow-hidden transition ${
                             isCurrent
-                              ? "border-stone-900 ring-2 ring-stone-900"
-                              : "border-stone-200 hover:border-stone-400"
+                              ? "border-2 border-stone-900"
+                              : "border border-stone-200 hover:border-stone-400"
                           }`}
                           title={entry.fileName}
                         >
@@ -3678,10 +3678,16 @@ export default function App() {
                             <span className="text-[10px] text-stone-400">{idx + 1}</span>
                           )}
                           {entry.status === "saved" && (
-                            <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full bg-emerald-600 border border-white" />
+                            <span
+                              className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full bg-emerald-600 ring-2 ring-white"
+                              title="Saved"
+                            />
                           )}
                           {entry.status === "skipped" && (
-                            <span className="absolute top-1 right-1 h-2.5 w-2.5 rounded-full bg-amber-500 border border-white" />
+                            <span
+                              className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white"
+                              title="Skipped"
+                            />
                           )}
                         </button>
                       );
