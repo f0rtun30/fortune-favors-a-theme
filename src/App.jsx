@@ -564,7 +564,6 @@ function inferSeasons(canvasItems) {
     .map(([season]) => season);
 }
 
-// Canvas-only description (no seasons or aesthetics)
 function buildOutfitDescription(canvasItems) {
   if (!canvasItems.length) return "";
   const colors = Array.from(
@@ -1163,6 +1162,34 @@ function buildInsightSnapshot(activeItems, allOutfits) {
   };
 }
 
+function validateAndBuildItemPayload(form) {
+  if (!form.image_url?.trim()) {
+    return { error: "Please upload a photo or paste a photo URL before saving" };
+  }
+  if (!form.name?.trim() || !form.category || !form.status || !form.color_family) {
+    return { error: "Please fill out Name, Category, Status and Color" };
+  }
+  if (!Array.isArray(form.aesthetics) || form.aesthetics.length === 0) {
+    return { error: "Please add at least one aesthetic tag before saving" };
+  }
+
+  return {
+    payload: {
+      name: form.name.trim(),
+      category: form.category,
+      status: form.status,
+      color_family: form.color_family,
+      color_name: form.color_name?.trim() || form.color_family,
+      undertone: form.undertone || null,
+      source: (form.source || "").trim() || null,
+      is_thrifted: Boolean(form.is_thrifted),
+      aesthetics: form.aesthetics,
+      occasions: (form.occasions || []).map(normalizePracticalityTag),
+      image_url: form.image_url.trim(),
+    },
+  };
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
@@ -1677,7 +1704,6 @@ export default function App() {
 
   const itemsById = useMemo(() => Object.fromEntries(items.map((i) => [i.id, i])), [items]);
 
-  // Two-way outfit status sync: promote to Completed when all Owned, demote Completed -> In progress if any non-Owned
   const syncOutfitStatusesWithItems = useCallback(
     async (nextItems) => {
       const map = Object.fromEntries(nextItems.map((i) => [i.id, i]));
@@ -2027,7 +2053,6 @@ export default function App() {
     });
   };
 
-  // Smart analysis merge: never overwrites name on re-analyze; preserves manual overrides; merges occasion/practicality pills
   const applyAnalysisToForm = (data, prev, { isReanalyze = false, aiFields = new Set() } = {}) => {
     const validOccasions = Array.isArray(data.occasions)
       ? data.occasions.map(normalizePracticalityTag).filter((t) => ALL_OCCASION_AND_PRACTICALITY_TAGS.includes(t))
@@ -2080,8 +2105,7 @@ export default function App() {
       if (!next.occasions.length) {
         next.occasions = validOccasions;
       } else {
-        const mergedOcc = Array.from(new Set([...next.occasions, ...validOccasions]));
-        next.occasions = mergedOcc;
+        next.occasions = Array.from(new Set([...next.occasions, ...validOccasions]));
       }
       nextAiFields.add("occasions");
     }
@@ -2266,12 +2290,6 @@ export default function App() {
     [editingItemId, activeClosetPool]
   );
 
-  const stepEditPiece = (delta) => {
-    if (editNavIndex === -1) return;
-    const next = activeClosetPool[editNavIndex + delta];
-    if (next) openEditPieceView(next);
-  };
-
   const handleSkipQueueItem = () => {
     const updated = uploadQueue.map((q, idx) => (idx === queueIndex ? { ...q, status: "skipped", form: itemForm } : q));
     queueRef.current = updated;
@@ -2331,60 +2349,72 @@ export default function App() {
     setItemForm(EMPTY_PIECE);
   };
 
-  const handleSaveItem = async (e) => {
-    e.preventDefault();
+  const saveCurrentItemRecord = async ({ stayOpen = false } = {}) => {
     setFormError("");
-    if (!itemForm.image_url.trim()) return setFormError("Please upload a photo or paste a photo URL before saving");
-    if (!itemForm.name.trim() || !itemForm.category || !itemForm.status || !itemForm.color_family) {
-      return setFormError("Please fill out Name, Category, Status and Color");
+    const { payload, error: validationError } = validateAndBuildItemPayload(itemForm);
+    if (validationError) {
+      setFormError(validationError);
+      return false;
     }
-    if (!itemForm.aesthetics.length) return setFormError("Please add at least one aesthetic tag before saving");
 
     setSavingItem(true);
-    const payload = {
-      name: itemForm.name.trim(),
-      category: itemForm.category,
-      status: itemForm.status,
-      color_family: itemForm.color_family,
-      color_name: itemForm.color_name.trim() || itemForm.color_family,
-      undertone: itemForm.undertone || null,
-      source: (itemForm.source || "").trim() || null,
-      is_thrifted: Boolean(itemForm.is_thrifted),
-      aesthetics: itemForm.aesthetics,
-      occasions: itemForm.occasions.map(normalizePracticalityTag),
-      image_url: itemForm.image_url.trim(),
-    };
-
     try {
       if (editingItemId) {
-        const { data, error } = await supabase.from("items").update(payload).eq("id", editingItemId).select().single();
+        const { data, error } = await supabase
+          .from("items")
+          .update(payload)
+          .eq("id", editingItemId)
+          .select()
+          .single();
         if (error) throw error;
         const nextItems = items.map((i) => (i.id === editingItemId ? data : i));
         setItems(nextItems);
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
         await syncOutfitStatusesWithItems(nextItems);
-        exitQueueToCloset();
-      } else {
-        const { data, error } = await supabase.from("items").insert([payload]).select().single();
-        if (error) throw error;
-        setItems((prev) => [data, ...prev]);
-        if (uploadQueue.length > 0) {
-          const updated = uploadQueue.map((q, idx) => (idx === queueIndex ? { ...q, status: "saved", form: itemForm } : q));
-          queueRef.current = updated;
-          setUploadQueue(updated);
-          const nextPending = updated.findIndex((q, idx) => idx > queueIndex && q.status === "pending");
-          if (nextPending !== -1) selectQueueIndex(nextPending);
-          else if (updated.some((q) => q.status === "skipped")) setShowReviewSkippedPrompt(true);
-          else exitQueueToCloset();
-        } else {
-          exitQueueToCloset();
-        }
+        if (!stayOpen) exitQueueToCloset();
+        return true;
       }
+
+      const { data, error } = await supabase.from("items").insert([payload]).select().single();
+      if (error) throw error;
+      setItems((prev) => [data, ...prev]);
+
+      if (uploadQueue.length > 0) {
+        const updated = uploadQueue.map((q, idx) =>
+          idx === queueIndex ? { ...q, status: "saved", form: itemForm } : q
+        );
+        queueRef.current = updated;
+        setUploadQueue(updated);
+        const nextPending = updated.findIndex((q, idx) => idx > queueIndex && q.status === "pending");
+        if (nextPending !== -1) selectQueueIndex(nextPending);
+        else if (updated.some((q) => q.status === "skipped")) setShowReviewSkippedPrompt(true);
+        else exitQueueToCloset();
+      } else if (!stayOpen) {
+        exitQueueToCloset();
+      }
+      return true;
     } catch (err) {
       setFormError(err.message || "Could not save piece");
+      return false;
     } finally {
       setSavingItem(false);
     }
+  };
+
+  const stepEditPiece = async (delta) => {
+    if (editNavIndex === -1 || savingItem) return;
+    const next = activeClosetPool[editNavIndex + delta];
+    if (!next) return;
+
+    const saved = await saveCurrentItemRecord({ stayOpen: true });
+    if (!saved) return;
+
+    openEditPieceView(next);
+  };
+
+  const handleSaveItem = async (e) => {
+    e.preventDefault();
+    await saveCurrentItemRecord({ stayOpen: false });
   };
 
   const handleDeleteItem = async (item) => {
@@ -3459,12 +3489,22 @@ export default function App() {
                 </div>
               ) : editingItemId && editNavIndex !== -1 ? (
                 <div className="flex items-center justify-between pb-4 border-b border-stone-100 text-xs">
-                  <button type="button" disabled={editNavIndex <= 0} onClick={() => stepEditPiece(-1)} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40">
+                  <button
+                    type="button"
+                    disabled={savingItem || editNavIndex <= 0}
+                    onClick={() => stepEditPiece(-1)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40"
+                  >
                     <ArrowLeft className="w-3.5 h-3.5" />
                     Previous piece
                   </button>
                   <span className="text-stone-500 tabular-nums">{editNavIndex + 1} of {activeClosetPool.length}</span>
-                  <button type="button" disabled={editNavIndex >= activeClosetPool.length - 1} onClick={() => stepEditPiece(1)} className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40">
+                  <button
+                    type="button"
+                    disabled={savingItem || editNavIndex >= activeClosetPool.length - 1}
+                    onClick={() => stepEditPiece(1)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 font-medium disabled:opacity-40"
+                  >
                     Next piece
                     <ArrowRight className="w-3.5 h-3.5" />
                   </button>
@@ -4154,7 +4194,6 @@ export default function App() {
 
                 {/* RECIPE CARD RIGHT PANEL */}
                 <aside className="lg:col-span-4 rounded-2xl border border-stone-200/90 bg-[#fcfaf7] p-4 space-y-4">
-                  {/* 1. Top bar */}
                   <div className="flex items-center justify-between gap-2 text-xs text-stone-700">
                     <div className="flex items-center gap-2">
                       <span className="tabular-nums">
@@ -4177,7 +4216,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* 2. Description with bottom-right Generate (click-only overwrite) */}
                   <div className="relative">
                     <textarea
                       rows={2}
@@ -4197,13 +4235,11 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* 3. Add pieces */}
                   <button type="button" onClick={() => openAddDrawer("All")} className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 py-2 text-xs font-medium text-white hover:bg-stone-700">
                     <Plus className="w-3.5 h-3.5" />
                     Add pieces
                   </button>
 
-                  {/* 4. Backdrop */}
                   <div className="space-y-2 pt-3 border-t border-stone-200/80 text-xs">
                     <p className="text-[10.5px] font-semibold uppercase tracking-wider text-stone-500">Backdrop</p>
                     <div className="flex flex-wrap gap-1.5">
@@ -4221,7 +4257,6 @@ export default function App() {
                     <input type="url" placeholder="Or paste photo URL from the web" value={canvasBgUrl} onChange={(e) => setCanvasBgUrl(e.target.value)} className="w-full rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs" />
                   </div>
 
-                  {/* 5. White sticker edge */}
                   <div className="flex items-center justify-between pt-3 border-t border-stone-200/80">
                     <span className="text-xs font-medium text-stone-700">White sticker edge</span>
                     <button type="button" role="switch" aria-checked={stickerOutline} onClick={() => setStickerOutline((v) => !v)} className={`relative inline-flex h-6 w-11 items-center rounded-full ${stickerOutline ? "bg-stone-900" : "bg-stone-300"}`}>
@@ -4229,7 +4264,6 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* 6. Seasons */}
                   <div className="space-y-1.5 pt-3 border-t border-stone-200/80">
                     <p className="text-[10.5px] font-semibold uppercase tracking-wider text-stone-500">Seasons</p>
                     <div className="flex flex-wrap gap-1.5">
@@ -4253,7 +4287,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* 7. Combined Finish the look + finishing touches */}
                   {canvasItems.length > 0 && (missingOutfitChecklist.length > 0 || suggestedPieces.length > 0) && (
                     <div className="pt-3 border-t border-stone-200/80 space-y-2.5">
                       <p className="text-xs font-medium text-stone-800">Finish the look</p>
@@ -4278,7 +4311,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* 8. Footer: secondary left, primary right */}
                   <div className="grid grid-cols-2 gap-2 pt-2">
                     <button
                       type="button"
