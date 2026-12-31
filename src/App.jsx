@@ -2948,6 +2948,12 @@ export default function App() {
 
             <div className="flex flex-col lg:flex-row gap-4 items-start w-full">
               <aside className="w-full lg:w-64 shrink-0 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm text-left space-y-4">
+                <div className="flex items-center justify-between">
+  <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
+</div>
+<div className="flex items-center justify-between">
+  <h2 className="text-sm font-semibold text-stone-900">Filters</h2>
+</div>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" onClick={() => setFavoritesOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
                   <button type="button" onClick={() => setSetsOnly((v) => !v)} className={`rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Sets</button>
