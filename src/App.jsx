@@ -228,6 +228,17 @@ export default function App() {
   const [fillingAuditItemId, setFillingAuditItemId] = useState("");
   const [auditItemErrors, setAuditItemErrors] = useState({});
   const [auditDrafts, setAuditDrafts] = useState({});
+  const [auditSkippedKeys, setAuditSkippedKeys] = usePersistedState(
+    "ffat_audit_skipped",
+    [],
+    (parsed) => (Array.isArray(parsed) ? parsed : [])
+  );
+  const auditSkippedRef = useRef([]);
+  useEffect(() => {
+    auditSkippedRef.current = auditSkippedKeys;
+  }, [auditSkippedKeys]);
+  const [auditSessionNotes, setAuditSessionNotes] = useState({});
+  const [auditSessionSnapshot, setAuditSessionSnapshot] = useState({});
   const [setDrawerSelectionMap, setSetDrawerSelectionMap] = useState({});
   const [setDrawerAiResults, setSetDrawerAiResults] = useState({});
   const [checkingDrawerGroupKey, setCheckingDrawerGroupKey] = useState("");
@@ -999,6 +1010,7 @@ export default function App() {
               "item_patterns",
               "dismissed_set_pairs",
               "pairing_taste_memory",
+              "audit_skipped_fields",
               "style_insights_history",
               "trend_cards",
               "weekly_trend_feed",
@@ -1032,6 +1044,10 @@ export default function App() {
               };
               pairingFeedbackRef.current = normalized;
               setPairingFeedback(normalized);
+            }
+            if (row.key === "audit_skipped_fields" && Array.isArray(row.value)) {
+              auditSkippedRef.current = row.value;
+              setAuditSkippedKeys(row.value);
             }
             if (row.key === "style_insights_history" && Array.isArray(row.value)) setInsightHistory(row.value);
             if (row.key === "trend_cards" && Array.isArray(row.value)) setCustomTrendCards(row.value);
@@ -2858,35 +2874,104 @@ export default function App() {
     await saveCurrentItemRecord({ stayOpen: false });
   };
 
+  const auditSkippedSet = useMemo(() => new Set(auditSkippedKeys), [auditSkippedKeys]);
+
+  const appendAuditNote = useCallback((itemId, noteText, prevFilterMatch = null) => {
+    setAuditSessionNotes((prev) => ({
+      ...prev,
+      [itemId]: Array.from(new Set([...(prev[itemId] || []), noteText])),
+    }));
+    if (prevFilterMatch) {
+      setAuditSessionSnapshot((prev) => ({
+        ...prev,
+        [itemId]: prev[itemId] || prevFilterMatch,
+      }));
+    }
+  }, []);
+
+  const persistAuditSkippedKey = useCallback(
+    (key) => {
+      if (!key) return;
+      const curr = auditSkippedRef.current || [];
+      if (curr.includes(key)) return;
+      const next = [...curr, key];
+      auditSkippedRef.current = next;
+      setAuditSkippedKeys(next);
+      syncAppState("audit_skipped_fields", next);
+    },
+    [syncAppState, setAuditSkippedKeys]
+  );
+
   const auditItems = useMemo(() => {
     const flaggedTagRe = /^(grunge|streetwear)$/i;
     return items
       .filter((item) => item && !isItemDeleted(item) && !archivedSet.has(item.id))
       .map((item) => {
         const missing = [];
-        if (!itemPatterns[item.id]) missing.push("pattern");
-        if (!item.undertone) missing.push("undertone");
-        if (!item.color_name) missing.push("color_name");
-        if (!itemBrands[item.id]) missing.push("brand");
-        if (!item.source) missing.push("source");
+        const isDiy = Boolean(item.is_diy);
+        if (!itemPatterns[item.id] && !auditSkippedSet.has(`${item.id}:pattern`)) missing.push("pattern");
+        if (!item.undertone && !auditSkippedSet.has(`${item.id}:undertone`)) missing.push("undertone");
+        if (!item.color_name && !auditSkippedSet.has(`${item.id}:color_name`)) missing.push("color_name");
+        if (!isDiy && !itemBrands[item.id] && !auditSkippedSet.has(`${item.id}:brand`)) missing.push("brand");
+        if (!isDiy && !item.source && !auditSkippedSet.has(`${item.id}:source`)) missing.push("source");
         const flaggedTags = [];
-        if ((item.color_name || "").trim().toLowerCase() === "espresso") flaggedTags.push("Espresso");
+        if (
+          (item.color_name || "").trim().toLowerCase() === "espresso" &&
+          !auditSkippedSet.has(`${item.id}:tag:Espresso`)
+        ) {
+          flaggedTags.push("Espresso");
+        }
         (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((tag) => {
-          if (flaggedTagRe.test(String(tag || "").trim())) flaggedTags.push(tag);
+          const cleanTag = String(tag || "").trim();
+          if (flaggedTagRe.test(cleanTag) && !auditSkippedSet.has(`${item.id}:tag:${cleanTag.toLowerCase()}`)) {
+            flaggedTags.push(cleanTag);
+          }
         });
         return { item, missing, flaggedTags };
       })
       .filter((entry) => entry.missing.length > 0 || entry.flaggedTags.length > 0);
-  }, [items, isItemDeleted, archivedSet, itemPatterns, itemBrands]);
+  }, [items, isItemDeleted, archivedSet, itemPatterns, itemBrands, auditSkippedSet]);
 
   const filteredAuditItems = useMemo(() => {
-    if (auditFilter === "all") return auditItems;
-    if (auditFilter === "tags") return auditItems.filter((e) => e.flaggedTags.length > 0);
-    return auditItems.filter((e) => e.missing.includes(auditFilter));
-  }, [auditItems, auditFilter]);
+    const activeById = new Map();
+    auditItems.forEach((entry) => {
+      activeById.set(entry.item.id, entry);
+    });
+    const matchesFilter = (entry) => {
+      if (auditFilter === "all") return true;
+      if (auditFilter === "tags") return entry.flaggedTags.length > 0;
+      return entry.missing.includes(auditFilter);
+    };
+    const result = [];
+    items.forEach((it) => {
+      if (!it || isItemDeleted(it) || archivedSet.has(it.id)) return;
+      const liveEntry = activeById.get(it.id);
+      if (liveEntry && matchesFilter(liveEntry)) {
+        result.push(liveEntry);
+        return;
+      }
+      const snap = auditSessionSnapshot[it.id];
+      if (!snap) return;
+      const matchesSnap =
+        auditFilter === "all" ||
+        (auditFilter === "tags" && snap.flaggedTags?.length > 0) ||
+        snap.missing?.includes(auditFilter);
+      if (matchesSnap) {
+        result.push(liveEntry || { item: it, missing: [], flaggedTags: [] });
+      }
+    });
+    return result;
+  }, [auditItems, auditFilter, auditSessionSnapshot, items, isItemDeleted, archivedSet]);
+
+  const snapshotAuditEntry = useCallback(
+    (itemId) => auditItems.find((e) => e.item.id === itemId) || null,
+    [auditItems]
+  );
 
   const handleSaveAuditField = async (itemId, field, rawVal) => {
     const clean = String(rawVal || "").trim();
+    const labelMap = { pattern: "Pattern", undertone: "Undertone", color_name: "Shade", brand: "Brand", source: "Store" };
+    const snap = snapshotAuditEntry(itemId);
     setAuditItemErrors((prev) => {
       if (!prev[itemId]) return prev;
       const next = { ...prev };
@@ -2895,12 +2980,18 @@ export default function App() {
     });
     if (field === "pattern") {
       saveItemPatternsBatch([{ id: itemId, pattern: clean }]);
-      if (clean) rememberSessionPattern(clean);
+      if (clean) {
+        rememberSessionPattern(clean);
+        appendAuditNote(itemId, `Saved ${labelMap[field]}: ${clean}`, snap);
+      }
       return;
     }
     if (field === "brand") {
       saveItemBrandsBatch([{ id: itemId, brand: clean }]);
-      if (clean) rememberSessionBrand(clean);
+      if (clean) {
+        rememberSessionBrand(clean);
+        appendAuditNote(itemId, `Saved ${labelMap[field]}: ${clean}`, snap);
+      }
       return;
     }
     const patch = { [field]: clean || null };
@@ -2913,12 +3004,59 @@ export default function App() {
         ...prev,
         [itemId]: String(error.message || "Could not save field.").split("\n")[0].slice(0, 120),
       }));
+    } else if (clean) {
+      appendAuditNote(itemId, `Saved ${labelMap[field] || field}: ${clean}`, snap);
     }
   };
 
+  const handleSkipAuditField = useCallback(
+    (itemId, field, label) => {
+      const snap = snapshotAuditEntry(itemId);
+      persistAuditSkippedKey(`${itemId}:${field}`);
+      appendAuditNote(itemId, `Skipped ${label}`, snap);
+    },
+    [snapshotAuditEntry, persistAuditSkippedKey, appendAuditNote]
+  );
+
+  const handleKeepFlaggedTag = useCallback(
+    (itemId, tag) => {
+      const snap = snapshotAuditEntry(itemId);
+      const key = tag === "Espresso" ? `${itemId}:tag:Espresso` : `${itemId}:tag:${String(tag).toLowerCase()}`;
+      persistAuditSkippedKey(key);
+      appendAuditNote(itemId, `Kept: ${tag}`, snap);
+    },
+    [snapshotAuditEntry, persistAuditSkippedKey, appendAuditNote]
+  );
+
+  const handleRemoveFlaggedTag = useCallback(
+    async (item, tag) => {
+      if (!item?.id || !tag) return;
+      const snap = snapshotAuditEntry(item.id);
+      const nextAesthetics = (Array.isArray(item.aesthetics) ? item.aesthetics : []).filter(
+        (t) => String(t || "").trim().toLowerCase() !== String(tag).trim().toLowerCase()
+      );
+      setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, aesthetics: nextAesthetics } : i)));
+      setCanvasItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, aesthetics: nextAesthetics } : i)));
+      const { error } = await supabase.from("items").update({ aesthetics: nextAesthetics }).eq("id", item.id);
+      if (error) {
+        setAuditItemErrors((prev) => ({
+          ...prev,
+          [item.id]: String(error.message || "Could not remove tag.").split("\n")[0].slice(0, 120),
+        }));
+        return;
+      }
+      appendAuditNote(item.id, `Removed: ${tag}`, snap);
+    },
+    [snapshotAuditEntry, appendAuditNote]
+  );
+
   const handleFillAuditBlanks = async (entry) => {
     const visualMissing = entry.missing.filter((f) => ["pattern", "undertone", "color_name"].includes(f));
-    if (!visualMissing.length || !entry.item.image_url || fillingAuditItemId) return;
+    const recheckEspresso = (entry.flaggedTags || []).includes("Espresso");
+    const requestedFields = Array.from(
+      new Set([...visualMissing, ...(recheckEspresso ? ["color_name"] : [])])
+    );
+    if (!requestedFields.length || !entry.item.image_url || fillingAuditItemId) return;
     setFillingAuditItemId(entry.item.id);
     setAuditItemErrors((prev) => {
       const next = { ...prev };
@@ -2928,7 +3066,7 @@ export default function App() {
     try {
       const data = await analyzeItemPhoto(entry.item.image_url, null, {
         mode: "fill_blanks",
-        missingFields: visualMissing,
+        missingFields: requestedFields,
         itemContext: {
           name: entry.item.name,
           category: entry.item.category,
@@ -2936,23 +3074,48 @@ export default function App() {
           undertone: entry.item.undertone,
         },
       });
+      const addedNotes = [];
       if (data.pattern && !itemPatternsRef.current?.[entry.item.id]) {
         saveItemPatternsBatch([{ id: entry.item.id, pattern: data.pattern }]);
         rememberSessionPattern(data.pattern);
+        addedNotes.push(`Pattern: ${data.pattern}`);
       }
       const patch = {};
-      if (data.undertone && !entry.item.undertone) patch.undertone = data.undertone;
-      if (data.color_name && !entry.item.color_name) patch.color_name = data.color_name;
+      if (data.undertone && !entry.item.undertone) {
+        patch.undertone = data.undertone;
+        addedNotes.push(`Undertone: ${data.undertone}`);
+      }
+      if (data.color_name) {
+        const nextShade = String(data.color_name).trim();
+        const prevShade = String(entry.item.color_name || "").trim();
+        if (!prevShade) {
+          patch.color_name = nextShade;
+          addedNotes.push(`Shade: ${nextShade}`);
+        } else if (recheckEspresso) {
+          if (nextShade.toLowerCase() !== prevShade.toLowerCase()) {
+            patch.color_name = nextShade;
+            addedNotes.push(`Shade: ${prevShade} to ${nextShade}`);
+          } else {
+            persistAuditSkippedKey(`${entry.item.id}:tag:Espresso`);
+            addedNotes.push(`Confirmed shade: ${nextShade}`);
+          }
+        }
+      }
       if (Object.keys(patch).length > 0) {
         setItems((prev) => prev.map((i) => (i.id === entry.item.id ? { ...i, ...patch } : i)));
         setCanvasItems((prev) => prev.map((i) => (i.id === entry.item.id ? { ...i, ...patch } : i)));
         const { error } = await supabase.from("items").update(patch).eq("id", entry.item.id);
         if (error) throw error;
       }
+      if (addedNotes.length > 0) {
+        appendAuditNote(entry.item.id, `Updated: ${addedNotes.join(", ")}`, entry);
+      } else {
+        appendAuditNote(entry.item.id, "No extra details found", entry);
+      }
     } catch (err) {
       setAuditItemErrors((prev) => ({
         ...prev,
-        [entry.item.id]: String(err?.message || "Could not fill blanks.").split("\n")[0].slice(0, 120),
+        [entry.item.id]: String(err?.message || "Could not recheck piece.").split("\n")[0].slice(0, 120),
       }));
     } finally {
       setFillingAuditItemId("");
@@ -6244,13 +6407,18 @@ export default function App() {
       {/* NEEDS DETAILS AUDIT DRAWER */}
       <NeedsDetailsDrawer
         open={showAuditDrawer}
-        onClose={() => setShowAuditDrawer(false)}
+        onClose={() => {
+          setShowAuditDrawer(false);
+          setAuditSessionNotes({});
+          setAuditSessionSnapshot({});
+        }}
         auditItems={auditItems}
         filteredAuditItems={filteredAuditItems}
         auditFilter={auditFilter}
         setAuditFilter={setAuditFilter}
         auditDrafts={auditDrafts}
         setAuditDrafts={setAuditDrafts}
+        auditSessionNotes={auditSessionNotes}
         fillingAuditItemId={fillingAuditItemId}
         auditItemErrors={auditItemErrors}
         livePatternSuggestions={livePatternSuggestions}
@@ -6258,6 +6426,9 @@ export default function App() {
         liveStoreSuggestions={liveStoreSuggestions}
         onFillAuditBlanks={handleFillAuditBlanks}
         onSaveAuditField={handleSaveAuditField}
+        onSkipAuditField={handleSkipAuditField}
+        onKeepFlaggedTag={handleKeepFlaggedTag}
+        onRemoveFlaggedTag={handleRemoveFlaggedTag}
         onEditItem={openEditPieceView}
       />
 
