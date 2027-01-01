@@ -208,19 +208,48 @@ export function extractTextureKeywords(name) {
   return found;
 }
 
+const SET_EXCLUDED_CATEGORIES = new Set(["Glasses"]);
+const SET_SHOE_BAG_CATEGORIES = new Set(["Shoes", "Bags"]);
+const SET_APPAREL_CATEGORIES = new Set(["Tops", "Bottoms", "Dresses", "Jumpsuits", "Outerwear"]);
+const SET_NON_COORDINATE_MISC_RE = /\b(tights|pantyhose|stockings|socks?|fishnets?|leg\s*warmers?|hose|petticoat|crinoline|keychain|key\s*ring|charm|lanyard)\b/i;
+
+function areCategoriesSetCompatible(catA, catB, nameALower, nameBLower) {
+  if (!catA || !catB) return true;
+  if (SET_EXCLUDED_CATEGORIES.has(catA) || SET_EXCLUDED_CATEGORIES.has(catB)) return false;
+  if (catA === "Miscellaneous" && SET_NON_COORDINATE_MISC_RE.test(nameALower)) return false;
+  if (catB === "Miscellaneous" && SET_NON_COORDINATE_MISC_RE.test(nameBLower)) return false;
+
+  // Same-category matches only make sense for Jewelry (e.g. necklace + bracelet) or Miscellaneous (e.g. matching scarf + hat)
+  if (catA === catB && catA !== "Jewelry" && catA !== "Miscellaneous") return false;
+
+  // Earrings only suggest with Jewelry; Jewelry only suggests with Earrings or Jewelry
+  if (catA === "Earrings" || catB === "Earrings") {
+    return (catA === "Earrings" && catB === "Jewelry") || (catB === "Earrings" && catA === "Jewelry");
+  }
+  if (catA === "Jewelry" || catB === "Jewelry") {
+    return catA === "Jewelry" && catB === "Jewelry";
+  }
+
+  // Shoes and Bags only suggest as a set with each other (never with clothing, earrings, jewelry, or misc)
+  if (SET_SHOE_BAG_CATEGORIES.has(catA) || SET_SHOE_BAG_CATEGORIES.has(catB)) {
+    return SET_SHOE_BAG_CATEGORIES.has(catA) && SET_SHOE_BAG_CATEGORIES.has(catB);
+  }
+
+  // Remaining pairs: apparel co-ords, apparel + matching fabric accessory (scarf/hat/belt/trim), or misc + misc
+  const aValid = SET_APPAREL_CATEGORIES.has(catA) || catA === "Miscellaneous";
+  const bValid = SET_APPAREL_CATEGORIES.has(catB) || catB === "Miscellaneous";
+  return aValid && bValid;
+}
+
 export function scoreSetMatchPair(itemA, itemB, brandMap = {}, options = {}) {
   if (!itemA || !itemB || !itemA.id || !itemB.id || itemA.id === itemB.id) return null;
   if (!itemA.image_url || !itemB.image_url) return null;
 
   const catA = (itemA.category || "").trim();
   const catB = (itemB.category || "").trim();
-  if (catA === "Shoes" || catB === "Shoes") return null;
-  if (catA && catB && catA === catB && catA !== "Jewelry" && catA !== "Miscellaneous") {
-    return null;
-  }
-
   const nameALower = String(itemA.name || "").toLowerCase();
   const nameBLower = String(itemB.name || "").toLowerCase();
+  if (!areCategoriesSetCompatible(catA, catB, nameALower, nameBLower)) return null;
 
   const kwA = extractTextureKeywords(nameALower);
   const kwB = extractTextureKeywords(nameBLower);
@@ -287,13 +316,22 @@ export function scoreSetMatchPair(itemA, itemB, brandMap = {}, options = {}) {
     !hasConflictingSecondaries &&
     (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade);
 
-  const isValidSetMatch =
-    (sharedBrand && (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade || (sharedColorFamily && hasSetNamingCue))) ||
-    (sharedStore && (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade || (sharedColorFamily && hasSetNamingCue))) ||
-    (sharedPattern && (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries && (sharedSec.length > 0 || sharedStore || sharedSpecificTextures.length > 0 || sharedSpecificShade)) ||
-    (sharedSpecificTextures.length > 0 && (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries && (sharedBrand || sharedStore || sharedSpecificShade || sharedSpecificTextures.length >= 2)) ||
-    (hasSetNamingCue && (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries) ||
-    sameQueueRelaxedMatch;
+  const isShoeBagPair = SET_SHOE_BAG_CATEGORIES.has(catA) && SET_SHOE_BAG_CATEGORIES.has(catB);
+  const paletteCompatible = (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries;
+
+  const isValidSetMatch = isShoeBagPair
+    ? paletteCompatible && (
+        (sharedBrand && (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade || hasSetNamingCue)) ||
+        (sharedPattern && (sharedBrand || sharedStore || sharedSpecificTextures.length > 0 || sharedSpecificShade)) ||
+        hasSetNamingCue ||
+        (sharedSpecificTextures.length > 0 && (sharedStore || sharedSpecificShade || sharedSpecificTextures.length >= 2))
+      )
+    : (sharedBrand && (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade || (sharedColorFamily && hasSetNamingCue))) ||
+      (sharedStore && (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade || (sharedColorFamily && hasSetNamingCue))) ||
+      (sharedPattern && paletteCompatible && (sharedSec.length > 0 || sharedStore || sharedSpecificTextures.length > 0 || sharedSpecificShade)) ||
+      (sharedSpecificTextures.length > 0 && paletteCompatible && (sharedBrand || sharedStore || sharedSpecificShade || sharedSpecificTextures.length >= 2)) ||
+      (hasSetNamingCue && paletteCompatible) ||
+      sameQueueRelaxedMatch;
 
   if (!isValidSetMatch) return null;
 

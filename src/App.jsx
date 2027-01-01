@@ -4783,7 +4783,7 @@ export default function App() {
                                 : "text-stone-600 hover:bg-stone-100 hover:text-stone-900"
                             }`}
                           >
-                            <FlipHorizontal2 className="w-3.5 h-3.5" />
+                            <FlipHorizontal2 className="w-3.5 h-3.5 rotate-90" />
                           </button>
                           <button
                             type="button"
