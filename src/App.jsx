@@ -240,6 +240,7 @@ export default function App() {
   }, [auditSkippedKeys]);
   const [auditSessionNotes, setAuditSessionNotes] = useState({});
   const [auditSessionSnapshot, setAuditSessionSnapshot] = useState({});
+  const returnToAuditRef = useRef(false);
   const [setDrawerSelectionMap, setSetDrawerSelectionMap] = useState({});
   const [setDrawerAiResults, setSetDrawerAiResults] = useState({});
   const [checkingDrawerGroupKey, setCheckingDrawerGroupKey] = useState("");
@@ -789,7 +790,9 @@ export default function App() {
       itemForm.pattern,
       ...queuePatterns,
       ...savedPatterns,
-    ]).sort((a, b) => a.localeCompare(b));
+    ])
+      .filter((p) => !/^(solid|plain|none)$/i.test(String(p || "").trim()))
+      .sort((a, b) => a.localeCompare(b));
   }, [sessionPatternTags, itemForm.pattern, uploadQueue, itemPatterns]);
 
   const liveAestheticSuggestions = useMemo(() => {
@@ -1463,6 +1466,7 @@ export default function App() {
       setShowExitQueueDialog(true);
       return;
     }
+    returnToAuditRef.current = false;
     setActiveTab(tabId);
     setIsAddingPiece(false);
     setOutfitView("list");
@@ -2600,6 +2604,8 @@ export default function App() {
   const skippedEntries = useMemo(() => uploadQueue.filter((q) => q.status === "skipped"), [uploadQueue]);
 
   const exitQueueToCloset = () => {
+    const shouldReturnToAudit = Boolean(editingItemId && returnToAuditRef.current);
+    returnToAuditRef.current = false;
     if (editingItemId && closetScrollRef.current !== null) shouldRestoreScrollRef.current = true;
     setShowReviewSkippedPrompt(false);
     setShowExitQueueDialog(false);
@@ -2623,9 +2629,15 @@ export default function App() {
     setInlineSetAiError("");
     pendingQueueSetLinksRef.current = [];
     setItemForm(EMPTY_PIECE);
+    if (shouldReturnToAudit) {
+      setShowAuditDrawer(true);
+    }
   };
 
   const performExitAction = (action) => {
+    if (action?.type === "tab" && action.tabId && action.tabId !== "closet") {
+      returnToAuditRef.current = false;
+    }
     exitQueueToCloset();
     if (action?.type === "tab" && action.tabId) {
       setActiveTab(action.tabId);
@@ -3099,10 +3111,16 @@ export default function App() {
         },
       });
       const addedNotes = [];
-      if (data.pattern && !itemPatternsRef.current?.[entry.item.id]) {
-        saveItemPatternsBatch([{ id: entry.item.id, pattern: data.pattern }]);
-        rememberSessionPattern(data.pattern);
-        addedNotes.push(`Pattern: ${data.pattern}`);
+      if (requestedFields.includes("pattern") && !itemPatternsRef.current?.[entry.item.id]) {
+        const cleanPat = String(data.pattern || "").trim();
+        if (cleanPat && !/^(solid|plain|none)$/i.test(cleanPat)) {
+          saveItemPatternsBatch([{ id: entry.item.id, pattern: cleanPat }]);
+          rememberSessionPattern(cleanPat);
+          addedNotes.push(`Pattern: ${cleanPat}`);
+        } else {
+          persistAuditSkippedKey(`${entry.item.id}:pattern`);
+          addedNotes.push("No pattern (plain)");
+        }
       }
       const patch = {};
       if (data.undertone && !entry.item.undertone) {
@@ -5017,7 +5035,7 @@ export default function App() {
                             setItemForm({ ...itemForm, pattern: val });
                           }}
                           options={livePatternSuggestions}
-                          placeholder="e.g., Solid, Plaid, Leopard, Striped"
+                          placeholder="e.g., Plaid, Leopard, Striped"
                           customLabel="Use pattern"
                         />
                       </div>
@@ -6454,7 +6472,11 @@ export default function App() {
         onKeepFlaggedTag={handleKeepFlaggedTag}
         onRemoveFlaggedTag={handleRemoveFlaggedTag}
         onAddSuggestedTag={handleAddSuggestedTag}
-        onEditItem={openEditPieceView}
+        onEditItem={(item) => {
+          returnToAuditRef.current = true;
+          setShowAuditDrawer(false);
+          openEditPieceView(item);
+        }}
       />
 
       {/* PIECE DETAILS MODAL */}

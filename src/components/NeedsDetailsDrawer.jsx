@@ -172,10 +172,7 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
                       )}
                       <button
                         type="button"
-                        onClick={() => {
-                          onClose();
-                          onEditItem(item);
-                        }}
+                        onClick={() => onEditItem(item)}
                         className="rounded-full border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-50"
                       >
                         Edit
@@ -210,7 +207,7 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
                                 });
                               }}
                               options={livePatternSuggestions}
-                              placeholder="Solid, Plaid, Leopard…"
+                              placeholder="Plaid, Leopard, Striped…"
                               customLabel="Use pattern"
                               inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
                             />

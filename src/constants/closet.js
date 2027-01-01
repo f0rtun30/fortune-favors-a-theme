@@ -532,7 +532,6 @@ export const PATTERN_OPTIONS = [
   "Plaid",
   "Polka dot",
   "Snakeskin",
-  "Solid",
   "Striped",
   "Tartan",
   "Tie-dye",
