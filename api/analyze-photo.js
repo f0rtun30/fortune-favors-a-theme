@@ -71,7 +71,7 @@ const SINGLE_ITEM_PROMPT = `Analyze this fashion/clothing piece image and return
     - Whites: Warm: "Warm white", "Ivory white", "Cream white", "Vanilla". Cool/Neutral: "Crisp white", "Bright white", "Snow", "Chalk", "Optic white", "Cool white".
     - Metallics: Warm: "Gold", "Rose gold", "Bronze", "Copper", "Antique brass", "Champagne gold". Cool/Neutral: "Silver", "Chrome", "Pewter", "Platinum", "Gunmetal", "Brushed nickel".
   * You are NOT limited to those examples—choose the most visually accurate everyday fashion shade name for this exact photo.
-- "pattern": concise pattern/print name in sentence case (e.g., "Plaid", "Tartan", "Houndstooth", "Herringbone", "Checkered", "Gingham", "Argyle", "Striped", "Pinstripe", "Leopard", "Cheetah", "Fawn/Deer", "Zebra", "Snakeskin", "Croc", "Tortoiseshell", "Animal print", "Polka dot", "Floral", "Paisley", "Camo", "Tie-dye", "Colorblock", "Geometric", "Marble", "Abstract"). Return "" (empty string) if plain/unpatterned. Do NOT return "Solid".
+- "pattern": concise pattern/print name in sentence case (e.g., "Plaid", "Tartan", "Houndstooth", "Herringbone", "Checkered", "Gingham", "Argyle", "Striped", "Pinstripe", "Leopard", "Cheetah", "Jaguar", "Tiger", "Cow", "Dalmatian", "Giraffe", "Fawn/Deer", "Zebra", "Snakeskin", "Croc", "Ostrich", "Tortoiseshell", "Animal print", "Polka dot", "Floral", "Toile", "Paisley", "Patchwork", "Camo", "Tie-dye", "Colorblock", "Geometric", "Marble", "Abstract"). Return "" (empty string) if plain/unpatterned. Do NOT return "Solid".
 - "undertone": MUST be one of: ["Cool", "Warm", "Neutral"]
 - "aesthetics": array of 1 to 3 specific, accurate fashion aesthetics, subcultures, styles, vibes, or era tags (preferring 1-2 word labels, INCLUDING accurate style-focused compound tags like "Edgy minimalist", "Dark romantic", "Soft grunge", "Western boho", "Retro sporty", "Vintage preppy", "Modern vintage", "Preppy heritage", "Boho chic", "Coastal cowgirl", "Downtown girl", "Office siren", "Quiet luxury", "French girl", "Old Hollywood", "Mob wife", "Corporate core", "Dark feminine", "Subversive basics", "Cyber Y2K", "Soft romantic", "Soft girl", "Tomato girl"). Do NOT use color-temperature compound tags like "Warm minimalist" or "Cool minimalist". ONLY return ["Basics"] or [] for truly plain, unadorned staples like sheer tights, plain socks, basic camisoles, or underpieces with no distinctive silhouette, print, hardware, or era cue:
   * "Antique" = pre-1900 / earliest historical styles (only if clearly visible).
@@ -226,6 +226,7 @@ function normalizeAnalysisPayload(parsed, mode, excludeAesthetics = []) {
       const p = typeof parsed.pattern === "string" ? parsed.pattern.trim() : "";
       if (/^(solid|plain|none)$/i.test(p)) return "";
       if (/^(fawn|deer|bambi)(\s*\/\s*(fawn|deer|bambi))?(\s+print)?$/i.test(p)) return "Fawn/Deer";
+      if (/^snow\s+leopard(\s+print)?$/i.test(p)) return "Leopard";
       return p;
     })(),
     aesthetics: sanitizeAesthetics(parsed.aesthetics),
@@ -371,7 +372,7 @@ export default async function handler(req, res) {
       const specLines = [];
       if (requested.includes("pattern")) {
         specLines.push(
-          '- "pattern": concise pattern/print name in sentence case (e.g., "Plaid", "Tartan", "Houndstooth", "Herringbone", "Checkered", "Gingham", "Argyle", "Striped", "Pinstripe", "Leopard", "Cheetah", "Fawn/Deer", "Zebra", "Snakeskin", "Croc", "Tortoiseshell", "Animal print", "Polka dot", "Floral", "Paisley", "Camo", "Tie-dye", "Colorblock", "Geometric", "Marble", "Abstract"). Return "" (empty string) if plain/unpatterned. Do NOT return "Solid".'
+          '- "pattern": concise pattern/print name in sentence case (e.g., "Plaid", "Tartan", "Houndstooth", "Herringbone", "Checkered", "Gingham", "Argyle", "Striped", "Pinstripe", "Leopard", "Cheetah", "Jaguar", "Tiger", "Cow", "Dalmatian", "Giraffe", "Fawn/Deer", "Zebra", "Snakeskin", "Croc", "Ostrich", "Tortoiseshell", "Animal print", "Polka dot", "Floral", "Toile", "Paisley", "Patchwork", "Camo", "Tie-dye", "Colorblock", "Geometric", "Marble", "Abstract"). Return "" (empty string) if plain/unpatterned. Do NOT return "Solid".'
         );
       }
       if (requested.includes("undertone")) {
