@@ -494,6 +494,24 @@ export default function App() {
       const uniqueIds = Array.from(new Set((memberIds || []).filter(Boolean)));
       if (uniqueIds.length < 2) return null;
       const memberObjects = items.filter((i) => uniqueIds.includes(i.id));
+      const pickConsensusValue = (values) => {
+        const counts = new Map();
+        let bestVal = "";
+        let bestCount = 0;
+        for (const raw of values) {
+          const clean = String(raw || "").trim();
+          if (!clean) continue;
+          const key = clean.toLowerCase();
+          const entry = counts.get(key) || { value: clean, count: 0 };
+          entry.count += 1;
+          counts.set(key, entry);
+          if (entry.count > bestCount) {
+            bestCount = entry.count;
+            bestVal = entry.value;
+          }
+        }
+        return bestVal;
+      };
       const syncedAesthetics = explicitTags
         ? dedupeCaseInsensitive(explicitTags.aesthetics || [])
         : dedupeCaseInsensitive(memberObjects.flatMap((m) => (Array.isArray(m.aesthetics) ? m.aesthetics : [])));
@@ -502,25 +520,55 @@ export default function App() {
         : dedupeCaseInsensitive(
             memberObjects.flatMap((m) => (Array.isArray(m.occasions) ? m.occasions : [])).map(normalizePracticalityTag)
           );
+      const explicitSource = explicitTags && typeof explicitTags.source === "string" ? explicitTags.source.trim() : "";
+      const syncedSource = explicitSource || pickConsensusValue(memberObjects.map((m) => m.source));
+      const currentBrands = itemBrandsRef.current || {};
+      const explicitBrand = explicitTags && typeof explicitTags.brand === "string" ? explicitTags.brand.trim() : "";
+      const syncedBrand = explicitBrand || pickConsensusValue(memberObjects.map((m) => currentBrands[m.id]));
+
+      const itemPatch = {
+        aesthetics: syncedAesthetics,
+        occasions: syncedOccasions,
+        ...(syncedSource ? { source: syncedSource } : {}),
+      };
       setItems((prev) =>
-        prev.map((i) =>
-          uniqueIds.includes(i.id) ? { ...i, aesthetics: syncedAesthetics, occasions: syncedOccasions } : i
-        )
+        prev.map((i) => (uniqueIds.includes(i.id) ? { ...i, ...itemPatch } : i))
       );
       setCanvasItems((prev) =>
-        prev.map((i) =>
-          uniqueIds.includes(i.id) ? { ...i, aesthetics: syncedAesthetics, occasions: syncedOccasions } : i
-        )
+        prev.map((i) => (uniqueIds.includes(i.id) ? { ...i, ...itemPatch } : i))
       );
+      if (syncedBrand) {
+        const nextBrands = { ...currentBrands };
+        let brandChanged = false;
+        uniqueIds.forEach((id) => {
+          if (nextBrands[id] !== syncedBrand) {
+            nextBrands[id] = syncedBrand;
+            brandChanged = true;
+          }
+        });
+        if (brandChanged) {
+          itemBrandsRef.current = nextBrands;
+          setItemBrands(nextBrands);
+          syncAppState("item_brands", nextBrands);
+          if (nativeItemColumnsRef.current?.brand) {
+            supabase.from("items").update({ brand: syncedBrand }).in("id", uniqueIds).then(() => {}, () => {});
+          }
+        }
+      }
       try {
         await supabase
           .from("items")
-          .update({ aesthetics: syncedAesthetics, occasions: syncedOccasions })
+          .update(itemPatch)
           .in("id", uniqueIds);
       } catch {}
-      return { aesthetics: syncedAesthetics, occasions: syncedOccasions };
+      return {
+        aesthetics: syncedAesthetics,
+        occasions: syncedOccasions,
+        ...(syncedSource ? { source: syncedSource } : {}),
+        ...(syncedBrand ? { brand: syncedBrand } : {}),
+      };
     },
-    [items]
+    [items, setItemBrands, syncAppState]
   );
 
   const linkItemsIntoSet = useCallback(
@@ -2799,7 +2847,7 @@ export default function App() {
         const existingSet = Object.values(itemSetsRef.current || {}).find((g) =>
           (g?.itemIds || []).includes(data.id)
         );
-        const syncedTagsPayload = { aesthetics: finalPayload.aesthetics, occasions: finalPayload.occasions };
+        const syncedTagsPayload = buildSyncedSetFields(finalPayload, formToSave);
         if (selectedSetMatchIds.length > 0) {
           resolveAndLinkSetSelections(data.id, null, selectedSetMatchIds, [], syncedTagsPayload);
         } else if (existingSet && (existingSet.itemIds || []).length > 1) {
@@ -2919,7 +2967,7 @@ export default function App() {
   );
 
   const auditItems = useMemo(() => {
-    const flaggedTagRe = /^(grunge|streetwear)$/i;
+    const flaggedTagRe = /^grunge$/i;
     return items
       .filter((item) => item && !isItemDeleted(item) && !archivedSet.has(item.id))
       .map((item) => {
@@ -2932,12 +2980,6 @@ export default function App() {
         if (!isDiy && !itemBrands[item.id] && !auditSkippedSet.has(`${item.id}:brand`)) missing.push("brand");
         if (!isDiy && !item.source && !auditSkippedSet.has(`${item.id}:source`)) missing.push("source");
         const flaggedTags = [];
-        if (
-          (item.color_name || "").trim().toLowerCase() === "espresso" &&
-          !auditSkippedSet.has(`${item.id}:tag:Espresso`)
-        ) {
-          flaggedTags.push("Espresso");
-        }
         (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((tag) => {
           const cleanTag = String(tag || "").trim();
           if (flaggedTagRe.test(cleanTag) && !auditSkippedSet.has(`${item.id}:tag:${cleanTag.toLowerCase()}`)) {
@@ -3038,7 +3080,7 @@ export default function App() {
   const handleKeepFlaggedTag = useCallback(
     (itemId, tag) => {
       const snap = snapshotAuditEntry(itemId);
-      const key = tag === "Espresso" ? `${itemId}:tag:Espresso` : `${itemId}:tag:${String(tag).toLowerCase()}`;
+      const key = `${itemId}:tag:${String(tag).toLowerCase()}`;
       persistAuditSkippedKey(key);
       appendAuditNote(itemId, `Kept: ${tag}`, snap);
     },
@@ -3090,11 +3132,7 @@ export default function App() {
   );
 
   const handleFillAuditBlanks = async (entry) => {
-    const visualMissing = entry.missing.filter((f) => ["pattern", "undertone", "color_name"].includes(f));
-    const recheckEspresso = (entry.flaggedTags || []).includes("Espresso");
-    const requestedFields = Array.from(
-      new Set([...visualMissing, ...(recheckEspresso ? ["color_name"] : [])])
-    );
+    const requestedFields = entry.missing.filter((f) => ["pattern", "undertone", "color_name"].includes(f));
     if (!requestedFields.length || !entry.item.image_url || fillingAuditItemId) return;
     setFillingAuditItemId(entry.item.id);
     setAuditItemErrors((prev) => {
@@ -3130,21 +3168,10 @@ export default function App() {
         patch.undertone = data.undertone;
         addedNotes.push(`Undertone: ${data.undertone}`);
       }
-      if (data.color_name) {
+      if (data.color_name && !entry.item.color_name) {
         const nextShade = String(data.color_name).trim();
-        const prevShade = String(entry.item.color_name || "").trim();
-        if (!prevShade) {
-          patch.color_name = nextShade;
-          addedNotes.push(`Shade: ${nextShade}`);
-        } else if (recheckEspresso) {
-          if (nextShade.toLowerCase() !== prevShade.toLowerCase()) {
-            patch.color_name = nextShade;
-            addedNotes.push(`Shade: ${prevShade} to ${nextShade}`);
-          } else {
-            persistAuditSkippedKey(`${entry.item.id}:tag:Espresso`);
-            addedNotes.push(`Confirmed shade: ${nextShade}`);
-          }
-        }
+        patch.color_name = nextShade;
+        addedNotes.push(`Shade: ${nextShade}`);
       }
       if (Object.keys(patch).length > 0) {
         setItems((prev) => prev.map((i) => (i.id === entry.item.id ? { ...i, ...patch } : i)));

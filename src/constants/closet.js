@@ -447,7 +447,7 @@ export const CANONICAL_AESTHETICS = [
   "Quiet luxury",
   "Old money",
   "Old Hollywood",
-  "Corporate core",
+  "Corpcore",
   "Office siren",
   "French girl",
   "Parisian",
@@ -507,7 +507,8 @@ export const AESTHETIC_ALIAS_MAP = {
   "mid-century": "Retro",
   "mid century": "Retro",
   "quiet lux": "Quiet luxury",
-  corpcore: "Corporate core",
+  "corp core": "Corpcore",
+  "corporate core": "Corpcore",
   "old money aesthetic": "Old money",
   bohemian: "Boho",
 };

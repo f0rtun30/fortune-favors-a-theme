@@ -281,11 +281,19 @@ export function scoreSetMatchPair(itemA, itemB, brandMap = {}, options = {}) {
   const storeB = String(itemB.source || "").trim().toLowerCase();
   const sharedStore = Boolean(storeA && storeB && storeA === storeB);
 
+  const sameQueueRelaxedMatch =
+    Boolean(options.sameQueue) &&
+    (sharedColorFamily || crossPaletteMatch) &&
+    !hasConflictingSecondaries &&
+    (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade);
+
   const isValidSetMatch =
     (sharedBrand && (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade || (sharedColorFamily && hasSetNamingCue))) ||
+    (sharedStore && (sharedPattern || sharedSpecificTextures.length > 0 || sharedSpecificShade || (sharedColorFamily && hasSetNamingCue))) ||
     (sharedPattern && (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries && (sharedSec.length > 0 || sharedStore || sharedSpecificTextures.length > 0 || sharedSpecificShade)) ||
     (sharedSpecificTextures.length > 0 && (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries && (sharedBrand || sharedStore || sharedSpecificShade || sharedSpecificTextures.length >= 2)) ||
-    (hasSetNamingCue && (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries);
+    (hasSetNamingCue && (sharedColorFamily || crossPaletteMatch) && !hasConflictingSecondaries) ||
+    sameQueueRelaxedMatch;
 
   if (!isValidSetMatch) return null;
 
@@ -316,7 +324,13 @@ export function scoreSetMatchPair(itemA, itemB, brandMap = {}, options = {}) {
     if (reasons.length === 0) reasons.push(itemA.color_family.trim());
   }
   if (sharedSec.length > 0) score += Math.min(2, sharedSec.length);
-  if (sharedStore) score += 1;
+  if (sharedStore) {
+    score += 2;
+    const storeLabel = String(itemA.source || "").trim();
+    if (storeLabel && (!sharedBrand || storeLabel.toLowerCase() !== brandA)) {
+      reasons.push(storeLabel);
+    }
+  }
 
   if (options.sameQueue && score > 0) {
     score += 1;

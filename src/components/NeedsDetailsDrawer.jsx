@@ -117,14 +117,12 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
             filteredAuditItems.map((entry) => {
               const { item, missing, flaggedTags } = entry;
               const visualMissing = missing.filter((f) => ["pattern", "undertone", "color_name"].includes(f));
-              const needsEspressoRecheck = flaggedTags.includes("Espresso");
-              const canRecheck = (visualMissing.length > 0 || needsEspressoRecheck) && Boolean(item.image_url);
+              const canRecheck = visualMissing.length > 0 && Boolean(item.image_url);
               const isFilling = fillingAuditItemId === item.id;
               const draftKey = (f) => `${item.id}:${f}`;
               const itemErr = auditItemErrors[item.id];
               const notes = auditSessionNotes?.[item.id] || [];
-              const hasFieldsToShow =
-                missing.length > 0 || flaggedTags.includes("Espresso");
+              const hasFieldsToShow = missing.length > 0;
               const isDoneForSession = missing.length === 0 && flaggedTags.length === 0;
 
               return (
@@ -178,32 +176,16 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
                     <div className="flex-1 min-w-0 flex flex-col justify-center space-y-2">
                       {(flaggedTags.length > 0 || (entry.suggestedAddTags || []).length > 0) && (
                         <div className="flex flex-wrap gap-1.5">
-                          {flaggedTags.map((tag) => {
-                            const isShadeReview = tag === "Espresso";
-                            if (isShadeReview) {
-                              return (
-                                <button
-                                  key={tag}
-                                  type="button"
-                                  disabled={Boolean(fillingAuditItemId)}
-                                  onClick={() => onFillAuditBlanks(entry)}
-                                  className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
-                                >
-                                  Recheck: Espresso
-                                </button>
-                              );
-                            }
-                            return (
-                              <button
-                                key={tag}
-                                type="button"
-                                onClick={() => onRemoveFlaggedTag(item, tag)}
-                                className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-medium text-red-700 hover:bg-red-100"
-                              >
-                                Remove: {tag}
-                              </button>
-                            );
-                          })}
+                          {flaggedTags.map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => onRemoveFlaggedTag(item, tag)}
+                              className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-medium text-red-700 hover:bg-red-100"
+                            >
+                              Remove: {tag}
+                            </button>
+                          ))}
                           {(entry.suggestedAddTags || []).map((tag) => (
                             <button
                               key={`add:${tag}`}
@@ -278,7 +260,7 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
                             </div>
                           )}
 
-                          {(missing.includes("color_name") || flaggedTags.includes("Espresso")) && (
+                          {missing.includes("color_name") && (
                             <div className="flex items-center gap-1.5">
                               <span className="w-12 shrink-0 text-[10px] font-medium text-stone-500">Shade</span>
                               <div className="flex-1 min-w-0">
