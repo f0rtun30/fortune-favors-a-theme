@@ -41,7 +41,7 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
     <div className="fixed inset-0 z-50 flex justify-end bg-black/35" onClick={onClose}>
       <aside
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md h-full bg-white shadow-2xl flex flex-col text-left"
+        className="w-full max-w-lg h-full bg-white shadow-2xl flex flex-col text-left"
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200">
           <div>
@@ -102,23 +102,49 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
               return (
                 <div
                   key={item.id}
-                  className={`rounded-xl border p-3 space-y-2.5 transition ${
+                  className={`rounded-xl border p-3.5 space-y-2.5 transition ${
                     isDoneForSession
                       ? "border-emerald-200 bg-emerald-50/40"
                       : "border-stone-200 bg-white"
                   }`}
                 >
-                  <div className="flex items-start gap-2.5">
-                    <div className="h-14 w-14 shrink-0 rounded-lg bg-stone-50 border border-stone-100 overflow-hidden flex items-center justify-center">
-                      {item.image_url && (
-                        <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
-                      )}
-                    </div>
+                  <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold text-stone-900 truncate">{item.name}</p>
                       <p className="text-[11px] text-stone-500">{item.category}</p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {canRecheck && (
+                        <button
+                          type="button"
+                          disabled={Boolean(fillingAuditItemId)}
+                          onClick={() => onFillAuditBlanks(entry)}
+                          className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+                        >
+                          <Sparkles className={`w-3 h-3 ${isFilling ? "animate-pulse" : ""}`} />
+                          {isFilling ? "Rechecking…" : "Recheck"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onEditItem(item)}
+                        className="rounded-full border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-50"
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-stretch gap-3">
+                    <div className="w-24 sm:w-28 min-h-[104px] shrink-0 rounded-xl bg-stone-50 border border-stone-100 overflow-hidden flex items-center justify-center p-1.5">
+                      {item.image_url && (
+                        <img src={item.image_url} alt={item.name} className="max-h-36 w-full h-full object-contain" />
+                      )}
+                    </div>
+
+                    <div className="flex-1 min-w-0 flex flex-col justify-center space-y-2">
                       {(flaggedTags.length > 0 || (entry.suggestedAddTags || []).length > 0) && (
-                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        <div className="flex flex-wrap gap-1.5">
                           {flaggedTags.map((tag) => {
                             const isShadeReview = tag === "Espresso";
                             if (isShadeReview) {
@@ -157,177 +183,157 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
                           ))}
                         </div>
                       )}
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {canRecheck && (
-                        <button
-                          type="button"
-                          disabled={Boolean(fillingAuditItemId)}
-                          onClick={() => onFillAuditBlanks(entry)}
-                          className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
-                        >
-                          <Sparkles className={`w-3 h-3 ${isFilling ? "animate-pulse" : ""}`} />
-                          {isFilling ? "Rechecking…" : "Recheck"}
-                        </button>
+
+                      {notes.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200/80 px-2 py-1 text-[10px] text-emerald-800">
+                          <Check className="w-3 h-3 shrink-0" />
+                          <span>{notes.join(" · ")}</span>
+                        </div>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onEditItem(item)}
-                        className="rounded-full border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-50"
-                      >
-                        Edit
-                      </button>
+
+                      {itemErr && <p className="text-[10px] text-amber-700">{itemErr}</p>}
+
+                      {hasFieldsToShow && (
+                        <div className="space-y-1.5">
+                          {missing.includes("pattern") && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="w-12 shrink-0 text-[10px] font-medium text-stone-500">Pattern</span>
+                              <div className="flex-1 min-w-0">
+                                <TagTypeahead
+                                  value={auditDrafts[draftKey("pattern")] ?? ""}
+                                  onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("pattern")]: val }))}
+                                  onSelect={(val) => {
+                                    onSaveAuditField(item.id, "pattern", val);
+                                    setAuditDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[draftKey("pattern")];
+                                      return next;
+                                    });
+                                  }}
+                                  options={livePatternSuggestions}
+                                  placeholder="Plaid, Leopard…"
+                                  customLabel="Use pattern"
+                                  inputClassName="w-full rounded-lg border border-stone-200 px-2 py-1 text-[11px]"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onSkipAuditField(item.id, "pattern", "Pattern")}
+                                className="shrink-0 text-[10px] font-medium text-stone-400 hover:text-stone-700 px-0.5 py-0.5"
+                              >
+                                Skip
+                              </button>
+                            </div>
+                          )}
+
+                          {missing.includes("undertone") && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="w-12 shrink-0 text-[10px] font-medium text-stone-500">Tone</span>
+                              <div className="flex flex-wrap gap-1 flex-1">
+                                {UNDERTONE_OPTIONS.map(({ label, hex }) => (
+                                  <button
+                                    key={label}
+                                    type="button"
+                                    onClick={() => onSaveAuditField(item.id, "undertone", label)}
+                                    className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[10px] font-medium text-stone-700 hover:border-stone-400"
+                                  >
+                                    <ColorDot hex={hex} />
+                                    {label}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {(missing.includes("color_name") || flaggedTags.includes("Espresso")) && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="w-12 shrink-0 text-[10px] font-medium text-stone-500">Shade</span>
+                              <div className="flex-1 min-w-0">
+                                <TagTypeahead
+                                  value={auditDrafts[draftKey("color_name")] ?? (item.color_name || "")}
+                                  onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("color_name")]: val }))}
+                                  onSelect={(val) => {
+                                    onSaveAuditField(item.id, "color_name", val);
+                                    setAuditDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[draftKey("color_name")];
+                                      return next;
+                                    });
+                                  }}
+                                  options={SHADE_SUGGESTIONS_BY_FAMILY[item.color_family] || []}
+                                  placeholder="Chocolate, Taupe…"
+                                  customLabel="Use shade"
+                                  inputClassName="w-full rounded-lg border border-stone-200 px-2 py-1 text-[11px]"
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {missing.includes("brand") && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="w-12 shrink-0 text-[10px] font-medium text-stone-500">Brand</span>
+                              <div className="flex-1 min-w-0">
+                                <TagTypeahead
+                                  value={auditDrafts[draftKey("brand")] ?? ""}
+                                  onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("brand")]: val }))}
+                                  onSelect={(val) => {
+                                    onSaveAuditField(item.id, "brand", val);
+                                    setAuditDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[draftKey("brand")];
+                                      return next;
+                                    });
+                                  }}
+                                  options={liveBrandSuggestions}
+                                  placeholder="Add brand…"
+                                  customLabel="Use brand"
+                                  inputClassName="w-full rounded-lg border border-stone-200 px-2 py-1 text-[11px]"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onSkipAuditField(item.id, "brand", "Brand")}
+                                className="shrink-0 text-[10px] font-medium text-stone-400 hover:text-stone-700 px-0.5 py-0.5"
+                              >
+                                Skip
+                              </button>
+                            </div>
+                          )}
+
+                          {missing.includes("source") && (
+                            <div className="flex items-center gap-1.5">
+                              <span className="w-12 shrink-0 text-[10px] font-medium text-stone-500">Store</span>
+                              <div className="flex-1 min-w-0">
+                                <TagTypeahead
+                                  value={auditDrafts[draftKey("source")] ?? ""}
+                                  onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("source")]: val }))}
+                                  onSelect={(val) => {
+                                    onSaveAuditField(item.id, "source", val);
+                                    setAuditDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[draftKey("source")];
+                                      return next;
+                                    });
+                                  }}
+                                  options={liveStoreSuggestions}
+                                  placeholder="Add store…"
+                                  customLabel="Use store"
+                                  inputClassName="w-full rounded-lg border border-stone-200 px-2 py-1 text-[11px]"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onSkipAuditField(item.id, "source", "Store")}
+                                className="shrink-0 text-[10px] font-medium text-stone-400 hover:text-stone-700 px-0.5 py-0.5"
+                              >
+                                Skip
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
-
-                  {notes.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200/80 px-2.5 py-1.5 text-[11px] text-emerald-800">
-                      <Check className="w-3 h-3 shrink-0" />
-                      <span>{notes.join(" · ")}</span>
-                    </div>
-                  )}
-
-                  {itemErr && <p className="text-[11px] text-amber-700">{itemErr}</p>}
-
-                  {hasFieldsToShow && (
-                    <div className="space-y-2 pt-1 border-t border-stone-100">
-                      {missing.includes("pattern") && (
-                        <div className="flex items-center gap-2">
-                          <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Pattern</span>
-                          <div className="flex-1 min-w-0">
-                            <TagTypeahead
-                              value={auditDrafts[draftKey("pattern")] ?? ""}
-                              onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("pattern")]: val }))}
-                              onSelect={(val) => {
-                                onSaveAuditField(item.id, "pattern", val);
-                                setAuditDrafts((prev) => {
-                                  const next = { ...prev };
-                                  delete next[draftKey("pattern")];
-                                  return next;
-                                });
-                              }}
-                              options={livePatternSuggestions}
-                              placeholder="Plaid, Leopard, Striped…"
-                              customLabel="Use pattern"
-                              inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onSkipAuditField(item.id, "pattern", "Pattern")}
-                            className="shrink-0 text-[10px] font-medium text-stone-400 hover:text-stone-700 px-1 py-0.5"
-                          >
-                            Skip
-                          </button>
-                        </div>
-                      )}
-
-                      {missing.includes("undertone") && (
-                        <div className="flex items-center gap-2">
-                          <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Undertone</span>
-                          <div className="flex flex-wrap gap-1 flex-1">
-                            {UNDERTONE_OPTIONS.map(({ label, hex }) => (
-                              <button
-                                key={label}
-                                type="button"
-                                onClick={() => onSaveAuditField(item.id, "undertone", label)}
-                                className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-0.5 text-[10px] font-medium text-stone-700 hover:border-stone-400"
-                              >
-                                <ColorDot hex={hex} />
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {(missing.includes("color_name") || flaggedTags.includes("Espresso")) && (
-                        <div className="flex items-center gap-2">
-                          <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Shade</span>
-                          <div className="flex-1 min-w-0">
-                            <TagTypeahead
-                              value={auditDrafts[draftKey("color_name")] ?? (item.color_name || "")}
-                              onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("color_name")]: val }))}
-                              onSelect={(val) => {
-                                onSaveAuditField(item.id, "color_name", val);
-                                setAuditDrafts((prev) => {
-                                  const next = { ...prev };
-                                  delete next[draftKey("color_name")];
-                                  return next;
-                                });
-                              }}
-                              options={SHADE_SUGGESTIONS_BY_FAMILY[item.color_family] || []}
-                              placeholder="Chocolate, Taupe, Coral…"
-                              customLabel="Use shade"
-                              inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {missing.includes("brand") && (
-                        <div className="flex items-center gap-2">
-                          <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Brand</span>
-                          <div className="flex-1 min-w-0">
-                            <TagTypeahead
-                              value={auditDrafts[draftKey("brand")] ?? ""}
-                              onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("brand")]: val }))}
-                              onSelect={(val) => {
-                                onSaveAuditField(item.id, "brand", val);
-                                setAuditDrafts((prev) => {
-                                  const next = { ...prev };
-                                  delete next[draftKey("brand")];
-                                  return next;
-                                });
-                              }}
-                              options={liveBrandSuggestions}
-                              placeholder="Add brand…"
-                              customLabel="Use brand"
-                              inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onSkipAuditField(item.id, "brand", "Brand")}
-                            className="shrink-0 text-[10px] font-medium text-stone-400 hover:text-stone-700 px-1 py-0.5"
-                          >
-                            Skip
-                          </button>
-                        </div>
-                      )}
-
-                      {missing.includes("source") && (
-                        <div className="flex items-center gap-2">
-                          <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Store</span>
-                          <div className="flex-1 min-w-0">
-                            <TagTypeahead
-                              value={auditDrafts[draftKey("source")] ?? ""}
-                              onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("source")]: val }))}
-                              onSelect={(val) => {
-                                onSaveAuditField(item.id, "source", val);
-                                setAuditDrafts((prev) => {
-                                  const next = { ...prev };
-                                  delete next[draftKey("source")];
-                                  return next;
-                                });
-                              }}
-                              options={liveStoreSuggestions}
-                              placeholder="Add store…"
-                              customLabel="Use store"
-                              inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                            />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => onSkipAuditField(item.id, "source", "Store")}
-                            className="shrink-0 text-[10px] font-medium text-stone-400 hover:text-stone-700 px-1 py-0.5"
-                          >
-                            Skip
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </div>
               );
             })
