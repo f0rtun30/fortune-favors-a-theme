@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef, useDeferredValue } from "react";
 import {
   Sparkles,
   Shirt,
@@ -28,7 +28,6 @@ import {
   Eye,
   Archive,
   Copy,
-  ChevronDown,
   AlertTriangle,
   Check,
   Link2,
@@ -40,2134 +39,108 @@ import {
   FlipHorizontal2,
   Crop,
 } from "lucide-react";
-import { createClient } from "@supabase/supabase-js";
+import { supabase } from "./supabaseClient";
+import {
+  WEEKLY_TREND_MS,
+  BULK_MAX_FILES,
+  INFINITE_SCROLL_STEP,
+  MAX_SECONDARY_COLORS,
+  ROLLING_ANALYSIS_WINDOW,
+  MAX_CORRECTION_EVENTS,
+  BRAND_COLORS,
+  ITEM_STATUS_HEX,
+  STARTER_TREND_SOURCES,
+  STARTER_TREND_CARDS,
+  DEFAULT_WEEKLY_TRENDS,
+  DEFAULT_PHOTO_EDIT,
+  CITY_SUGGESTIONS,
+  INTENTIONAL_TILTS,
+  CATEGORIES,
+  MULTI_SUGGEST_CATEGORIES,
+  COLOR_FAMILY_DATA,
+  UNDERTONE_OPTIONS,
+  ITEM_STATUS_OPTIONS,
+  OUTFIT_STATUS_OPTIONS,
+  SEASON_OPTIONS,
+  OCCASION_OPTIONS,
+  PRACTICALITY_OPTIONS,
+  ALL_OCCASION_AND_PRACTICALITY_TAGS,
+  TAG_EMOJI_MAP,
+  EXTRA_SUGGESTION_CATEGORIES,
+  EMPTY_PIECE,
+  STICKER_FILTER,
+  CANONICAL_AESTHETICS,
+  AESTHETIC_ALIAS_MAP,
+  PATTERN_OPTIONS,
+  SHADE_SUGGESTIONS_BY_FAMILY,
+} from "./constants/closet";
+import {
+  uploadToImageKit,
+  isImageKitUrl,
+  buildImageKitUrl,
+  withTransparentBg,
+  withAutoTrim,
+  hasBgRemoved,
+  hasImageKitAutoTrim,
+  getImageKitRotation,
+  hasImageKitFlipH,
+  hasImageKitEdits,
+  bakePhotoEditsToFile,
+  analyzeItemPhoto,
+  exportOutfitCanvasPng,
+} from "./utils/image";
+import {
+  getItemColorFamilies,
+  getOutfitColorPalette,
+  scoreItemForTrend,
+  normalizeExternalUrl,
+  getHostnameLabel,
+  normalizePracticalityTag,
+  formatUsDate,
+  formatInsightTimestamp,
+  getLocalTodayIso,
+  isTripActive,
+  isExpiredSoftDelete,
+  suggestSetName,
+  makeSetPairKey,
+  scoreSetMatchPair,
+  findSuggestedSetGroups,
+  buildPairingTasteProfile,
+  findPairsWellWithItems,
+  matchDetectedPiecesToCloset,
+  findDuplicateMatch,
+  toggleInArray,
+  inferSeasons,
+  buildOutfitDescription,
+  getItemColorScore,
+  getOutfitColorMetric,
+  getMoodboardLayout,
+  pickWordplayTitles,
+  buildInsightSnapshot,
+  validateAndBuildItemPayload,
+  extractAiSnapshot,
+  normalizeCorrectionMemory,
+  computeCorrectionEvent,
+  summarizeCorrectionMemory,
+  dedupeCaseInsensitive,
+  buildSyncedSetFields,
+} from "./utils/closet";
+import { usePersistedState } from "./hooks/usePersistedState";
+import {
+  HangerIcon,
+  ColorDot,
+  FabricSwatch,
+  ActionIcon,
+  GlassToolbarButton,
+  CardCheckbox,
+  SortDropdown,
+  TagTypeahead,
+} from "./components/ClosetPrimitives";
+import ClosetCard from "./components/ClosetCard";
+import SuggestedSetsDrawer from "./components/SuggestedSetsDrawer";
+import NeedsDetailsDrawer from "./components/NeedsDetailsDrawer";
+import PieceDetailsModal from "./components/PieceDetailsModal";
 
-const supabase = createClient(
-  "https://vqeurlbwblcilicdjjbz.supabase.co",
-  "sb_publishable_BpFZl3cIN_hnChNomMZvEA_IgtcraqY"
-);
-
-const IMAGEKIT_PUBLIC_KEY = "public_N8tNnAIhScYO5OWXplAy1OoRkEI=";
-const SOFT_DELETE_MS = 7 * 24 * 60 * 60 * 1000;
-const WEEKLY_TREND_MS = 7 * 24 * 60 * 60 * 1000;
-const BULK_MAX_FILES = 30;
-const INFINITE_SCROLL_STEP = 48;
-const MAX_SECONDARY_COLORS = 2;
-
-const BRAND_COLORS = {
-  owned: "#00bf3b",
-  purchased: "#ffd632",
-  wishlist: "#8c52ff",
-  warmAlert: "#e31919",
-};
-
-const ITEM_STATUS_HEX = {
-  Owned: BRAND_COLORS.owned,
-  Purchased: BRAND_COLORS.purchased,
-  Wishlist: BRAND_COLORS.wishlist,
-};
-
-const STARTER_TREND_SOURCES = [
-  { label: "Pinterest Trends", url: "http://trends.pinterest.com/" },
-  { label: "Google Trends", url: "https://trends.google.com/home?hl=en-US" },
-  { label: "Vogue", url: "https://www.vogue.com/fashion/trends" },
-  { label: "WWD", url: "https://wwd.com/fashion-news/fashion-trends/" },
-  { label: "InStyle", url: "https://www.instyle.com/fashion-5341673" },
-  { label: "Who What Wear", url: "https://www.whowhatwear.com/fashion/trends" },
-];
-
-const STARTER_TREND_CARDS = [
-  {
-    id: "trend-utility",
-    keyword: "Utility and Workwear",
-    sourceLabel: "WWD",
-    sourceUrl: "https://wwd.com/fashion-news/fashion-trends/",
-    imageUrl:
-      "https://images.unsplash.com/photo-1551028719-00167b16eac5?auto=format&fit=crop&w=800&q=80",
-  },
-  {
-    id: "trend-textures",
-    keyword: "Satin and Tactile Mix",
-    sourceLabel: "Vogue",
-    sourceUrl: "https://www.vogue.com/fashion/trends",
-    imageUrl:
-      "https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=800&q=80",
-  },
-  {
-    id: "trend-street",
-    keyword: "Relaxed Street Edit",
-    sourceLabel: "Pinterest Trends",
-    sourceUrl: "http://trends.pinterest.com/",
-    imageUrl:
-      "https://images.unsplash.com/photo-1509631179647-0177331693ae?auto=format&fit=crop&w=800&q=80",
-  },
-];
-
-const DEFAULT_WEEKLY_TRENDS = [
-  {
-    id: "gen-1",
-    tier: "general",
-    name: "Royalberry and Rich Clashes",
-    summary: "Deep berry, plum and statement red paired with grounded neutrals.",
-    sourceLabel: "Pinterest Predicts",
-    sourceUrl: "https://business.pinterest.com/pinterest-predicts/",
-    keywords: ["berry", "plum", "burgundy", "wine", "red", "purple", "velvet"],
-    colors: ["Red", "Purple", "Black"],
-    categories: ["Tops", "Dresses", "Bags", "Shoes"],
-  },
-  {
-    id: "gen-2",
-    tier: "general",
-    name: "Playful Proportions",
-    summary: "Cropped or sculptural tops balanced with relaxed trousers or skirts.",
-    sourceLabel: "Vogue Trends",
-    sourceUrl: "https://www.vogue.com/fashion/trends",
-    keywords: ["cropped", "oversized", "wide", "tailored", "blazer", "corset", "pleated"],
-    colors: ["Black", "Beige", "Gray", "White"],
-    categories: ["Outerwear", "Tops", "Bottoms"],
-  },
-  {
-    id: "gen-3",
-    tier: "general",
-    name: "Tactile and Romantic Mix",
-    summary: "Sheer mesh, lace, satin and fringe layered for contrast.",
-    sourceLabel: "InStyle",
-    sourceUrl: "https://www.instyle.com/fashion-5341673",
-    keywords: ["mesh", "lace", "satin", "silk", "suede", "fringe", "sheer", "ruffle"],
-    colors: ["Pink", "White", "Brown", "Black"],
-    categories: ["Tops", "Dresses", "Jumpsuits"],
-  },
-  {
-    id: "gen-4",
-    tier: "general",
-    name: "Cyber Grime and Hardware",
-    summary: "Utility zips, metallic finishes and moody street textures.",
-    sourceLabel: "WWD Trends",
-    sourceUrl: "https://wwd.com/fashion-news/fashion-trends/",
-    keywords: ["utility", "zip", "metallic", "silver", "chrome", "leather", "moto", "cargo"],
-    colors: ["Black", "Metallic", "Gray"],
-    categories: ["Outerwear", "Tops", "Bags", "Shoes"],
-  },
-  {
-    id: "gen-5",
-    tier: "general",
-    name: "Softened Heritage Prep",
-    summary: "Crisp collars, collegiate knits and relaxed loafers.",
-    sourceLabel: "Who What Wear",
-    sourceUrl: "https://www.whowhatwear.com/fashion/trends",
-    keywords: ["preppy", "polo", "stripe", "loafers", "cardigan", "plaid", "collar"],
-    colors: ["Blue", "White", "Brown", "Green"],
-    categories: ["Tops", "Outerwear", "Shoes"],
-  },
-  {
-    id: "spec-1",
-    tier: "specific",
-    name: "Brown Skirt + Blue Polka Dots",
-    summary: "Espresso or brown bottoms paired with cobalt or sky accents.",
-    sourceLabel: "Google Trends",
-    sourceUrl: "https://trends.google.com/home?hl=en-US",
-    keywords: ["polka", "dot", "brown", "blue", "cobalt", "skirt", "midi"],
-    colors: ["Brown", "Blue"],
-    categories: ["Bottoms", "Dresses", "Tops"],
-  },
-  {
-    id: "spec-2",
-    tier: "specific",
-    name: "Animal Print Accents",
-    summary: "Leopard, tiger, or zebra details anchoring an otherwise plain outfit.",
-    sourceLabel: "Who What Wear",
-    sourceUrl: "https://www.whowhatwear.com/fashion/trends",
-    keywords: ["leopard", "tiger", "zebra", "cheetah", "animal", "print", "spotted"],
-    colors: ["Brown", "Black", "Beige"],
-    categories: ["Tops", "Bags", "Shoes", "Earrings", "Jewelry", "Miscellaneous"],
-  },
-  {
-    id: "spec-3",
-    tier: "specific",
-    name: "Zip-Up Utility Corsets",
-    summary: "Structured bustiers and corsets finished with exposed zippers or cargo pockets.",
-    sourceLabel: "WWD Trends",
-    sourceUrl: "https://wwd.com/fashion-news/fashion-trends/",
-    keywords: ["corset", "bustier", "zip", "utility", "cargo"],
-    colors: ["Black", "Orange", "Brown"],
-    categories: ["Tops", "Jumpsuits"],
-  },
-  {
-    id: "spec-4",
-    tier: "specific",
-    name: "Suede Fringe and Western Trim",
-    summary: "Tactile suede movement on jackets, bags, or cropped tops.",
-    sourceLabel: "Vogue Trends",
-    sourceUrl: "https://www.vogue.com/fashion/trends",
-    keywords: ["suede", "fringe", "western", "tassel", "cowboy"],
-    colors: ["Brown", "Beige"],
-    categories: ["Outerwear", "Tops", "Bags"],
-  },
-  {
-    id: "spec-5",
-    tier: "specific",
-    name: "Liquid Chrome Minis and Totes",
-    summary: "High-shine silver/metallic pieces balanced against everyday canvas totes.",
-    sourceLabel: "Pinterest Trends",
-    sourceUrl: "http://trends.pinterest.com/",
-    keywords: ["metallic", "silver", "chrome", "mini", "tote"],
-    colors: ["Metallic", "Gray", "White"],
-    categories: ["Bottoms", "Bags", "Shoes"],
-  },
-];
-
-const AESTHETIC_SYNONYM_GROUPS = [
-  ["paperboy", "newsboy", "1930s", "1940s", "wwii", "vintage", "heritage", "tailored"],
-  ["edwardian", "1910s", "victorian", "heritage", "vintage", "antique"],
-  ["1920s", "flapper", "art deco", "gatsby", "vintage"],
-  ["ancient egypt", "egyptian", "pharaoh", "mythic", "gold", "relic"],
-  ["indie sleaze", "indiesleaze", "alt", "grunge", "messy", "flash"],
-  ["whimsigoth", "goth", "dark romance", "velvet", "witchy", "moon"],
-  ["y2k", "cyber", "chrome", "metallic", "futuristic"],
-  ["moto", "biker", "leather", "utility", "workwear"],
-  ["balletcore", "barre", "pointe", "ribbon", "tulle"],
-  ["preppy", "academia", "collegiate", "ivyleague"],
-];
-
-function getItemColorFamilies(item) {
-  if (!item) return [];
-  const primary = item.color_family ? [item.color_family] : [];
-  const secondaries = Array.isArray(item.secondary_colors)
-    ? item.secondary_colors.filter(Boolean).slice(0, MAX_SECONDARY_COLORS)
-    : [];
-  return Array.from(new Set([...primary, ...secondaries]));
-}
-
-function getOutfitColorPalette(linkedPieces) {
-  if (!Array.isArray(linkedPieces) || linkedPieces.length === 0) {
-    return { primary: "", secondary: [], all: [], breakdown: [] };
-  }
-  const counts = {};
-  linkedPieces.forEach((piece) => {
-    getItemColorFamilies(piece).forEach((fam) => {
-      counts[fam] = (counts[fam] || 0) + 1;
-    });
-  });
-  const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const total = sorted.reduce((acc, [, n]) => acc + n, 0) || 1;
-  const top3 = sorted.slice(0, 1 + MAX_SECONDARY_COLORS);
-  return {
-    primary: top3[0]?.[0] || "",
-    secondary: top3.slice(1).map(([c]) => c),
-    all: top3.map(([c]) => c),
-    breakdown: top3.map(([color, count]) => ({
-      color,
-      pct: Math.round((count / total) * 100),
-    })),
-  };
-}
-
-function expandAestheticTokens(tags) {
-  const tokens = new Set();
-  (tags || []).forEach((raw) => {
-    const clean = String(raw || "").toLowerCase().trim();
-    if (!clean) return;
-    tokens.add(clean);
-    clean.split(/\s+/).forEach((w) => {
-      if (w.length > 2) tokens.add(w);
-    });
-    AESTHETIC_SYNONYM_GROUPS.forEach((group) => {
-      if (group.some((g) => clean.includes(g) || g.includes(clean))) {
-        group.forEach((g) => tokens.add(g));
-      }
-    });
-  });
-  return tokens;
-}
-
-function getAestheticOverlapScore(itemTags, targetTags) {
-  const a = expandAestheticTokens(itemTags);
-  const b = expandAestheticTokens(targetTags);
-  if (!a.size || !b.size) return 0;
-  let score = 0;
-  a.forEach((tok) => {
-    if (b.has(tok)) score += 2;
-  });
-  return score;
-}
-
-function scoreItemForTrend(item, trend) {
-  const hay = [
-    item.name,
-    item.category,
-    item.color_name,
-    ...getItemColorFamilies(item),
-    item.source,
-    ...(Array.isArray(item.aesthetics) ? item.aesthetics : []),
-    ...(Array.isArray(item.occasions) ? item.occasions : []),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-
-  let score = 0;
-  const itemColors = getItemColorFamilies(item);
-  if ((trend.colors || []).some((c) => itemColors.includes(c))) score += 2;
-  if ((trend.categories || []).includes(item.category)) score += 1;
-  (trend.keywords || []).forEach((kw) => {
-    if (hay.includes(kw)) score += 3;
-  });
-  return score;
-}
-
-function normalizeExternalUrl(raw) {
-  const trimmed = (raw || "").trim();
-  if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
-}
-
-function getHostnameLabel(url) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "Trend link";
-  }
-}
-
-async function uploadToImageKit(file) {
-  const authRes = await fetch("/api/imagekit-auth");
-  if (!authRes.ok) throw new Error("Failed to get upload signature");
-  const { token, expire, signature } = await authRes.json();
-
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("fileName", file.name || `closet-${Date.now()}.jpg`);
-  formData.append("publicKey", IMAGEKIT_PUBLIC_KEY);
-  formData.append("signature", signature);
-  formData.append("expire", expire);
-  formData.append("token", token);
-  formData.append("folder", "/closet");
-
-  const uploadRes = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
-    method: "POST",
-    body: formData,
-  });
-
-  if (!uploadRes.ok) throw new Error("Photo upload failed");
-  const data = await uploadRes.json();
-  return data.url;
-}
-
-const DEFAULT_PHOTO_EDIT = { zoom: 1, panX: 0, panY: 0, rotation: 0, flipH: false };
-
-function isImageKitUrl(url) {
-  return Boolean(url && url.includes("ik.imagekit.io"));
-}
-
-function parseImageKitTransforms(url) {
-  if (!isImageKitUrl(url)) return { base: url || "", params: new URLSearchParams(), tokens: [] };
-  try {
-    const parsed = new URL(url);
-    const tokens = [];
-    // Normalize any path-based tr:... segment into query-based tr= tokens
-    parsed.pathname = parsed.pathname.replace(/\/tr:([^/]+)\//, (_, seg) => {
-      seg.split(",").forEach((t) => {
-        const clean = t.trim();
-        if (clean) tokens.push(clean);
-      });
-      return "/";
-    });
-    const rawTr = parsed.searchParams.get("tr") || "";
-    rawTr.split(",").forEach((t) => {
-      const clean = t.trim();
-      if (clean && !tokens.includes(clean)) tokens.push(clean);
-    });
-    parsed.searchParams.delete("tr");
-    return { base: `${parsed.origin}${parsed.pathname}`, params: parsed.searchParams, tokens };
-  } catch {
-    return { base: url, params: new URLSearchParams(), tokens: [] };
-  }
-}
-
-function buildImageKitUrl(url, updater) {
-  if (!isImageKitUrl(url)) return url;
-  const { base, params, tokens } = parseImageKitTransforms(url);
-  const nextTokens = updater([...tokens]).filter(Boolean);
-  if (nextTokens.length > 0) {
-    params.set("tr", nextTokens.join(","));
-  }
-  const qs = params.toString().replace(/%2C/gi, ",");
-  return qs ? `${base}?${qs}` : base;
-}
-
-function withTransparentBg(url) {
-  if (!isImageKitUrl(url)) return url;
-  return buildImageKitUrl(url, (tokens) => {
-    const next = tokens.filter((t) => t !== "e-bgremove" && t !== "e-bg-remove" && t !== "f-png" && !/^t-/.test(t));
-    return ["e-bgremove", "f-png", "t-true", ...next];
-  });
-}
-
-function withAutoTrim(url) {
-  if (!isImageKitUrl(url)) return url;
-  return buildImageKitUrl(url, (tokens) => {
-    const rest = tokens.filter((t) => t !== "t-true" && !/^t-\d+$/.test(t));
-    return [...rest, "t-true"];
-  });
-}
-
-function hasBgRemoved(url) {
-  return Boolean(url && (url.includes("bgremove") || url.includes("bg-remove")));
-}
-
-function hasImageKitAutoTrim(url) {
-  if (!isImageKitUrl(url)) return false;
-  return parseImageKitTransforms(url).tokens.some((t) => t === "t-true" || /^t-\d+$/.test(t));
-}
-
-function getImageKitRotation(url) {
-  if (!isImageKitUrl(url)) return 0;
-  const rt = parseImageKitTransforms(url).tokens.find((t) => /^rt-\d+$/.test(t));
-  if (!rt) return 0;
-  const deg = Number(rt.slice(3)) % 360;
-  return [0, 90, 180, 270].includes(deg) ? deg : 0;
-}
-
-function hasImageKitFlipH(url) {
-  if (!isImageKitUrl(url)) return false;
-  return parseImageKitTransforms(url).tokens.includes("fl-h");
-}
-
-function hasImageKitEdits(url) {
-  return hasImageKitAutoTrim(url) || getImageKitRotation(url) !== 0 || hasImageKitFlipH(url);
-}
-
-function loadImageWithCors(url) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Could not load image for editing (the web host may block direct cropping)."));
-    img.src = url;
-  });
-}
-
-function trimCanvasMargins(srcCanvas) {
-  const { width, height } = srcCanvas;
-  const ctx = srcCanvas.getContext("2d");
-  const imgData = ctx.getImageData(0, 0, width, height);
-  const data = imgData.data;
-
-  // Detect whether image has meaningful transparency
-  const cornerIdx = [0, (width - 1) * 4, (height - 1) * width * 4, ((height - 1) * width + (width - 1)) * 4];
-  const useAlpha = cornerIdx.some((idx) => data[idx + 3] < 245);
-
-  // Sample average corner color when opaque (for solid/white backgrounds)
-  let bgR = 255, bgG = 255, bgB = 255;
-  if (!useAlpha) {
-    bgR = Math.round(cornerIdx.reduce((s, i) => s + data[i], 0) / 4);
-    bgG = Math.round(cornerIdx.reduce((s, i) => s + data[i + 1], 0) / 4);
-    bgB = Math.round(cornerIdx.reduce((s, i) => s + data[i + 2], 0) / 4);
-  }
-
-  let minX = width, minY = height, maxX = -1, maxY = -1;
-  const tolerance = 18;
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      const isBg = useAlpha
-        ? data[i + 3] < 15
-        : Math.abs(data[i] - bgR) <= tolerance &&
-          Math.abs(data[i + 1] - bgG) <= tolerance &&
-          Math.abs(data[i + 2] - bgB) <= tolerance;
-      if (!isBg) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-  }
-
-  if (maxX <= minX || maxY <= minY) return srcCanvas;
-  const boxW = maxX - minX + 1;
-  const boxH = maxY - minY + 1;
-  const pad = Math.max(6, Math.round(Math.max(boxW, boxH) * 0.025));
-  const outW = boxW + pad * 2;
-  const outH = boxH + pad * 2;
-
-  const out = document.createElement("canvas");
-  out.width = outW;
-  out.height = outH;
-  const octx = out.getContext("2d");
-  if (!useAlpha) {
-    octx.fillStyle = `rgb(${bgR}, ${bgG}, ${bgB})`;
-    octx.fillRect(0, 0, outW, outH);
-  }
-  octx.drawImage(srcCanvas, minX, minY, boxW, boxH, pad, pad, boxW, boxH);
-  return out;
-}
-
-async function bakePhotoEditsToFile(imageUrl, { zoom = 1, panX = 0, panY = 0, rotation = 0, flipH = false, trim = false } = {}) {
-  const img = await loadImageWithCors(imageUrl);
-  const srcW = img.naturalWidth || img.width;
-  const srcH = img.naturalHeight || img.height;
-  if (!srcW || !srcH) throw new Error("Could not read image dimensions.");
-
-  // Cap working resolution so uploads remain crisp and fast
-  const maxDim = 1200;
-  const baseScale = Math.min(1, maxDim / Math.max(srcW, srcH));
-  const drawW = Math.max(1, Math.round(srcW * baseScale));
-  const drawH = Math.max(1, Math.round(srcH * baseScale));
-
-  const rotated90 = rotation % 180 !== 0;
-  let workCanvas = document.createElement("canvas");
-  workCanvas.width = rotated90 ? drawH : drawW;
-  workCanvas.height = rotated90 ? drawW : drawH;
-  const wctx = workCanvas.getContext("2d");
-  wctx.save();
-  wctx.translate(workCanvas.width / 2, workCanvas.height / 2);
-  wctx.rotate((rotation * Math.PI) / 180);
-  if (flipH) wctx.scale(-1, 1);
-  wctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-  wctx.restore();
-
-  if (trim) {
-    workCanvas = trimCanvasMargins(workCanvas);
-  }
-
-  let finalCanvas = workCanvas;
-  if (Math.abs(zoom - 1) > 0.001) {
-    const fw = workCanvas.width;
-    const fh = workCanvas.height;
-    const out = document.createElement("canvas");
-    out.width = fw;
-    out.height = fh;
-    const octx = out.getContext("2d");
-    if (zoom > 1) {
-      const cropW = fw / zoom;
-      const cropH = fh / zoom;
-      // panX/panY are percentage offsets relative to frame size (-0.5..0.5)
-      const cx = fw / 2 - panX * fw;
-      const cy = fh / 2 - panY * fh;
-      const sx = Math.max(0, Math.min(fw - cropW, cx - cropW / 2));
-      const sy = Math.max(0, Math.min(fh - cropH, cy - cropH / 2));
-      octx.drawImage(workCanvas, sx, sy, cropW, cropH, 0, 0, fw, fh);
-    } else {
-      const scaledW = fw * zoom;
-      const scaledH = fh * zoom;
-      const dx = (fw - scaledW) / 2;
-      const dy = (fh - scaledH) / 2;
-      octx.drawImage(workCanvas, 0, 0, fw, fh, dx, dy, scaledW, scaledH);
-    }
-    finalCanvas = out;
-  }
-
-  const blob = await new Promise((resolve) => finalCanvas.toBlob(resolve, "image/png"));
-  if (!blob) throw new Error("Could not export edited image.");
-  return new File([blob], `piece-edited-${Date.now()}.png`, { type: "image/png" });
-}
-
-async function analyzeItemPhoto(imageUrl, tasteProfile = null, options = {}) {
-  const res = await fetch("/api/analyze-photo", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      imageUrl,
-      tasteProfile,
-      mode: options.mode || "single_item",
-      correctionSummary: options.correctionSummary || null,
-      existingTags: options.existingTags || undefined,
-      itemContext: options.itemContext || undefined,
-      targetName: options.targetName || undefined,
-      candidates: options.candidates || undefined,
-      missingFields: options.missingFields || undefined,
-      paletteGuidance:
-        "Support tonal/monochrome looks and intentional color contrast equally without penalizing either. Consider both primary and up to 2 secondary colors on each piece.",
-    }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    const rawDetail = typeof err.details === "string" ? err.details.trim() : "";
-    const shortDetail =
-      rawDetail && !rawDetail.startsWith("{") && rawDetail.length <= 100 ? ` (${rawDetail})` : "";
-    throw new Error((err.error || "Could not analyze photo") + shortDetail);
-  }
-  return res.json();
-}
-
-function normalizePracticalityTag(tag) {
-  if (tag === "All-day walk") return "All day";
-  return tag;
-}
-
-function formatUsDate(dateStr) {
-  if (!dateStr) return "";
-  const [y, m, d] = dateStr.split("-").map(Number);
-  if (!y || !m || !d) return dateStr;
-  const dateObj = new Date(y, m - 1, d);
-  const month = dateObj.toLocaleString("en-US", { month: "long" });
-  const mod100 = d % 100;
-  let suffix = "th";
-  if (mod100 < 11 || mod100 > 13) {
-    if (d % 10 === 1) suffix = "st";
-    else if (d % 10 === 2) suffix = "nd";
-    else if (d % 10 === 3) suffix = "rd";
-  }
-  return `${month} ${d}${suffix}, ${y}`;
-}
-
-function formatInsightTimestamp(isoStr) {
-  if (!isoStr) return "";
-  const d = new Date(isoStr);
-  if (Number.isNaN(d.getTime())) return isoStr;
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function getLocalTodayIso() {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-function isTripActive(trip, todayIso) {
-  if (!trip?.startDate || !trip?.endDate) return false;
-  return trip.startDate <= todayIso && todayIso <= trip.endDate;
-}
-
-function isExpiredSoftDelete(deletedAt) {
-  if (!deletedAt) return false;
-  const ts = new Date(deletedAt).getTime();
-  if (Number.isNaN(ts)) return false;
-  return Date.now() - ts >= SOFT_DELETE_MS;
-}
-
-function suggestSetName(selectedItems) {
-  if (!selectedItems || selectedItems.length === 0) return "Matching set";
-  const countBy = (values) => {
-    const map = {};
-    values.filter(Boolean).forEach((v) => {
-      map[v] = (map[v] || 0) + 1;
-    });
-    return Object.entries(map).sort((a, b) => b[1] - a[1]);
-  };
-  const colorCounts = countBy(selectedItems.map((i) => i.color_family));
-  const aestheticCounts = countBy(
-    selectedItems.flatMap((i) => (Array.isArray(i.aesthetics) ? i.aesthetics : []))
-  );
-  const sharedColor = colorCounts[0]?.[1] >= 2 ? colorCounts[0][0] : "";
-  const sharedAes = aestheticCounts[0]?.[1] >= 2 ? aestheticCounts[0][0] : "";
-  if (sharedColor && sharedAes) return `${sharedColor} ${sharedAes} set`;
-  if (sharedColor) return `${sharedColor} matching set`;
-  if (sharedAes) return `${sharedAes} set`;
-  return `Set · ${selectedItems.length} pieces`;
-}
-
-const SET_TEXTURE_KEYWORDS = [
-  "tweed", "plaid", "tartan", "check", "checkered", "gingham", "houndstooth",
-  "pinstripe", "striped", "stripe", "floral", "paisley", "polka", "leopard",
-  "zebra", "camo", "velvet", "velour", "satin", "silk", "lace", "crochet",
-  "mesh", "sheer", "tulle", "sequin", "sequined", "sparkle", "metallic",
-  "leather", "suede", "corduroy", "denim", "chambray", "linen", "ribbed",
-  "knit", "quilted", "pleated", "ruched", "smocked", "embroidered", "beaded",
-  "brocade", "jacquard", "boucle", "bouclé", "shearling", "flannel", "wool",
-  "cashmere", "chiffon", "organza", "argyle", "herringbone", "paisley",
-];
-
-function makeSetPairKey(idA, idB) {
-  return [String(idA), String(idB)].sort().join("::");
-}
-
-function extractTextureKeywords(name) {
-  const words = String(name || "")
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean);
-  const found = new Set();
-  words.forEach((w) => {
-    if (SET_TEXTURE_KEYWORDS.includes(w)) found.add(w);
-  });
-  return found;
-}
-
-function scoreSetMatchPair(itemA, itemB, brandMap = {}, options = {}) {
-  if (!itemA || !itemB || !itemA.id || !itemB.id || itemA.id === itemB.id) return null;
-  if (!itemA.image_url || !itemB.image_url) return null;
-
-  const catA = (itemA.category || "").trim();
-  const catB = (itemB.category || "").trim();
-  // Avoid pairing identical categories like two tops or two shoes unless Jewelry/Miscellaneous
-  if (catA && catB && catA === catB && catA !== "Jewelry" && catA !== "Miscellaneous") {
-    return null;
-  }
-
-  let score = 0;
-  const reasons = [];
-
-  const kwA = extractTextureKeywords(itemA.name);
-  const kwB = extractTextureKeywords(itemB.name);
-  const sharedKw = Array.from(kwA).filter((k) => kwB.has(k));
-  if (sharedKw.length > 0) {
-    score += Math.min(6, sharedKw.length * 3);
-    const label = sharedKw.slice(0, 2).map((k) => k[0].toUpperCase() + k.slice(1)).join(" & ");
-    reasons.push(label);
-  }
-
-  const brandA = String(itemA.brand ?? brandMap[itemA.id] ?? "").trim().toLowerCase();
-  const brandB = String(itemB.brand ?? brandMap[itemB.id] ?? "").trim().toLowerCase();
-  const sharedBrand = Boolean(brandA && brandB && brandA === brandB);
-  if (sharedBrand) {
-    score += 3;
-    reasons.push(String(itemA.brand ?? brandMap[itemA.id]).trim());
-  }
-
-  const shadeA = String(itemA.color_name || "").trim().toLowerCase();
-  const shadeB = String(itemB.color_name || "").trim().toLowerCase();
-  const famA = String(itemA.color_family || "").trim().toLowerCase();
-  const famB = String(itemB.color_family || "").trim().toLowerCase();
-  const sharedShade = Boolean(shadeA && shadeB && shadeA === shadeB && shadeA !== famA);
-  const sharedColorFamily = Boolean(famA && famB && famA === famB);
-
-  if (sharedShade) {
-    score += 2;
-    reasons.push(itemA.color_name.trim());
-  }
-  if (sharedColorFamily) {
-    score += 2;
-    if (!sharedShade) reasons.push(itemA.color_family.trim());
-  }
-
-  const secA = new Set((itemA.secondary_colors || []).map((c) => String(c || "").toLowerCase()));
-  const secB = new Set((itemB.secondary_colors || []).map((c) => String(c || "").toLowerCase()));
-  const sharedSec = Array.from(secA).filter((c) => c && secB.has(c));
-  if (sharedSec.length > 0) score += Math.min(2, sharedSec.length);
-
-  const patternMap = options.patternMap || {};
-  const patA = String(itemA.pattern ?? patternMap[itemA.id] ?? "").trim();
-  const patB = String(itemB.pattern ?? patternMap[itemB.id] ?? "").trim();
-  const patALower = patA.toLowerCase();
-  const patBLower = patB.toLowerCase();
-  const sharedPattern = Boolean(
-    patALower &&
-      patBLower &&
-      patALower === patBLower &&
-      patALower !== "solid" &&
-      patALower !== "plain" &&
-      patALower !== "none"
-  );
-  if (sharedPattern) {
-    score += 3;
-    reasons.push(patA);
-  }
-
-  const storeA = String(itemA.source || "").trim().toLowerCase();
-  const storeB = String(itemB.source || "").trim().toLowerCase();
-  const sharedStore = Boolean(storeA && storeB && storeA === storeB);
-  if (sharedStore) score += 1;
-
-  const aesA = new Set((itemA.aesthetics || []).map((a) => String(a || "").trim().toLowerCase()).filter((a) => a && a !== "basics"));
-  const aesB = new Set((itemB.aesthetics || []).map((a) => String(a || "").trim().toLowerCase()).filter((a) => a && a !== "basics"));
-  const sharedAesCount = Array.from(aesA).filter((a) => aesB.has(a)).length;
-  if (sharedAesCount > 0) score += Math.min(2, sharedAesCount);
-
-  if (options.sameQueue && (sharedColorFamily || sharedKw.length > 0 || sharedBrand || sharedPattern)) {
-    score += 1;
-  }
-
-  const hasStrongCue =
-    sharedKw.length >= 1 ||
-    sharedPattern ||
-    sharedBrand ||
-    sharedShade ||
-    (sharedColorFamily && sharedAesCount >= 1 && sharedStore);
-
-  if (score < 4 || !hasStrongCue) return null;
-
-  return {
-    score,
-    reason: Array.from(new Set(reasons)).slice(0, 3).join(" · ") || "Similar palette",
-  };
-}
-
-function findSuggestedSetGroups(poolItems, setByItemId, brandMap, dismissedSet, maxGroups = 12, patternMap = {}) {
-  const candidates = poolItems.filter((item) => item && item.id && item.image_url && !setByItemId[item.id]);
-  const edges = [];
-  for (let i = 0; i < candidates.length; i++) {
-    for (let j = i + 1; j < candidates.length; j++) {
-      const a = candidates[i];
-      const b = candidates[j];
-      if (dismissedSet.has(makeSetPairKey(a.id, b.id))) continue;
-      const match = scoreSetMatchPair(a, b, brandMap, { patternMap });
-      if (match) {
-        edges.push({ a, b, score: match.score, reason: match.reason });
-      }
-    }
-  }
-  edges.sort((x, y) => y.score - x.score);
-
-  const used = new Set();
-  const groups = [];
-  for (const edge of edges) {
-    if (used.has(edge.a.id) && used.has(edge.b.id)) continue;
-    const members = [edge.a, edge.b];
-    const memberIds = new Set([edge.a.id, edge.b.id]);
-    // Optionally attach up to 1-2 extra strongly matching items (max 4 per suggestion)
-    for (const cand of candidates) {
-      if (members.length >= 4) break;
-      if (memberIds.has(cand.id) || used.has(cand.id)) continue;
-      const matchesAll = members.every((m) => {
-        if (dismissedSet.has(makeSetPairKey(m.id, cand.id))) return false;
-        return Boolean(scoreSetMatchPair(m, cand, brandMap, { patternMap }));
-      });
-      if (matchesAll) {
-        members.push(cand);
-        memberIds.add(cand.id);
-      }
-    }
-    const freshMembers = members.filter((m) => !used.has(m.id));
-    if (freshMembers.length < 2) continue;
-    freshMembers.forEach((m) => used.add(m.id));
-    const pairKeys = [];
-    for (let x = 0; x < freshMembers.length; x++) {
-      for (let y = x + 1; y < freshMembers.length; y++) {
-        pairKeys.push(makeSetPairKey(freshMembers[x].id, freshMembers[y].id));
-      }
-    }
-    const key = [...freshMembers.map((m) => m.id)].sort().join("|");
-    groups.push({
-      key,
-      name: suggestSetName(freshMembers),
-      reason: edge.reason,
-      score: edge.score,
-      items: freshMembers,
-      pairKeys,
-    });
-    if (groups.length >= maxGroups) break;
-  }
-  return groups;
-}
-
-function normalizeNameForMatch(raw) {
-  return (raw || "")
-    .toLowerCase()
-    .replace(/\(copy\)/gi, " ")
-    .replace(/\b(the|a|an)\b/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function buildBuyCue(pieceSpec) {
-  const catLabel = (pieceSpec?.category || "piece").toLowerCase();
-  const query = (pieceSpec?.query || "").trim();
-  if (query) return `Look for a ${query}`;
-  return `Look for a ${catLabel}`;
-}
-
-function matchDetectedPiecesToCloset(detectedPieces, aesthetics, closetItems) {
-  const groups = (detectedPieces || []).map((spec, idx) => {
-    const cat = spec.category || "Tops";
-    const pool = closetItems.filter((item) => item.category === cat);
-
-    const scored = pool
-      .map((item) => {
-        const aesOverlap = getAestheticOverlapScore(item.aesthetics, aesthetics);
-        const queryTokens = normalizeNameForMatch(spec.query || "")
-          .split(" ")
-          .filter((t) => t.length > 2);
-        const itemText = normalizeNameForMatch(`${item.name} ${item.color_name || ""}`);
-        const tokenHits = queryTokens.filter((t) => itemText.includes(t)).length;
-        const itemColors = getItemColorFamilies(item).map((c) => c.toLowerCase());
-        const targetColors = [
-          spec.colorFamily,
-          ...(Array.isArray(spec.secondaryColors) ? spec.secondaryColors : []),
-        ]
-          .filter(Boolean)
-          .map((c) => c.toLowerCase());
-        const colorOverlap = targetColors.some((tc) => itemColors.includes(tc)) ? 1 : 0;
-        const total = aesOverlap * 3 + tokenHits * 1.5 + colorOverlap;
-        return { item, aesOverlap, total };
-      })
-      .filter((entry) => entry.aesOverlap > 0)
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 5);
-
-    return {
-      key: `${cat}-${idx}`,
-      spec,
-      matches: scored.map((s) => s.item),
-      cue: scored.length === 0 ? buildBuyCue(spec) : null,
-    };
-  });
-
-  const precheckedIds = [];
-  groups.forEach((g) => {
-    if (g.matches[0]) precheckedIds.push(g.matches[0].id);
-  });
-
-  return { groups, precheckedIds };
-}
-
-const DUPLICATE_GARMENT_TERMS = new Set([
-  "blazer", "jacket", "coat", "trench", "puffer", "bomber", "vest", "cardigan",
-  "sweater", "pullover", "hoodie", "sweatshirt", "blouse", "shirt", "tee", "tank",
-  "camisole", "cami", "corset", "bustier", "bodysuit", "skirt", "skort", "shorts",
-  "pants", "trousers", "jeans", "leggings", "dress", "gown", "jumpsuit", "romper",
-  "bag", "tote", "clutch", "crossbody", "satchel", "backpack", "purse", "wallet",
-  "boot", "boots", "heel", "heels", "pump", "pumps", "flat", "flats", "loafer",
-  "loafers", "sneaker", "sneakers", "sandal", "sandals", "mule", "mules", "clog",
-  "clogs", "hat", "beret", "cap", "beanie", "scarf", "belt", "ring", "necklace",
-  "bracelet", "choker", "earring", "earrings", "hoop", "hoops", "sunglasses",
-]);
-
-const DUPLICATE_DETAIL_TERMS = new Set([
-  "plaid", "striped", "stripe", "floral", "polka", "leopard", "cheetah", "zebra",
-  "snake", "checkered", "gingham", "houndstooth", "argyle", "camo", "tie", "dye",
-  "sequin", "sequined", "beaded", "lace", "ruffle", "ruffled", "crochet", "mesh",
-  "velvet", "denim", "corduroy", "tweed", "satin", "silk", "linen", "suede",
-  "quilted", "ribbed", "cable", "pleated", "fringe", "studded", "embroidered",
-  "cropped", "maxi", "midi", "mini", "sleeveless", "halter", "strapless", "wrap",
-  "hooded", "sheer", "knit",
-]);
-
-function normalizeDuplicateToken(t) {
-  if (t.length > 3 && t.endsWith("s") && !["dress", "jeans", "shorts", "pants", "trousers", "boots", "heels", "flats", "loafers", "sneakers", "sandals", "mules", "clogs", "hoops", "earrings", "sunglasses"].includes(t)) {
-    return t.slice(0, -1);
-  }
-  return t;
-}
-
-function findDuplicateMatch(candidate, existingItems, savedQueueEntries = []) {
-  const normCandidate = normalizeNameForMatch(candidate.name);
-  if (!normCandidate) return null;
-  const tokensA = new Set(normCandidate.split(" ").filter((t) => t.length > 1).map(normalizeDuplicateToken));
-
-  const hasDistinguishingConflict = (setA, setB) => {
-    const garmentA = [...setA].filter((t) => DUPLICATE_GARMENT_TERMS.has(t));
-    const garmentB = [...setB].filter((t) => DUPLICATE_GARMENT_TERMS.has(t));
-    if (garmentA.length && garmentB.length && !garmentA.some((t) => setB.has(t))) {
-      return true;
-    }
-    const detailA = [...setA].filter((t) => DUPLICATE_DETAIL_TERMS.has(t));
-    const detailB = [...setB].filter((t) => DUPLICATE_DETAIL_TERMS.has(t));
-    const detailDiffA = detailA.filter((t) => !setB.has(t));
-    const detailDiffB = detailB.filter((t) => !setA.has(t));
-    if (detailDiffA.length > 0 || detailDiffB.length > 0) {
-      return true;
-    }
-    return false;
-  };
-
-  const checkPool = (pool, sourceLabel) => {
-    for (const entry of pool) {
-      const normOther = normalizeNameForMatch(entry.name);
-      if (!normOther) continue;
-      const sameCategory =
-        !candidate.category || !entry.category || candidate.category === entry.category;
-      if (normOther === normCandidate && sameCategory) {
-        return {
-          id: entry.id || null,
-          matchName: entry.name,
-          category: entry.category || "",
-          image_url: entry.image_url || "",
-          source: sourceLabel,
-          kind: "exact",
-        };
-      }
-      if (!sameCategory) continue;
-      const tokensB = new Set(normOther.split(" ").filter((t) => t.length > 1).map(normalizeDuplicateToken));
-      if (tokensA.size >= 2 && tokensB.size >= 2) {
-        if (hasDistinguishingConflict(tokensA, tokensB)) continue;
-        let overlap = 0;
-        tokensA.forEach((t) => {
-          if (tokensB.has(t)) overlap += 1;
-        });
-        const unionSize = tokensA.size + tokensB.size - overlap;
-        const jaccard = unionSize > 0 ? overlap / unionSize : 0;
-        const sameColor =
-          !candidate.color_family ||
-          !entry.color_family ||
-          candidate.color_family.toLowerCase() === entry.color_family.toLowerCase();
-        if (jaccard >= 0.85 && sameColor) {
-          return {
-            id: entry.id || null,
-            matchName: entry.name,
-            category: entry.category || "",
-            image_url: entry.image_url || "",
-            source: sourceLabel,
-            kind: "near",
-          };
-        }
-      }
-    }
-    return null;
-  };
-
-  return (
-    checkPool(savedQueueEntries, "this upload queue") ||
-    checkPool(existingItems, "your closet")
-  );
-}
-
-function toggleInArray(arr, value) {
-  return arr.includes(value) ? arr.filter((v) => v !== value) : [...arr, value];
-}
-
-function inferSeasons(canvasItems) {
-  if (!canvasItems.length) return [];
-  const text = canvasItems
-    .flatMap((i) => [
-      i.name,
-      i.category,
-      ...getItemColorFamilies(i),
-      i.color_name,
-      ...(Array.isArray(i.aesthetics) ? i.aesthetics : []),
-      ...(Array.isArray(i.occasions) ? i.occasions : []),
-    ])
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-
-  const scores = { Spring: 0, Summer: 0, Fall: 0, Winter: 0 };
-  if (/(coat|jacket|puffer|sweater|knit|wool|velvet|boots|tights|layer-friendly|scarf)/.test(text)) {
-    scores.Fall += 2;
-    scores.Winter += 2;
-  }
-  if (/(burgundy|brown|espresso|rust|terracotta|olive|plaid|suede|corduroy)/.test(text)) {
-    scores.Fall += 2;
-  }
-  if (/(pastel|floral|blush|pink|lavender|mint|butter|white|sage)/.test(text)) {
-    scores.Spring += 2;
-  }
-  if (/(tank|mini|shorts|sandal|linen|silk|satin|vacation|halter|strapless|sheer)/.test(text)) {
-    scores.Summer += 2;
-    scores.Spring += 1;
-  }
-  const maxScore = Math.max(...Object.values(scores));
-  if (maxScore === 0) return ["Spring", "Summer", "Fall"];
-  return Object.entries(scores)
-    .filter(([, s]) => s >= Math.max(1, maxScore - 1))
-    .map(([season]) => season);
-}
-
-function buildOutfitDescription(canvasItems) {
-  if (!canvasItems.length) return "";
-  const colors = Array.from(
-    new Set(canvasItems.flatMap((i) => [i.color_name || i.color_family, ...(i.secondary_colors || [])]).filter(Boolean))
-  ).slice(0, 3);
-  const categories = Array.from(
-    new Set(canvasItems.map((i) => i.category).filter(Boolean))
-  );
-
-  const pieceSummary =
-    categories.length <= 3
-      ? categories.map((c) => c.toLowerCase()).join(", ")
-      : `${canvasItems.length} layered pieces`;
-
-  const colorPart = colors.length ? ` in ${colors.join(" and ")}` : "";
-  return `${pieceSummary}${colorPart}.`.replace(/^./, (ch) => ch.toUpperCase());
-}
-
-const COLOR_FAMILY_LUMINANCE = {
-  White: 12,
-  Beige: 32,
-  Yellow: 48,
-  Pink: 62,
-  Orange: 74,
-  Gray: 84,
-  Blue: 96,
-  Green: 108,
-  Red: 120,
-  Purple: 132,
-  Metallic: 140,
-  Brown: 156,
-  Black: 185,
-};
-
-const SHADE_CUE_DELTAS = [
-  { terms: ["ice", "snow", "ivory", "cream", "chalk", "alabaster", "pearl", "milk"], delta: -24 },
-  { terms: ["pastel", "baby", "blush", "soft", "light", "pale", "powder", "butter", "lemon", "mint", "sky", "lilac", "lavender", "champagne", "sand", "oat", "linen"], delta: -14 },
-  { terms: ["dusty", "muted", "rose", "sage", "olive", "periwinkle", "mauve", "taupe", "camel", "tan", "khaki", "honey", "amber", "coral", "peach"], delta: -4 },
-  { terms: ["cobalt", "royal", "emerald", "kelly", "crimson", "scarlet", "ruby", "terracotta", "rust", "sapphire", "iris", "plum"], delta: 6 },
-  { terms: ["deep", "dark", "forest", "hunter", "navy", "midnight", "indigo", "wine", "burgundy", "maroon", "oxblood", "mahogany", "cocoa", "espresso", "mocha", "umber", "charcoal", "graphite", "obsidian", "onyx", "jet"], delta: 18 },
-];
-
-function getItemColorScore(item) {
-  const family = item?.color_family || "";
-  const base = COLOR_FAMILY_LUMINANCE[family] ?? 100;
-  const colorName = (item?.color_name || "").toLowerCase();
-  let delta = 0;
-  if (colorName) {
-    for (const group of SHADE_CUE_DELTAS) {
-      if (group.terms.some((term) => colorName.includes(term))) {
-        delta += group.delta;
-      }
-    }
-  }
-  return {
-    score: base + delta,
-    label: (item?.color_name || family || "").toLowerCase(),
-  };
-}
-
-const MAIN_APPAREL_CATEGORIES = new Set(["Dresses", "Jumpsuits", "Outerwear", "Tops", "Bottoms"]);
-
-function getOutfitColorMetric(linkedPieces) {
-  if (!linkedPieces || linkedPieces.length === 0) return null;
-  const apparelPieces = linkedPieces.filter((p) => MAIN_APPAREL_CATEGORIES.has(p.category));
-  const pool = apparelPieces.length > 0 ? apparelPieces : linkedPieces;
-  const bucketCounts = new Map();
-  pool.forEach((piece) => {
-    const metric = getItemColorScore(piece);
-    const bucketKey = `${Math.round(metric.score / 12)}:${metric.label}`;
-    const existing = bucketCounts.get(bucketKey);
-    if (existing) existing.count += 1;
-    else bucketCounts.set(bucketKey, { count: 1, ...metric });
-  });
-  return Array.from(bucketCounts.values()).sort((a, b) => {
-    if (b.count !== a.count) return b.count - a.count;
-    if (a.score !== b.score) return a.score - b.score;
-    return a.label.localeCompare(b.label);
-  })[0] || null;
-}
-
-const CITY_SUGGESTIONS = [
-  "Miami, Florida", "New York, New York", "Los Angeles, California", "Chicago, Illinois",
-  "London, United Kingdom", "Paris, France", "Tokyo, Japan", "Rome, Italy",
-];
-
-const INTENTIONAL_TILTS = [-9, 7, -4, 10, -6, 5, -11, 8, -3, 9];
-
-function hashString(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i += 1) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function getMoodboardLayout(category, index = 0, options = {}) {
-  const {
-    hasOuterwear = false,
-    preserveWidth = null,
-    tiltOffset = 0,
-    itemId = "",
-  } = options;
-  const stagger = index * 3.5;
-
-  const presets = hasOuterwear
-    ? {
-        Outerwear: { x: 28 + stagger, y: 44, width: 46, z: 16 },
-        Tops: { x: 64 + stagger, y: 31, width: 32, z: 24 },
-        Dresses: { x: 68 + stagger, y: 46, width: 34, z: 22 },
-        Jumpsuits: { x: 68 + stagger, y: 47, width: 34, z: 22 },
-        Bottoms: { x: 64 + stagger, y: 63, width: 33, z: 20 },
-        Glasses: { x: 30 + stagger, y: 12, width: 22, z: 40 },
-        Bags: { x: 74 + stagger, y: 66, width: 23, z: 34 },
-        Shoes: { x: 56 + stagger, y: 80, width: 24, z: 28 },
-        Earrings: { x: 70 + stagger, y: 14, width: 12, z: 42 },
-        Jewelry: { x: 24 + stagger, y: 26, width: 14, z: 40 },
-        Miscellaneous: { x: 76 + stagger, y: 36, width: 16, z: 38 },
-      }
-    : {
-        Outerwear: { x: 48 + stagger, y: 34, width: 44, z: 18 },
-        Tops: { x: 50 + stagger, y: 31, width: 34, z: 24 },
-        Dresses: { x: 50 + stagger, y: 46, width: 35, z: 22 },
-        Jumpsuits: { x: 50 + stagger, y: 47, width: 35, z: 22 },
-        Bottoms: { x: 50 + stagger, y: 63, width: 34, z: 20 },
-        Glasses: { x: 46 + stagger, y: 12, width: 22, z: 40 },
-        Bags: { x: 24 + stagger, y: 64, width: 23, z: 34 },
-        Shoes: { x: 66 + stagger, y: 80, width: 24, z: 28 },
-        Earrings: { x: 72 + stagger, y: 16, width: 12, z: 42 },
-        Jewelry: { x: 26 + stagger, y: 28, width: 14, z: 40 },
-        Miscellaneous: { x: 74 + stagger, y: 38, width: 16, z: 38 },
-      };
-
-  const base = presets[category] || { x: 50, y: 50, width: 28, z: 20 };
-  const idHash = itemId ? hashString(String(itemId)) % INTENTIONAL_TILTS.length : 0;
-  const rawTilt =
-    INTENTIONAL_TILTS[(index + idHash + tiltOffset) % INTENTIONAL_TILTS.length];
-  const tilt = index % 2 === 1 ? -Math.abs(rawTilt) : Math.abs(rawTilt);
-
-  return {
-    x: Math.min(82, Math.max(18, base.x)),
-    y: Math.min(85, Math.max(12, base.y)),
-    width: preserveWidth ?? base.width,
-    rotation: tilt,
-    z: base.z + index,
-  };
-}
-
-function HangerIcon({ className = "w-4 h-4" }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-    >
-      <path d="M12 6a2 2 0 1 0-2-2" />
-      <path d="M12 6v2.2L3.6 15a1.8 1.8 0 0 0 1.1 3.2h14.6a1.8 1.8 0 0 0 1.1-3.2L12 8.2" />
-    </svg>
-  );
-}
-
-function ColorDot({ hex, className = "w-2 h-2" }) {
-  if (!hex) return null;
-  return (
-    <span
-      className={`inline-block rounded-full shrink-0 ${className}`}
-      style={{ backgroundColor: hex }}
-      aria-hidden="true"
-    />
-  );
-}
-
-const PINKING_PATH =
-  "M3,3 L6,1.5 L9,3 L12,1.5 L15,3 L18,1.5 L21,3 L22.5,6 L21,9 L22.5,12 L21,15 L22.5,18 L21,21 L18,22.5 L15,21 L12,22.5 L9,21 L6,22.5 L3,21 L1.5,18 L3,15 L1.5,12 L3,9 L1.5,6 Z";
-
-function FabricSwatch({ shades, isMetallic = false, size = 22 }) {
-  if (!shades) return null;
-  const uid = isMetallic ? "metal" : "solid";
-  return (
-    <svg width={size + 12} height={size + 2} viewBox="0 0 38 26" className="shrink-0 overflow-visible" aria-hidden="true">
-      {isMetallic && (
-        <defs>
-          <linearGradient id={`grad-silver-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#f4f4f5" />
-            <stop offset="50%" stopColor="#a1a1aa" />
-            <stop offset="100%" stopColor="#52525b" />
-          </linearGradient>
-          <linearGradient id={`grad-gold-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#fef3c7" />
-            <stop offset="50%" stopColor="#eab308" />
-            <stop offset="100%" stopColor="#92400e" />
-          </linearGradient>
-          <linearGradient id={`grad-bronze-${uid}`} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#fed7aa" />
-            <stop offset="50%" stopColor="#b45309" />
-            <stop offset="100%" stopColor="#451a03" />
-          </linearGradient>
-        </defs>
-      )}
-      <g transform="translate(0, 2) rotate(-7 12 12) scale(0.86)">
-        <path d={PINKING_PATH} fill={isMetallic ? `url(#grad-silver-${uid})` : shades[0]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
-      </g>
-      <g transform="translate(6.5, 1) rotate(2 12 12) scale(0.88)">
-        <path d={PINKING_PATH} fill={isMetallic ? `url(#grad-gold-${uid})` : shades[1]} stroke="rgba(0,0,0,0.08)" strokeWidth="0.6" />
-      </g>
-      <g transform="translate(13, 2) rotate(8 12 12) scale(0.86)">
-        <path d={PINKING_PATH} fill={isMetallic ? `url(#grad-bronze-${uid})` : shades[2]} stroke="rgba(0,0,0,0.12)" strokeWidth="0.6" />
-      </g>
-    </svg>
-  );
-}
-
-function ActionIcon({
-  label,
-  onClick,
-  disabled = false,
-  tooltipPosition = "top",
-  className = "",
-  children,
-}) {
-  const posClass =
-    tooltipPosition === "bottom"
-      ? "top-full mt-1.5"
-      : "bottom-full mb-1.5";
-  return (
-    <div className="relative group/tip flex items-center justify-center">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={(e) => {
-          e.stopPropagation();
-          onClick?.(e);
-        }}
-        title={label}
-        aria-label={label}
-        className={`p-1.5 rounded-full transition disabled:opacity-40 ${className}`}
-      >
-        {children}
-      </button>
-      <span
-        className={`pointer-events-none opacity-0 group-hover/tip:opacity-100 group-focus-within/tip:opacity-100 transition-opacity absolute ${posClass} left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900 px-2 py-0.5 text-[10px] font-medium text-white shadow-sm z-50`}
-      >
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function GlassToolbarButton({ label, onClick, disabled = false, className = "", children }) {
-  return (
-    <div className="relative group/glass flex items-center justify-center">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={onClick}
-        aria-label={label}
-        className={`p-2 rounded-full border border-white/70 bg-white/70 text-stone-900 shadow-sm hover:bg-white hover:scale-105 disabled:opacity-40 transition ${className}`}
-      >
-        {children}
-      </button>
-      <span className="pointer-events-none opacity-0 group-hover/glass:opacity-100 transition-opacity absolute bottom-full mb-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-stone-900/95 px-2.5 py-1 text-[11px] font-medium text-white shadow-md z-50">
-        {label}
-      </span>
-    </div>
-  );
-}
-
-function CardCheckbox({ checked, onChange, label }) {
-  return (
-    <button
-      type="button"
-      role="checkbox"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={(e) => {
-        e.stopPropagation();
-        onChange();
-      }}
-      className={`h-5 w-5 rounded-md border flex items-center justify-center transition backdrop-blur-md shadow-sm ${
-        checked
-          ? "border-stone-900 bg-stone-900 text-white"
-          : "border-stone-300/90 bg-white/85 text-transparent hover:border-stone-600"
-      }`}
-    >
-      <Check className="w-3 h-3 stroke-[2.5]" />
-    </button>
-  );
-}
-
-const SORT_OPTIONS = [
-  { key: "recent", ascLabel: "Oldest → Newest", descLabel: "Newest → Oldest", defaultDir: "desc" },
-  { key: "alpha", ascLabel: "A → Z", descLabel: "Z → A", defaultDir: "asc" },
-  { key: "color", ascLabel: "Lightest → Darkest", descLabel: "Darkest → Lightest", defaultDir: "asc" },
-];
-
-function getSortLabel(sortBy, sortDir) {
-  const opt = SORT_OPTIONS.find((o) => o.key === sortBy) || SORT_OPTIONS[0];
-  return sortDir === "asc" ? opt.ascLabel : opt.descLabel;
-}
-
-function SortDropdown({ sortBy, sortDir, onSelectSort }) {
-  const [open, setOpen] = useState(false);
-  const currentLabel = getSortLabel(sortBy, sortDir);
-
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-400 transition"
-      >
-        <span className="text-stone-400">Sort:</span>
-        <span className="text-stone-900">{currentLabel}</span>
-        <ChevronDown className="w-3.5 h-3.5 text-stone-400" />
-      </button>
-
-      {open && (
-        <>
-          <div className="fixed inset-0 z-20" onClick={() => setOpen(false)} />
-          <div className="absolute right-0 z-30 mt-1.5 w-48 rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left">
-            {SORT_OPTIONS.map((opt) => {
-              const active = sortBy === opt.key;
-              const menuLabel = opt.defaultDir === "asc" ? opt.ascLabel : opt.descLabel;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => {
-                    onSelectSort(opt.key);
-                    setOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                    active ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"
-                  }`}
-                >
-                  <span>{menuLabel}</span>
-                  {active &&
-                    (sortDir === "asc" ? (
-                      <ArrowUp className="w-3.5 h-3.5 shrink-0" />
-                    ) : (
-                      <ArrowDown className="w-3.5 h-3.5 shrink-0" />
-                    ))}
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-const CATEGORIES = [
-  { name: "Tops", emoji: "👕" },
-  { name: "Bottoms", emoji: "👖" },
-  { name: "Dresses", emoji: "👗" },
-  { name: "Jumpsuits", emoji: "🩱" },
-  { name: "Outerwear", emoji: "🧥" },
-  { name: "Shoes", emoji: "👟" },
-  { name: "Bags", emoji: "👜" },
-  { name: "Glasses", emoji: "🕶️" },
-  { name: "Earrings", emoji: "👂🏾" },
-  { name: "Jewelry", emoji: "💍" },
-  { name: "Miscellaneous", emoji: "🧣" },
-];
-
-const MULTI_SUGGEST_CATEGORIES = new Set(["Jewelry", "Miscellaneous"]);
-
-const COLOR_FAMILY_DATA = [
-  { name: "White", shades: ["#ffffff", "#f5f5f4", "#e7e5e4"] },
-  { name: "Beige", shades: ["#fffdf5", "#e8d8be", "#c2a87e"] },
-  { name: "Pink", shades: ["#fbcfe8", "#ec4899", "#9d174d"] },
-  { name: "Red", shades: ["#fca5a5", "#dc2626", "#7f1d1d"] },
-  { name: "Orange", shades: ["#fdba74", "#ea580c", "#9a3412"] },
-  { name: "Yellow", shades: ["#fef08a", "#eab308", "#a16207"] },
-  { name: "Green", shades: ["#86efac", "#16a34a", "#14532d"] },
-  { name: "Blue", shades: ["#93c5fd", "#3b82f6", "#1e3a8a"] },
-  { name: "Purple", shades: ["#d8b4fe", "#9333ea", "#4c1d95"] },
-  { name: "Brown", shades: ["#d6a985", "#92400e", "#3b1f14"] },
-  { name: "Gray", shades: ["#e4e4e7", "#a1a1aa", "#52525b"] },
-  { name: "Black", shades: ["#52525b", "#27272a", "#09090b"] },
-  { name: "Metallic", shades: ["#d4d4d8", "#eab308", "#b45309"], isMetallic: true },
-];
-
-const UNDERTONE_OPTIONS = [
-  { label: "Cool", hex: "#38bdf8" },
-  { label: "Warm", hex: BRAND_COLORS.warmAlert },
-  { label: "Neutral", hex: "#a8a29e" },
-];
-
-const ITEM_STATUS_OPTIONS = [
-  { label: "Owned", emoji: "✅", hex: BRAND_COLORS.owned },
-  { label: "Purchased", emoji: "🛍️", hex: BRAND_COLORS.purchased },
-  { label: "Wishlist", emoji: "💜", hex: BRAND_COLORS.wishlist },
-];
-
-const OUTFIT_STATUS_OPTIONS = [
-  { label: "Completed", hex: BRAND_COLORS.owned },
-  { label: "In progress", hex: BRAND_COLORS.purchased },
-  { label: "On hold", hex: BRAND_COLORS.warmAlert },
-];
-
-const SEASON_OPTIONS = [
-  { label: "Spring", emoji: "🌸" },
-  { label: "Summer", emoji: "☀️" },
-  { label: "Fall", emoji: "🍂" },
-  { label: "Winter", emoji: "❄️" },
-];
-
-const OCCASION_OPTIONS = [
-  "Casual",
-  "Dressy",
-  "Night out",
-  "Office",
-  "Vacation",
-  "Errands",
-];
-const PRACTICALITY_OPTIONS = [
-  "Comfy",
-  "All day",
-  "Layer-friendly",
-  "Travel-friendly",
-  "Compact-carry",
-];
-const ALL_OCCASION_AND_PRACTICALITY_TAGS = [...OCCASION_OPTIONS, ...PRACTICALITY_OPTIONS];
-
-const EXTRA_SUGGESTION_CATEGORIES = ["Earrings", "Jewelry", "Miscellaneous", "Outerwear"];
-
-const WORDPLAY_TITLE_POOLS = {
-  ballet: ["On Pointe", "At the Barre", "Plié State"],
-  vintage: ["Off the Cuff", "In Good Company", "Past Tense"],
-  evening: ["After Hours", "Golden Hour", "Velvet Rope"],
-  general: ["In Good Company", "Off the Cuff", "Main Character"],
-};
-
-function pickWordplayTitles(canvasItems, aesthetics = []) {
-  const hay = [...aesthetics, ...canvasItems.flatMap((i) => i.aesthetics || [])]
-    .join(" ")
-    .toLowerCase();
-  if (/ballet|barre|pointe/.test(hay)) return WORDPLAY_TITLE_POOLS.ballet;
-  if (/19|wwii|edward|vintage|heritage|paperboy|egypt/.test(hay)) return WORDPLAY_TITLE_POOLS.vintage;
-  if (/evening|night|goth|sleaze/.test(hay)) return WORDPLAY_TITLE_POOLS.evening;
-  return WORDPLAY_TITLE_POOLS.general;
-}
-
-const EMPTY_PIECE = {
-  name: "",
-  category: "",
-  status: "",
-  color_family: "",
-  secondary_colors: [],
-  color_name: "",
-  pattern: "",
-  undertone: "",
-  source: "",
-  brand: "",
-  is_thrifted: false,
-  is_diy: false,
-  aesthetics: [],
-  occasions: [],
-  image_url: "",
-};
-
-const STICKER_FILTER =
-  "drop-shadow(1.5px 0 0 #fff) drop-shadow(-1.5px 0 0 #fff) drop-shadow(0 1.5px 0 #fff) drop-shadow(0 -1.5px 0 #fff) drop-shadow(0 6px 14px rgba(24,24,27,0.18))";
-
-async function exportOutfitCanvasPng({
-  canvasItems,
-  layouts,
-  canvasBgUrl,
-  canvasBgTone,
-  stickerOutline,
-  fileName = "styled-look.png",
-}) {
-  const width = 1200;
-  const height = 1500;
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return { ok: false, reason: "Canvas unavailable" };
-
-  const toneHex =
-    canvasBgTone === "white"
-      ? "#ffffff"
-      : canvasBgTone === "charcoal"
-      ? "#292524"
-      : "#f6f1ea";
-  ctx.fillStyle = toneHex;
-  ctx.fillRect(0, 0, width, height);
-
-  const loadImg = (src) =>
-    new Promise((resolve) => {
-      if (!src) return resolve(null);
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => resolve(img);
-      img.onerror = () => resolve(null);
-      img.src = src;
-    });
-
-  if (canvasBgUrl) {
-    const bgImg = await loadImg(canvasBgUrl);
-    if (bgImg) {
-      const scale = Math.max(width / bgImg.width, height / bgImg.height);
-      const dw = bgImg.width * scale;
-      const dh = bgImg.height * scale;
-      ctx.drawImage(bgImg, (width - dw) / 2, (height - dh) / 2, dw, dh);
-    }
-  }
-
-  const ordered = [...canvasItems].sort(
-    (a, b) => (layouts[a.id]?.z || 20) - (layouts[b.id]?.z || 20)
-  );
-
-  for (const item of ordered) {
-    if (!item.image_url) continue;
-    const img = await loadImg(item.image_url);
-    if (!img) continue;
-    const pos = layouts[item.id] || { x: 50, y: 50, width: 28, rotation: 0 };
-    const drawW = (pos.width / 100) * width;
-    const drawH = drawW * (img.naturalHeight / Math.max(1, img.naturalWidth));
-
-    ctx.save();
-    ctx.translate((pos.x / 100) * width, (pos.y / 100) * height);
-    ctx.rotate(((pos.rotation || 0) * Math.PI) / 180);
-    if (stickerOutline) {
-      ctx.shadowColor = "#ffffff";
-      ctx.shadowBlur = 0;
-      ctx.shadowOffsetX = 0;
-      ctx.shadowOffsetY = 0;
-      for (const [ox, oy] of [
-        [-4, 0],
-        [4, 0],
-        [0, -4],
-        [0, 4],
-      ]) {
-        ctx.drawImage(img, -drawW / 2 + ox, -drawH / 2 + oy, drawW, drawH);
-      }
-      ctx.shadowColor = "rgba(24,24,27,0.18)";
-      ctx.shadowBlur = 24;
-      ctx.shadowOffsetY = 12;
-    }
-    ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-    ctx.restore();
-  }
-
-  try {
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!blob) return { ok: false, reason: "Could not encode PNG." };
-
-    const isMobile =
-      typeof navigator !== "undefined" &&
-      (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-        (navigator.maxTouchPoints > 1 && window.innerWidth < 1024));
-
-    const file = new File([blob], fileName, { type: "image/png" });
-    if (
-      isMobile &&
-      typeof navigator.share === "function" &&
-      typeof navigator.canShare === "function" &&
-      navigator.canShare({ files: [file] })
-    ) {
-      try {
-        await navigator.share({ files: [file], title: fileName });
-        return { ok: true, destination: "Ready to save to Photos" };
-      } catch (err) {
-        if (err?.name === "AbortError") return { ok: true, destination: "" };
-      }
-    }
-
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.download = fileName;
-    link.href = url;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    return { ok: true, destination: "Saved to Downloads" };
-  } catch {
-    return {
-      ok: false,
-      reason: "Some images blocked browser export (CORS). Try Inspo check or re-uploading via ImageKit.",
-    };
-  }
-}
-
-function buildInsightSnapshot(activeItems, allOutfits) {
-  const categoryCounts = {};
-  const aestheticCounts = {};
-
-  activeItems.forEach((item) => {
-    if (item.category) categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1;
-    (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((a) => {
-      aestheticCounts[a] = (aestheticCounts[a] || 0) + 1;
-    });
-  });
-
-  return {
-    id: `ins-${Date.now()}`,
-    createdAt: new Date().toISOString(),
-    pieceCount: activeItems.length,
-    outfitCount: allOutfits.length,
-    topCategories: Object.entries(categoryCounts).sort((a, b) => b[1] - a[1]).slice(0, 5),
-    topAesthetics: Object.entries(aestheticCounts).sort((a, b) => b[1] - a[1]).slice(0, 6),
-  };
-}
-
-function validateAndBuildItemPayload(form) {
-  if (!form.image_url?.trim()) {
-    return { error: "Please upload a photo or paste a photo URL before saving" };
-  }
-  if (!form.name?.trim() || !form.category || !form.status || !form.color_family) {
-    return { error: "Please fill out Name, Category, Status and Primary color" };
-  }
-
-  const secondaryColors = (Array.isArray(form.secondary_colors) ? form.secondary_colors : [])
-    .filter((c) => c && c !== form.color_family)
-    .slice(0, MAX_SECONDARY_COLORS);
-
-  return {
-    payload: {
-      name: form.name.trim(),
-      category: form.category,
-      status: form.status,
-      color_family: form.color_family,
-      secondary_colors: secondaryColors,
-      color_name: form.color_name?.trim() || form.color_family,
-      undertone: form.undertone || null,
-      source: (form.source || "").trim() || null,
-      is_thrifted: Boolean(form.is_thrifted),
-      is_diy: Boolean(form.is_diy),
-      aesthetics: form.aesthetics,
-      occasions: (form.occasions || []).map(normalizePracticalityTag),
-      image_url: form.image_url.trim(),
-      metadata_version: 2,
-    },
-  };
-}
-const CANONICAL_AESTHETICS = [
-  "Ancient Egypt",
-  "1910s",
-  "Edwardian",
-  "Victorian",
-  "1920s",
-  "1930s",
-  "1940s",
-  "WWII",
-  "1950s",
-  "1960s",
-  "1970s",
-  "1980s",
-  "1990s",
-  "2000s",
-  "Heritage",
-  "Vintage",
-  "Modern vintage",
-  "Vintage preppy",
-  "Retro",
-  "Retro sporty",
-  "Mod",
-  "Utility",
-  "Utilitarian",
-  "Gorpcore",
-  "Granola",
-  "Paperboy",
-  "Indie",
-  "Indie sleaze",
-  "Whimsigoth",
-  "Y2K",
-  "Cyber Y2K",
-  "Moto",
-  "Balletcore",
-  "Boho",
-  "Boho chic",
-  "Coastal",
-  "Coastal cowgirl",
-  "Coquette",
-  "Cottagecore",
-  "Fairycore",
-  "Dark academia",
-  "Light academia",
-  "Librarian",
-  "Ivy league",
-  "Classic",
-  "Tailored",
-  "Menswear",
-  "Quiet luxury",
-  "Old money",
-  "Old Hollywood",
-  "Corporate core",
-  "Office siren",
-  "French girl",
-  "Parisian",
-  "Mediterranean",
-  "Tomato girl",
-  "Nautical",
-  "Resort",
-  "Eclectic",
-  "Maximalist",
-  "Artsy",
-  "Playful",
-  "Editorial",
-  "Glam",
-  "Clubwear",
-  "Rave",
-  "Mob wife",
-  "Minimalist",
-  "Edgy minimalist",
-  "Normcore",
-  "Clean girl",
-  "Modest",
-  "Tomboy",
-  "Grunge",
-  "Soft grunge",
-  "Preppy",
-  "Preppy heritage",
-  "Punk",
-  "Rocker",
-  "Rocker chic",
-  "Rockabilly",
-  "Pin-up",
-  "Goth",
-  "Dark romantic",
-  "Dark feminine",
-  "Romantic",
-  "Soft romantic",
-  "Soft girl",
-  "Downtown girl",
-  "Subversive basics",
-  "Sporty",
-  "Streetwear",
-  "Western",
-  "Western boho",
-  "Equestrian",
-  "Steampunk",
-  "Avant-garde",
-  "Basics",
-];
-
-const AESTHETIC_ALIAS_MAP = {
-  workwear: "Utility",
-  newsboy: "Paperboy",
-  biker: "Moto",
-  barre: "Balletcore",
-  basic: "Basics",
-  egyptian: "Ancient Egypt",
-  "mid-century": "Retro",
-  "mid century": "Retro",
-  "quiet lux": "Quiet luxury",
-  corpcore: "Corporate core",
-  "old money aesthetic": "Old money",
-};
-
-const PATTERN_OPTIONS = [
-  "Abstract",
-  "Animal print",
-  "Argyle",
-  "Camo",
-  "Checkered",
-  "Cheetah",
-  "Colorblock",
-  "Croc",
-  "Floral",
-  "Geometric",
-  "Gingham",
-  "Herringbone",
-  "Houndstooth",
-  "Leopard",
-  "Marble",
-  "Paisley",
-  "Pinstripe",
-  "Plaid",
-  "Polka dot",
-  "Snakeskin",
-  "Solid",
-  "Striped",
-  "Tartan",
-  "Tie-dye",
-  "Tortoiseshell",
-  "Zebra",
-];
-
-const SHADE_SUGGESTIONS_BY_FAMILY = {
-  Orange: ["Apricot", "Burnt orange", "Coral", "Peach", "Rust", "Tangerine", "Terracotta"],
-  Purple: ["Aubergine", "Lavender", "Lilac", "Mauve", "Mulberry", "Plum", "Violet"],
-  Brown: [
-    "Ash brown",
-    "Bark",
-    "Bittersweet",
-    "Caramel",
-    "Chestnut",
-    "Chocolate",
-    "Cinnamon",
-    "Cocoa",
-    "Cognac",
-    "Dark roast",
-    "Driftwood",
-    "Espresso",
-    "Hazelnut",
-    "Mahogany",
-    "Mocha",
-    "Mushroom",
-    "Pecan",
-    "Sable",
-    "Saddle brown",
-    "Suede tan",
-    "Taupe",
-    "Toffee",
-    "Umber",
-    "Walnut",
-  ],
-  Red: ["Brick", "Burgundy", "Cherry", "Crimson", "Garnet", "Oxblood", "Wine"],
-  Blue: ["Cerulean", "Cobalt", "Denim", "Navy", "Powder blue", "Slate blue", "Steel blue", "Teal"],
-  Green: ["Avocado", "Chartreuse", "Emerald", "Eucalyptus", "Forest", "Moss", "Olive", "Pine", "Sage"],
-  Pink: ["Blush", "Bubblegum", "Dusty rose", "Hot pink", "Magenta", "Rose"],
-  Beige: ["Biscuit", "Camel", "Champagne", "Cream", "Ecru", "Honey", "Ivory", "Oatmeal", "Sand", "Stone"],
-  Gray: ["Ash", "Charcoal", "Dove gray", "Graphite", "Greige", "Heather gray", "Pewter", "Slate gray", "Warm gray"],
-  Black: ["Charcoal black", "Jet black", "Matte black", "Onyx", "Washed black"],
-  White: ["Alabaster", "Chalk", "Crisp white", "Off-white", "Snow"],
-  Yellow: ["Butter", "Canary", "Lemon", "Mustard", "Ochre", "Saffron"],
-  Metallic: ["Antique brass", "Bronze", "Chrome", "Gold", "Pewter", "Rose gold", "Silver"],
-};
-
-function TagTypeahead({
-  value,
-  onChange,
-  onSelect,
-  options = [],
-  aliases = {},
-  placeholder = "",
-  allowCustom = true,
-  customLabel = "Use",
-  inputClassName = "w-full rounded-lg border px-3 py-2 text-sm",
-}) {
-  const [open, setOpen] = useState(false);
-  const trimmed = (value || "").trim();
-  const lower = trimmed.toLowerCase();
-
-  const aliasTarget = useMemo(() => {
-    if (!lower) return "";
-    if (aliases[lower]) return aliases[lower];
-    const hit = Object.entries(aliases).find(([k]) => lower.includes(k));
-    return hit ? hit[1] : "";
-  }, [lower, aliases]);
-
-  const filtered = useMemo(() => {
-    const seen = new Set();
-    const unique = [];
-    options.forEach((raw) => {
-      const clean = String(raw || "").trim();
-      if (!clean) return;
-      const key = clean.toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      unique.push(clean);
-    });
-    unique.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
-    if (!lower) return unique;
-    const starts = unique.filter((o) => o.toLowerCase().startsWith(lower));
-    const includes = unique.filter(
-      (o) => !o.toLowerCase().startsWith(lower) && o.toLowerCase().includes(lower)
-    );
-    return [...starts, ...includes];
-  }, [options, lower]);
-
-  const exactMatch = filtered.some((o) => o.toLowerCase() === lower);
-
-  const commit = (val) => {
-    const clean = (val || "").trim();
-    if (!clean) return;
-    onSelect(clean);
-    setOpen(false);
-  };
-
-  return (
-    <div className="relative">
-      <input
-        type="text"
-        value={value}
-        placeholder={placeholder}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setTimeout(() => setOpen(false), 140)}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setOpen(true);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit(aliasTarget || filtered[0] || value);
-          } else if (e.key === "Escape") {
-            setOpen(false);
-          }
-        }}
-        className={inputClassName}
-      />
-
-      {open && (trimmed || filtered.length > 0) && (
-        <div className="absolute z-30 mt-1 w-full rounded-xl border border-stone-200 bg-white p-1 shadow-lg text-left max-h-60 overflow-y-auto">
-          {aliasTarget && !exactMatch && (
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                commit(aliasTarget);
-              }}
-              className="w-full flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-950 hover:bg-amber-100"
-            >
-              <span>
-                Standardize to <strong>{aliasTarget}</strong>
-              </span>
-              <span className="text-[11px] text-amber-700">Suggested</span>
-            </button>
-          )}
-
-          {filtered.map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                commit(opt);
-              }}
-              className="w-full text-left rounded-lg px-3 py-1.5 text-xs text-stone-800 hover:bg-stone-100"
-            >
-              {opt}
-            </button>
-          ))}
-
-          {allowCustom && trimmed && !exactMatch && (
-            <button
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                commit(trimmed);
-              }}
-              className="w-full text-left rounded-lg px-3 py-1.5 text-xs font-medium text-stone-600 border-t border-stone-100 mt-1 pt-2 hover:bg-stone-50"
-            >
-              {customLabel} &ldquo;{trimmed}&rdquo;
-            </button>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-const ROLLING_ANALYSIS_WINDOW = 3;
-const MAX_CORRECTION_EVENTS = 40;
-
-function extractAiSnapshot(data) {
-  if (!data || typeof data !== "object") return null;
-  return {
-    category: data.category || "",
-    color_family: data.color_family || "",
-    color_name: data.color_name || "",
-    undertone: data.undertone || "",
-    aesthetics: Array.isArray(data.aesthetics) ? data.aesthetics.filter(Boolean) : [],
-    occasions: Array.isArray(data.occasions) ? data.occasions.filter(Boolean).map(normalizePracticalityTag) : [],
-  };
-}
-
-function normalizeCorrectionMemory(raw) {
-  if (!raw || typeof raw !== "object" || !Array.isArray(raw.events)) return { events: [] };
-  return { events: raw.events.slice(0, MAX_CORRECTION_EVENTS) };
-}
-
-function computeCorrectionEvent(aiOriginal, savedForm) {
-  if (!aiOriginal || !savedForm) return null;
-  const event = { ts: new Date().toISOString() };
-  let changed = false;
-
-  if (aiOriginal.category && savedForm.category && aiOriginal.category !== savedForm.category) {
-    event.categorySwap = { from: aiOriginal.category, to: savedForm.category };
-    changed = true;
-  }
-  if (aiOriginal.color_family && savedForm.color_family && aiOriginal.color_family !== savedForm.color_family) {
-    event.colorSwap = { from: aiOriginal.color_family, to: savedForm.color_family };
-    changed = true;
-  }
-  if (aiOriginal.undertone && savedForm.undertone && aiOriginal.undertone !== savedForm.undertone) {
-    event.undertoneSwap = { from: aiOriginal.undertone, to: savedForm.undertone };
-    changed = true;
-  }
-
-  const aiAes = new Set((aiOriginal.aesthetics || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean));
-  const savedAesList = (savedForm.aesthetics || []).map((t) => String(t).trim()).filter(Boolean);
-  const savedAesLower = new Set(savedAesList.map((t) => t.toLowerCase()));
-  const aesRemoved = (aiOriginal.aesthetics || [])
-    .map((t) => String(t).trim())
-    .filter((t) => t && !savedAesLower.has(t.toLowerCase()));
-  const aesAdded = savedAesList.filter((t) => !aiAes.has(t.toLowerCase()));
-  if (aesRemoved.length) {
-    event.aestheticsRemoved = aesRemoved;
-    changed = true;
-  }
-  if (aesAdded.length) {
-    event.aestheticsAdded = aesAdded;
-    changed = true;
-  }
-
-  const aiOcc = new Set((aiOriginal.occasions || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean));
-  const savedOccList = (savedForm.occasions || []).map((t) => String(t).trim()).filter(Boolean);
-  const savedOccLower = new Set(savedOccList.map((t) => t.toLowerCase()));
-  const occRemoved = (aiOriginal.occasions || [])
-    .map((t) => String(t).trim())
-    .filter((t) => t && !savedOccLower.has(t.toLowerCase()));
-  const occAdded = savedOccList.filter((t) => !aiOcc.has(t.toLowerCase()));
-  if (occRemoved.length) {
-    event.occasionsRemoved = occRemoved;
-    changed = true;
-  }
-  if (occAdded.length) {
-    event.occasionsAdded = occAdded;
-    changed = true;
-  }
-
-  return changed ? event : null;
-}
-
-function summarizeCorrectionMemory(memory) {
-  const events = Array.isArray(memory?.events) ? memory.events : [];
-  if (!events.length) return null;
-
-  const tallySwap = (getter) => {
-    const map = new Map();
-    events.forEach((ev) => {
-      const s = getter(ev);
-      if (!s?.from || !s?.to) return;
-      const key = `${s.from}|||${s.to}`;
-      const existing = map.get(key);
-      map.set(key, { from: s.from, to: s.to, count: (existing?.count || 0) + 1 });
-    });
-    return Array.from(map.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5);
-  };
-
-  const tallyTags = (getter) => {
-    const map = new Map();
-    events.forEach((ev) => {
-      (getter(ev) || []).forEach((raw) => {
-        const tag = String(raw || "").trim();
-        if (!tag) return;
-        const key = tag.toLowerCase();
-        const existing = map.get(key);
-        map.set(key, { tag: existing?.tag || tag, count: (existing?.count || 0) + 1 });
-      });
-    });
-    return Array.from(map.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 6);
-  };
-
-  return {
-    categorySwaps: tallySwap((ev) => ev.categorySwap),
-    colorSwaps: tallySwap((ev) => ev.colorSwap),
-    undertoneSwaps: tallySwap((ev) => ev.undertoneSwap),
-    aestheticsRemoved: tallyTags((ev) => ev.aestheticsRemoved),
-    aestheticsAdded: tallyTags((ev) => ev.aestheticsAdded),
-    occasionsRemoved: tallyTags((ev) => ev.occasionsRemoved),
-    occasionsAdded: tallyTags((ev) => ev.occasionsAdded),
-  };
-}
-
-function dedupeCaseInsensitive(list) {
-  const seen = new Set();
-  const out = [];
-  list.forEach((raw) => {
-    const clean = String(raw || "").trim();
-    if (!clean) return;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    out.push(clean);
-  });
-  return out;
-}
-
-function usePersistedState(storageKey, fallbackValue, validate) {
-  const [state, setState] = useState(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (!raw) return fallbackValue;
-      const parsed = JSON.parse(raw);
-      return validate ? validate(parsed) : parsed;
-    } catch {
-      return fallbackValue;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
-    } catch {}
-  }, [storageKey, state]);
-  return [state, setState];
-}
-
-function buildSyncedSetFields(payload, form) {
-  return {
-    aesthetics: payload.aesthetics,
-    occasions: payload.occasions,
-    color_family: payload.color_family,
-    secondary_colors: payload.secondary_colors,
-    color_name: payload.color_name,
-    pattern: form?.pattern || "",
-    undertone: payload.undertone,
-    source: payload.source,
-    brand: form?.brand || "",
-  };
-}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
@@ -2232,6 +205,18 @@ export default function App() {
   useEffect(() => {
     dismissedSetPairsRef.current = dismissedSetPairs;
   }, [dismissedSetPairs]);
+  const [pairingFeedback, setPairingFeedback] = usePersistedState(
+    "ffat_pairing_taste",
+    { liked: [], dismissed: [] },
+    (parsed) => ({
+      liked: Array.isArray(parsed?.liked) ? parsed.liked : [],
+      dismissed: Array.isArray(parsed?.dismissed) ? parsed.dismissed : [],
+    })
+  );
+  const pairingFeedbackRef = useRef({ liked: [], dismissed: [] });
+  useEffect(() => {
+    pairingFeedbackRef.current = pairingFeedback;
+  }, [pairingFeedback]);
   const [showSetSuggestionsDrawer, setShowSetSuggestionsDrawer] = useState(false);
   const [renamingSetId, setRenamingSetId] = useState(null);
   const [renameSetDraft, setRenameSetDraft] = useState("");
@@ -2384,11 +369,15 @@ export default function App() {
     setSessionPatternTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 30));
   }, []);
 
+  const nativeItemColumnsRef = useRef({ brand: false, pattern: false, set_id: false });
+  const addToCanvasRef = useRef(null);
+  const restoreItemsRef = useRef(null);
+
   const saveItemMetaBatch = useCallback(
     (entries, valueKey, ref, setter, stateKey) => {
       if (!Array.isArray(entries) || entries.length === 0) return;
       const next = { ...(ref.current || {}) };
-      let changed = false;
+      const changedEntries = [];
       entries.forEach((entry) => {
         const id = entry?.id;
         if (!id) return;
@@ -2396,17 +385,22 @@ export default function App() {
         if (clean) {
           if (next[id] !== clean) {
             next[id] = clean;
-            changed = true;
+            changedEntries.push({ id, value: clean });
           }
         } else if (Object.prototype.hasOwnProperty.call(next, id)) {
           delete next[id];
-          changed = true;
+          changedEntries.push({ id, value: null });
         }
       });
-      if (!changed) return;
+      if (changedEntries.length === 0) return;
       ref.current = next;
       setter(next);
       syncAppState(stateKey, next);
+      if (nativeItemColumnsRef.current?.[valueKey]) {
+        changedEntries.forEach(({ id, value }) => {
+          supabase.from("items").update({ [valueKey]: value }).eq("id", id).then(() => {}, () => {});
+        });
+      }
     },
     [syncAppState]
   );
@@ -2462,6 +456,25 @@ export default function App() {
     [syncAppState, setDismissedSetPairs]
   );
 
+  const recordPairingFeedback = useCallback(
+    (itemA, itemB, kind) => {
+      if (!itemA?.id || !itemB?.id || itemA.id === itemB.id) return;
+      const key = makeSetPairKey(itemA.id, itemB.id);
+      const curr = pairingFeedbackRef.current || { liked: [], dismissed: [] };
+      const nextLiked = kind === "like"
+        ? Array.from(new Set([key, ...(curr.liked || [])])).slice(0, 300)
+        : (curr.liked || []).filter((k) => k !== key);
+      const nextDismissed = kind === "dismiss"
+        ? Array.from(new Set([key, ...(curr.dismissed || [])])).slice(0, 300)
+        : (curr.dismissed || []).filter((k) => k !== key);
+      const next = { liked: nextLiked, dismissed: nextDismissed };
+      pairingFeedbackRef.current = next;
+      setPairingFeedback(next);
+      syncAppState("pairing_taste_memory", next);
+    },
+    [syncAppState, setPairingFeedback]
+  );
+
   const syncSetMemberTags = useCallback(
     async (memberIds, explicitTags = null) => {
       const uniqueIds = Array.from(new Set((memberIds || []).filter(Boolean)));
@@ -2506,7 +519,9 @@ export default function App() {
       const existingEntry = Object.values(currentSets).find((group) =>
         (group?.itemIds || []).some((id) => uniqueIds.includes(id))
       );
+      let activeSetId = null;
       if (existingEntry) {
+        activeSetId = existingEntry.id;
         const mergedIds = Array.from(new Set([...(existingEntry.itemIds || []), ...uniqueIds]));
         const mergedSet = new Set(mergedIds);
         Object.keys(currentSets).forEach((otherId) => {
@@ -2519,6 +534,7 @@ export default function App() {
         allMemberIds = mergedIds;
       } else {
         const setId = `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        activeSetId = setId;
         const memberObjects = items.filter((i) => uniqueIds.includes(i.id));
         const name = preferredName?.trim() || suggestSetName(memberObjects);
         currentSets[setId] = { id: setId, name, itemIds: uniqueIds };
@@ -2526,6 +542,9 @@ export default function App() {
       itemSetsRef.current = currentSets;
       setItemSets(currentSets);
       syncAppState("item_sets", currentSets);
+      if (nativeItemColumnsRef.current?.set_id && activeSetId) {
+        supabase.from("items").update({ set_id: activeSetId }).in("id", allMemberIds).then(() => {}, () => {});
+      }
       syncSetMemberTags(allMemberIds, explicitTags);
       return currentSets;
     },
@@ -2560,10 +579,14 @@ export default function App() {
       const currentSets = { ...(itemSetsRef.current || {}) };
       if (!currentSets[setId]) return;
       const removedName = currentSets[setId].name || "Set";
+      const removedIds = Array.isArray(currentSets[setId].itemIds) ? currentSets[setId].itemIds : [];
       delete currentSets[setId];
       itemSetsRef.current = currentSets;
       setItemSets(currentSets);
       syncAppState("item_sets", currentSets);
+      if (nativeItemColumnsRef.current?.set_id && removedIds.length > 0) {
+        supabase.from("items").update({ set_id: null }).in("id", removedIds).then(() => {}, () => {});
+      }
       if (renamingSetId === setId) {
         setRenamingSetId(null);
         setRenameSetDraft("");
@@ -2934,6 +957,29 @@ export default function App() {
         const loadedOutfits = outfitsData || [];
         await pruneExpiredSoftDeletes(loadedItems, loadedOutfits);
 
+        const sampleItem = loadedItems[0] || null;
+        const nativeCols = sampleItem
+          ? {
+              brand: Object.prototype.hasOwnProperty.call(sampleItem, "brand"),
+              pattern: Object.prototype.hasOwnProperty.call(sampleItem, "pattern"),
+              set_id: Object.prototype.hasOwnProperty.call(sampleItem, "set_id"),
+            }
+          : { brand: false, pattern: false, set_id: false };
+        nativeItemColumnsRef.current = nativeCols;
+
+        const nativeBrands = {};
+        const nativePatterns = {};
+        if (nativeCols.brand) {
+          loadedItems.forEach((it) => {
+            if (it.brand && String(it.brand).trim()) nativeBrands[it.id] = String(it.brand).trim();
+          });
+        }
+        if (nativeCols.pattern) {
+          loadedItems.forEach((it) => {
+            if (it.pattern && String(it.pattern).trim()) nativePatterns[it.id] = String(it.pattern).trim();
+          });
+        }
+
         setItems(loadedItems);
         if (loadedItems.some((i) => typeof i.is_favorite === "boolean")) {
           setFavoriteIds(loadedItems.filter((i) => i.is_favorite).map((i) => i.id));
@@ -2952,27 +998,40 @@ export default function App() {
               "item_brands",
               "item_patterns",
               "dismissed_set_pairs",
+              "pairing_taste_memory",
               "style_insights_history",
               "trend_cards",
               "weekly_trend_feed",
               "ai_correction_memory",
             ]);
+          let mergedBrands = { ...nativeBrands };
+          let mergedPatterns = { ...nativePatterns };
+          let sawBrandsRow = false;
+          let sawPatternsRow = false;
           (stateRows || []).forEach((row) => {
             if (row.key === "item_sets" && row.value && typeof row.value === "object") {
               itemSetsRef.current = row.value;
               setItemSets(row.value);
             }
             if (row.key === "item_brands" && row.value && typeof row.value === "object") {
-              itemBrandsRef.current = row.value;
-              setItemBrands(row.value);
+              sawBrandsRow = true;
+              mergedBrands = nativeCols.brand ? { ...row.value, ...nativeBrands } : row.value;
             }
             if (row.key === "item_patterns" && row.value && typeof row.value === "object") {
-              itemPatternsRef.current = row.value;
-              setItemPatterns(row.value);
+              sawPatternsRow = true;
+              mergedPatterns = nativeCols.pattern ? { ...row.value, ...nativePatterns } : row.value;
             }
             if (row.key === "dismissed_set_pairs" && Array.isArray(row.value)) {
               dismissedSetPairsRef.current = row.value;
               setDismissedSetPairs(row.value);
+            }
+            if (row.key === "pairing_taste_memory" && row.value && typeof row.value === "object") {
+              const normalized = {
+                liked: Array.isArray(row.value.liked) ? row.value.liked : [],
+                dismissed: Array.isArray(row.value.dismissed) ? row.value.dismissed : [],
+              };
+              pairingFeedbackRef.current = normalized;
+              setPairingFeedback(normalized);
             }
             if (row.key === "style_insights_history" && Array.isArray(row.value)) setInsightHistory(row.value);
             if (row.key === "trend_cards" && Array.isArray(row.value)) setCustomTrendCards(row.value);
@@ -2986,6 +1045,14 @@ export default function App() {
               setCorrectionMemory(normalized);
             }
           });
+          if (sawBrandsRow || nativeCols.brand) {
+            itemBrandsRef.current = mergedBrands;
+            setItemBrands(mergedBrands);
+          }
+          if (sawPatternsRow || nativeCols.pattern) {
+            itemPatternsRef.current = mergedPatterns;
+            setItemPatterns(mergedPatterns);
+          }
         } catch {}
 
         const { data: tripsData, error: tripsErr } = await supabase
@@ -4348,7 +2415,7 @@ export default function App() {
     if (!currentEntry) return;
 
     setFormError("");
-    const { error: validationError } = validateAndBuildItemPayload(itemForm);
+    const { error: validationError } = validateAndBuildItemPayload(itemForm, nativeItemColumnsRef.current);
     if (validationError) {
       setFormError(validationError);
       return;
@@ -4361,7 +2428,7 @@ export default function App() {
         const committedUrl = await commitPendingPhotoEdits();
         formToSave = { ...itemForm, image_url: committedUrl };
       }
-      const { payload: finalPayload } = validateAndBuildItemPayload(formToSave);
+      const { payload: finalPayload } = validateAndBuildItemPayload(formToSave, nativeItemColumnsRef.current);
       const existingId = currentEntry.savedItemId || null;
       const { data, error } = existingId
         ? await supabase.from("items").update(finalPayload).eq("id", existingId).select().single()
@@ -4581,7 +2648,7 @@ export default function App() {
         const entry = snapshot[i];
         // Skip untouched already-saved items; always upsert unsaved valid items and the active item if valid.
         if (entry.status === "saved" && i !== queueIndex) continue;
-        const { error: validationError } = validateAndBuildItemPayload(entry.form);
+        const { error: validationError } = validateAndBuildItemPayload(entry.form, nativeItemColumnsRef.current);
         if (validationError) continue; // Drop incomplete items per handoff spec
 
         let entryForm = entry.form;
@@ -4595,7 +2662,7 @@ export default function App() {
           const uploadedUrl = await uploadToImageKit(file);
           entryForm = { ...entryForm, image_url: uploadedUrl };
         }
-        const { payload } = validateAndBuildItemPayload(entryForm);
+        const { payload } = validateAndBuildItemPayload(entryForm, nativeItemColumnsRef.current);
 
         const existingId = entry.savedItemId || null;
         const { data, error } = existingId
@@ -4673,7 +2740,7 @@ export default function App() {
 
   const saveCurrentItemRecord = async ({ stayOpen = false } = {}) => {
     setFormError("");
-    const { error: validationError } = validateAndBuildItemPayload(itemForm);
+    const { error: validationError } = validateAndBuildItemPayload(itemForm, nativeItemColumnsRef.current);
     if (validationError) {
       setFormError(validationError);
       return false;
@@ -4686,7 +2753,7 @@ export default function App() {
         const committedUrl = await commitPendingPhotoEdits();
         formToSave = { ...itemForm, image_url: committedUrl };
       }
-      const { payload: finalPayload } = validateAndBuildItemPayload(formToSave);
+      const { payload: finalPayload } = validateAndBuildItemPayload(formToSave, nativeItemColumnsRef.current);
 
       if (editingItemId) {
         const { data, error } = await supabase
@@ -5103,8 +3170,10 @@ export default function App() {
     return Array.from(set);
   }, [outfits, isOutfitDeleted]);
 
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const filteredAndSortedItems = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = deferredSearchQuery.trim().toLowerCase();
     const filtered = activeClosetPool.filter((item) => {
       if (favoritesOnly && !favoriteSet.has(item.id)) return false;
       const groupSet = setByItemId[item.id];
@@ -5140,7 +3209,21 @@ export default function App() {
       }
       return ((a.created_at ? new Date(a.created_at).getTime() : 0) - (b.created_at ? new Date(b.created_at).getTime() : 0)) * dir;
     });
-  }, [activeClosetPool, favoritesOnly, favoriteSet, setsOnly, setByItemId, categoryFilters, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, searchQuery, closetSortBy, closetSortDir, itemBrands, itemPatterns]);
+  }, [activeClosetPool, favoritesOnly, favoriteSet, setsOnly, setByItemId, categoryFilters, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, deferredSearchQuery, closetSortBy, closetSortDir, itemBrands, itemPatterns]);
+
+  const handleToggleSelectItem = useCallback((itemId) => {
+    setSelectedItemIds((prev) => toggleInArray(prev, itemId));
+  }, []);
+
+  const handleQuickAddItemToLook = useCallback((item) => {
+    addToCanvasRef.current?.(item);
+    setActiveTab("outfits");
+    setOutfitView("style");
+  }, []);
+
+  const handleRestoreSingleItem = useCallback((item) => {
+    restoreItemsRef.current?.([item]);
+  }, []);
 
   useEffect(() => setVisibleCount(INFINITE_SCROLL_STEP), [searchQuery, categoryFilters, setsOnly, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, favoritesOnly, archivedOnly, deletedItemsOnly, closetSortBy, closetSortDir, activeTab]);
   const visibleClosetItems = useMemo(() => filteredAndSortedItems.slice(0, visibleCount), [filteredAndSortedItems, visibleCount]);
@@ -5159,15 +3242,55 @@ export default function App() {
     return Array.from(byId.values());
   }, [setsOnly, filteredAndSortedItems, setByItemId]);
 
+  const pairingTasteProfile = useMemo(() => {
+    const byId = {};
+    items.forEach((it) => {
+      if (it?.id) byId[it.id] = it;
+    });
+    return buildPairingTasteProfile(outfits, byId, pairingFeedback, itemPatterns);
+  }, [outfits, items, pairingFeedback, itemPatterns]);
+
+  const detailPairsWellWith = useMemo(() => {
+    if (!detailItem) return [];
+    const pool = items.filter((it) => !isItemDeleted(it) && !archivedSet.has(it.id));
+    return findPairsWellWithItems(detailItem, pool, {
+      maxResults: 6,
+      setByItemId,
+      brandMap: itemBrands,
+      patternMap: itemPatterns,
+      tasteProfile: pairingTasteProfile,
+    });
+  }, [detailItem, items, isItemDeleted, archivedSet, setByItemId, itemBrands, itemPatterns, pairingTasteProfile]);
+
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
-    if (!el || activeTab !== "closet" || isAddingPiece || visibleCount >= filteredAndSortedItems.length) return;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries[0]?.isIntersecting) setVisibleCount((prev) => Math.min(filteredAndSortedItems.length, prev + INFINITE_SCROLL_STEP));
-    }, { rootMargin: "320px" });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [activeTab, isAddingPiece, visibleCount, filteredAndSortedItems.length]);
+    if (loading || activeTab !== "closet" || isAddingPiece || visibleCount >= filteredAndSortedItems.length) return;
+    const loadNextBatch = () => {
+      setVisibleCount((prev) => Math.min(filteredAndSortedItems.length, prev + INFINITE_SCROLL_STEP));
+    };
+    const observer = el
+      ? new IntersectionObserver((entries) => {
+          if (entries[0]?.isIntersecting) loadNextBatch();
+        }, { rootMargin: "900px" })
+      : null;
+    if (observer && el) observer.observe(el);
+
+    let rafId = 0;
+    const handleScroll = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 900;
+        if (nearBottom) loadNextBatch();
+      });
+    };
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("scroll", handleScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [loading, activeTab, isAddingPiece, visibleCount, filteredAndSortedItems.length]);
 
   const filteredDrawerItems = useMemo(() => {
     const q = drawerSearch.trim().toLowerCase();
@@ -5300,6 +3423,11 @@ export default function App() {
     if (!canvasSeasons.length) setCanvasSeasons(inferSeasons(nextItems));
     pushHistory(nextItems, nextLayouts);
   };
+
+  useEffect(() => {
+    addToCanvasRef.current = addToCanvas;
+    restoreItemsRef.current = restoreItems;
+  });
 
   const handleAddSetToLook = (setItems) => {
     const validPieces = (setItems || []).filter(Boolean);
@@ -5869,13 +3997,38 @@ export default function App() {
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <button type="button" onClick={() => toggleClosetTopFilter("favorites")} className={`rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
-                  <button type="button" onClick={() => toggleClosetTopFilter("sets")} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50"}`}>
+                  <button
+                    type="button"
+                    onClick={() => toggleClosetTopFilter("favorites")}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200 text-stone-700 hover:border-stone-300"}`}
+                  >
+                    <Heart className={`w-3 h-3 ${favoritesOnly ? "fill-current" : ""}`} />
+                    <span>Favorites</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleClosetTopFilter("sets")}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200 text-stone-700 hover:border-stone-300"}`}
+                  >
                     <Link2 className="w-3 h-3" />
                     <span>Sets</span>
                   </button>
-                  <button type="button" onClick={() => toggleClosetTopFilter("archived")} className={`rounded-full px-2.5 py-1 text-xs border ${archivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
-                  <button type="button" onClick={() => toggleClosetTopFilter("deleted")} className={`rounded-full px-2.5 py-1 text-xs border ${deletedItemsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
+                  <button
+                    type="button"
+                    onClick={() => toggleClosetTopFilter("archived")}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${archivedOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200 text-stone-700 hover:border-stone-300"}`}
+                  >
+                    <Archive className="w-3 h-3" />
+                    <span>Archived</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleClosetTopFilter("deleted")}
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${deletedItemsOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200 text-stone-700 hover:border-stone-300"}`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Deleted</span>
+                  </button>
                 </div>
 
                 <div>
@@ -5930,7 +4083,10 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
                     {OCCASION_OPTIONS.map((tag) => (
-                      <button key={tag} onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${occasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
+                      <button key={tag} onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${occasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
+                        {TAG_EMOJI_MAP[tag] && <span>{TAG_EMOJI_MAP[tag]}</span>}
+                        <span>{tag}</span>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -5939,7 +4095,10 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Practicality</p>
                   <div className="flex flex-wrap gap-1.5">
                     {PRACTICALITY_OPTIONS.map((tag) => (
-                      <button key={tag} onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${occasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
+                      <button key={tag} onClick={() => setOccasionFilters((prev) => toggleInArray(prev, tag))} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${occasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
+                        {TAG_EMOJI_MAP[tag] && <span>{TAG_EMOJI_MAP[tag]}</span>}
+                        <span>{tag}</span>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -5962,19 +4121,19 @@ export default function App() {
                         </span>
                       )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowSetSuggestionsDrawer(true)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 hover:border-stone-300 transition"
-                    >
-                      <Link2 className="w-3.5 h-3.5" />
-                      <span>Suggested sets</span>
-                      {suggestedSetGroups.length > 0 && (
+                    {suggestedSetGroups.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSetSuggestionsDrawer(true)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 hover:border-stone-300 transition"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>Suggested sets</span>
                         <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-full bg-stone-900 px-1 text-[10px] font-semibold text-white tabular-nums">
                           {suggestedSetGroups.length}
                         </span>
-                      )}
-                    </button>
+                      </button>
+                    )}
                     <div className="inline-flex rounded-full border border-stone-200 bg-white p-0.5">
                       <button type="button" onClick={() => setGridCols(3)} className={`p-1.5 rounded-full ${gridCols === 3 ? "bg-stone-900 text-white" : "text-stone-500"}`}><Columns3 className="w-3.5 h-3.5" /></button>
                       <button type="button" onClick={() => setGridCols(5)} className={`p-1.5 rounded-full ${gridCols === 5 ? "bg-stone-900 text-white" : "text-stone-500"}`}><LayoutGrid className="w-3.5 h-3.5" /></button>
@@ -5987,84 +4146,26 @@ export default function App() {
                   <div className="rounded-2xl border bg-white p-10 text-center text-sm text-stone-500">Loading your closet</div>
                 ) : (
                   (() => {
-                    const renderClosetCard = (item) => {
-                      const isChecked = selectedItemSet.has(item.id);
-                      const isFav = favoriteSet.has(item.id);
-                      const isDeleted = isItemDeleted(item);
-                      const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
-                      const groupSet = setByItemId[item.id];
-                      return (
-                        <div
-                          key={item.id}
-                          onClick={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
-                          className={`rounded-2xl border bg-white p-3 shadow-sm text-left flex flex-col min-w-0 cursor-pointer transition ${
-                            isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200 hover:border-stone-300"
-                          }`}
-                        >
-                          <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
-                            <div className="absolute top-2.5 left-2.5 z-10">
-                              <CardCheckbox
-                                checked={isChecked}
-                                label={`Select ${item.name}`}
-                                onChange={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
-                              />
-                            </div>
-                            {groupSet && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  jumpToSet(groupSet.id);
-                                }}
-                                title={groupSet.name || "View set"}
-                                aria-label={`Part of set: ${groupSet.name || "Set"}`}
-                                className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white/90 px-2 py-0.5 text-[10.5px] font-medium text-stone-700 shadow-xs backdrop-blur-sm hover:border-stone-400 hover:text-stone-900 transition"
-                              >
-                                <Link2 className="w-3 h-3 shrink-0" />
-                                <span className="tabular-nums">{(groupSet.itemIds || []).length}</span>
-                              </button>
-                            )}
-                            <img src={item.image_url} alt={item.name} className="h-full w-full object-contain pointer-events-none" />
-                          </div>
-                          <div className="flex items-center gap-1 mt-2.5 overflow-x-auto no-scrollbar min-h-[24px]">
-                            {aes.map((a) => (
-                              <span key={a} className="shrink-0 whitespace-nowrap text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">{a}</span>
-                            ))}
-                          </div>
-                          <div className="mt-2 flex items-center gap-1.5 text-xs text-stone-500">
-                            <ColorDot hex={ITEM_STATUS_HEX[item.status] || BRAND_COLORS.owned} />
-                            <span>{item.status || "Owned"}</span>
-                            {outfitCountByItemId[item.id] > 0 && <span>· {outfitCountByItemId[item.id]} outfits</span>}
-                          </div>
-                          <div className="mt-auto pt-3 space-y-2">
-                            {isDeleted ? (
-                              <button
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); restoreItems([item]); }}
-                                className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white"
-                              >
-                                Restore piece
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); addToCanvas(item); setActiveTab("outfits"); setOutfitView("style"); }}
-                                className="w-full rounded-lg py-1.5 text-xs font-medium bg-stone-900 text-white hover:bg-stone-700"
-                              >
-                                + Add to look
-                              </button>
-                            )}
-                            <div className="flex items-center justify-between px-0.5">
-                              <ActionIcon label="Delete" onClick={() => handleDeleteItem(item)} className="text-stone-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></ActionIcon>
-                              <ActionIcon label="Archive" onClick={() => toggleArchive(item)} className="text-stone-400 hover:text-stone-900"><Archive className="w-3.5 h-3.5" /></ActionIcon>
-                              <ActionIcon label="Favorite" onClick={() => toggleFavorite(item.id)} className={isFav ? "text-rose-500" : "text-stone-400"}><Heart className={`w-3.5 h-3.5 ${isFav ? "fill-rose-500" : ""}`} /></ActionIcon>
-                              <ActionIcon label="Details" onClick={() => setDetailItem(item)} className="text-stone-400 hover:text-stone-900"><Eye className="w-3.5 h-3.5" /></ActionIcon>
-                              <ActionIcon label="Edit" onClick={() => openEditPieceView(item)} className="text-stone-400 hover:text-stone-900"><Pencil className="w-3.5 h-3.5" /></ActionIcon>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    };
+                    const renderClosetCard = (item) => (
+                      <ClosetCard
+                        key={item.id}
+                        item={item}
+                        isChecked={selectedItemSet.has(item.id)}
+                        isFav={favoriteSet.has(item.id)}
+                        isDeleted={isItemDeleted(item)}
+                        groupSet={setByItemId[item.id]}
+                        outfitCount={outfitCountByItemId[item.id] || 0}
+                        onToggleSelect={handleToggleSelectItem}
+                        onJumpToSet={jumpToSet}
+                        onRestore={handleRestoreSingleItem}
+                        onAddToLook={handleQuickAddItemToLook}
+                        onDelete={handleDeleteItem}
+                        onToggleArchive={toggleArchive}
+                        onToggleFavorite={toggleFavorite}
+                        onOpenDetails={setDetailItem}
+                        onOpenEdit={openEditPieceView}
+                      />
+                    );
 
                     if (setsOnly) {
                       if (groupedClosetSets.length === 0) {
@@ -6196,16 +4297,7 @@ export default function App() {
                           {visibleClosetItems.map(renderClosetCard)}
                         </div>
                         {visibleCount < filteredAndSortedItems.length && (
-                          <div className="mt-6 flex flex-col items-center gap-2">
-                            <div ref={loadMoreSentinelRef} className="h-4 w-full" />
-                            <button
-                              type="button"
-                              onClick={() => setVisibleCount(filteredAndSortedItems.length)}
-                              className="rounded-full border border-stone-300 bg-white px-4 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
-                            >
-                              Show all ({filteredAndSortedItems.length - visibleCount} more)
-                            </button>
-                          </div>
+                          <div ref={loadMoreSentinelRef} className="mt-4 h-1 w-full" aria-hidden="true" />
                         )}
                       </>
                     );
@@ -6750,7 +4842,10 @@ export default function App() {
                       <label className="block text-xs font-medium text-stone-600 mb-1.5">Occasion</label>
                       <div className="flex flex-wrap gap-1.5">
                         {OCCASION_OPTIONS.map((tag) => (
-                          <button key={tag} type="button" onClick={() => toggleItemOccasion(tag)} className={`rounded-full px-2.5 py-1 text-xs border ${itemForm.occasions.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 text-stone-600"}`}>{tag}</button>
+                          <button key={tag} type="button" onClick={() => toggleItemOccasion(tag)} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${itemForm.occasions.includes(tag) ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200 text-stone-600"}`}>
+                            {TAG_EMOJI_MAP[tag] && <span>{TAG_EMOJI_MAP[tag]}</span>}
+                            <span>{tag}</span>
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -6758,7 +4853,10 @@ export default function App() {
                       <label className="block text-xs font-medium text-stone-600 mb-1.5">Practicality</label>
                       <div className="flex flex-wrap gap-1.5">
                         {PRACTICALITY_OPTIONS.map((tag) => (
-                          <button key={tag} type="button" onClick={() => toggleItemOccasion(tag)} className={`rounded-full px-2.5 py-1 text-xs border ${itemForm.occasions.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 text-stone-600"}`}>{tag}</button>
+                          <button key={tag} type="button" onClick={() => toggleItemOccasion(tag)} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${itemForm.occasions.includes(tag) ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 border-stone-200 text-stone-600"}`}>
+                            {TAG_EMOJI_MAP[tag] && <span>{TAG_EMOJI_MAP[tag]}</span>}
+                            <span>{tag}</span>
+                          </button>
                         ))}
                       </div>
                     </div>
@@ -7177,7 +5275,10 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Occasion</p>
                   <div className="flex flex-wrap gap-1.5">
                     {OCCASION_OPTIONS.map((tag) => (
-                      <button key={tag} onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${outfitOccasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
+                      <button key={tag} onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${outfitOccasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
+                        {TAG_EMOJI_MAP[tag] && <span>{TAG_EMOJI_MAP[tag]}</span>}
+                        <span>{tag}</span>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -7186,7 +5287,10 @@ export default function App() {
                   <p className="text-xs font-medium text-stone-700 mb-1.5">Practicality</p>
                   <div className="flex flex-wrap gap-1.5">
                     {PRACTICALITY_OPTIONS.map((tag) => (
-                      <button key={tag} onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))} className={`rounded-full px-2.5 py-1 text-xs ${outfitOccasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>{tag}</button>
+                      <button key={tag} onClick={() => setOutfitOccasionFilters((prev) => toggleInArray(prev, tag))} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs ${outfitOccasionFilters.includes(tag) ? "bg-stone-900 text-white" : "bg-stone-50 border border-stone-200 text-stone-600"}`}>
+                        {TAG_EMOJI_MAP[tag] && <span>{TAG_EMOJI_MAP[tag]}</span>}
+                        <span>{tag}</span>
+                      </button>
                     ))}
                   </div>
                 </div>
@@ -8123,518 +6227,69 @@ export default function App() {
       )}
 
       {/* SUGGESTED SETS SLIDE-OVER DRAWER */}
-      {showSetSuggestionsDrawer && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[1px]"
-          onClick={() => setShowSetSuggestionsDrawer(false)}
-        >
-          <aside
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md h-full bg-white shadow-2xl flex flex-col"
-          >
-            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-stone-200">
-              <div>
-                <h3 className="text-base font-semibold text-stone-900">Suggested sets</h3>
-                <p className="text-xs text-stone-500">
-                  Select matching pieces to link them together, or dismiss pairs permanently.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowSetSuggestionsDrawer(false)}
-                aria-label="Close suggested sets"
-                className="rounded-full p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {suggestedSetGroups.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-stone-200 bg-stone-50 p-8 text-center space-y-1.5">
-                  <Link2 className="w-6 h-6 mx-auto text-stone-300" />
-                  <p className="text-sm font-medium text-stone-700">No suggested sets right now</p>
-                  <p className="text-xs text-stone-500">
-                    When unlinked pieces share prints, fabrics, brands, or shades, they'll show up here.
-                  </p>
-                </div>
-              ) : (
-                suggestedSetGroups.map((group) => {
-                  const selectedIds = setDrawerSelectionMap[group.key] ?? group.items.map((i) => i.id);
-                  const aiResult = setDrawerAiResults[group.key];
-                  const isChecking = checkingDrawerGroupKey === group.key;
-                  return (
-                    <div
-                      key={group.key}
-                      className="rounded-2xl border border-stone-200 bg-white p-3.5 space-y-3 shadow-xs"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-stone-900 truncate">{group.name}</p>
-                          <p className="text-[11px] text-stone-500 truncate">{group.reason}</p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleCheckDrawerGroup(group)}
-                          disabled={Boolean(checkingDrawerGroupKey)}
-                          className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-45 shrink-0"
-                        >
-                          <Sparkles className={`w-3 h-3 ${isChecking ? "animate-pulse" : ""}`} />
-                          {isChecking ? "Checking…" : "Check photos"}
-                        </button>
-                      </div>
-
-                      {aiResult && !aiResult.error && (
-                        <p
-                          className={`text-[11px] rounded-lg px-2.5 py-1.5 ${
-                            aiResult.verified
-                              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                              : "bg-stone-50 text-stone-600 border border-stone-200"
-                          }`}
-                        >
-                          {aiResult.verified
-                            ? `Visual match: ${aiResult.reason || "Looks like a coordinated set"}`
-                            : `Unlikely set match${aiResult.reason ? ` — ${aiResult.reason}` : ""}`}
-                        </p>
-                      )}
-                      {aiResult?.error && (
-                        <p className="text-[11px] text-amber-700">{aiResult.error}</p>
-                      )}
-
-                      <div className="grid grid-cols-3 gap-2">
-                        {group.items.map((item) => {
-                          const isSelected = selectedIds.includes(item.id);
-                          return (
-                            <button
-                              key={item.id}
-                              type="button"
-                              onClick={() =>
-                                setSetDrawerSelectionMap((prev) => {
-                                  const curr = prev[group.key] ?? group.items.map((i) => i.id);
-                                  const next = curr.includes(item.id)
-                                    ? curr.filter((id) => id !== item.id)
-                                    : [...curr, item.id];
-                                  return { ...prev, [group.key]: next };
-                                })
-                              }
-                              className={`relative rounded-xl border p-1.5 text-left transition ${
-                                isSelected
-                                  ? "border-stone-900 ring-1 ring-stone-900 bg-white"
-                                  : "border-stone-200 bg-stone-50 opacity-55 hover:opacity-85"
-                              }`}
-                            >
-                              <div className="relative h-20 w-full rounded-lg bg-stone-50 flex items-center justify-center overflow-hidden mb-1">
-                                <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
-                                {isSelected && (
-                                  <span
-                                    className="absolute bottom-1 right-1 h-4 w-4 rounded-full flex items-center justify-center text-white shadow-xs"
-                                    style={{ backgroundColor: BRAND_COLORS.owned }}
-                                  >
-                                    <Check className="w-2.5 h-2.5" />
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-[10px] font-medium text-stone-800 leading-tight line-clamp-1">
-                                {item.name}
-                              </p>
-                              <p className="text-[9px] text-stone-500 leading-tight">{item.category}</p>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="flex items-center justify-end gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            dismissSetPairs(group.pairKeys);
-                            setSetDrawerSelectionMap((prev) => {
-                              const next = { ...prev };
-                              delete next[group.key];
-                              return next;
-                            });
-                          }}
-                          className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50"
-                        >
-                          Dismiss
-                        </button>
-                        <button
-                          type="button"
-                          disabled={selectedIds.length < 2}
-                          onClick={() => {
-                            const selectedObjs = group.items.filter((i) => selectedIds.includes(i.id));
-                            linkItemsIntoSet(selectedIds, suggestSetName(selectedObjs));
-                            setSetDrawerSelectionMap((prev) => {
-                              const next = { ...prev };
-                              delete next[group.key];
-                              return next;
-                            });
-                            setExportToast(`Linked ${selectedIds.length} pieces as set`);
-                          }}
-                          className="rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
-                        >
-                          Link as set
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
+      <SuggestedSetsDrawer
+        open={showSetSuggestionsDrawer}
+        onClose={() => setShowSetSuggestionsDrawer(false)}
+        suggestedSetGroups={suggestedSetGroups}
+        setDrawerSelectionMap={setDrawerSelectionMap}
+        setSetDrawerSelectionMap={setSetDrawerSelectionMap}
+        setDrawerAiResults={setDrawerAiResults}
+        checkingDrawerGroupKey={checkingDrawerGroupKey}
+        onCheckDrawerGroup={handleCheckDrawerGroup}
+        onDismissPairs={dismissSetPairs}
+        onLinkItems={linkItemsIntoSet}
+        onToast={setExportToast}
+      />
 
       {/* NEEDS DETAILS AUDIT DRAWER */}
-      {showAuditDrawer && (
-        <div
-          className="fixed inset-0 z-50 flex justify-end bg-black/35"
-          onClick={() => setShowAuditDrawer(false)}
-        >
-          <aside
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md h-full bg-white shadow-2xl flex flex-col text-left"
-          >
-            <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200">
-              <div>
-                <h3 className="text-base font-semibold text-stone-900">Needs details</h3>
-                <p className="text-xs text-stone-500">
-                  Scanned locally — fill blanks manually or use AI per piece.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAuditDrawer(false)}
-                className="rounded-full p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="px-5 py-3 border-b border-stone-100 flex flex-wrap gap-1.5">
-              {[
-                { key: "all", label: "All", count: auditItems.length },
-                { key: "pattern", label: "Pattern", count: auditItems.filter((e) => e.missing.includes("pattern")).length },
-                { key: "undertone", label: "Undertone", count: auditItems.filter((e) => e.missing.includes("undertone")).length },
-                { key: "color_name", label: "Color name", count: auditItems.filter((e) => e.missing.includes("color_name")).length },
-                { key: "brand", label: "Brand", count: auditItems.filter((e) => e.missing.includes("brand")).length },
-                { key: "source", label: "Store", count: auditItems.filter((e) => e.missing.includes("source")).length },
-                { key: "tags", label: "Review tags", count: auditItems.filter((e) => e.flaggedTags.length > 0).length },
-              ].map((pill) => {
-                const active = auditFilter === pill.key;
-                return (
-                  <button
-                    key={pill.key}
-                    type="button"
-                    onClick={() => setAuditFilter(pill.key)}
-                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium border transition ${
-                      active
-                        ? "bg-stone-900 text-white border-stone-900"
-                        : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-300"
-                    }`}
-                  >
-                    {pill.label} ({pill.count})
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
-              {filteredAuditItems.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-stone-200 p-8 text-center text-xs text-stone-500">
-                  Nothing needs review in this filter right now.
-                </div>
-              ) : (
-                filteredAuditItems.map((entry) => {
-                  const { item, missing, flaggedTags } = entry;
-                  const visualMissing = missing.filter((f) => ["pattern", "undertone", "color_name"].includes(f));
-                  const isFilling = fillingAuditItemId === item.id;
-                  const draftKey = (f) => `${item.id}:${f}`;
-                  const itemErr = auditItemErrors[item.id];
-                  return (
-                    <div key={item.id} className="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5">
-                      <div className="flex items-start gap-2.5">
-                        <div className="h-14 w-14 shrink-0 rounded-lg bg-stone-50 border border-stone-100 overflow-hidden flex items-center justify-center">
-                          {item.image_url && (
-                            <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-semibold text-stone-900 truncate">{item.name}</p>
-                          <p className="text-[11px] text-stone-500">{item.category}</p>
-                          <div className="flex flex-wrap gap-1 mt-1">
-                            {flaggedTags.map((tag) => (
-                              <span
-                                key={tag}
-                                className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-medium text-amber-800"
-                              >
-                                Check: {tag}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {visualMissing.length > 0 && item.image_url && (
-                            <button
-                              type="button"
-                              disabled={Boolean(fillingAuditItemId)}
-                              onClick={() => handleFillAuditBlanks(entry)}
-                              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
-                            >
-                              <Sparkles className={`w-3 h-3 ${isFilling ? "animate-pulse" : ""}`} />
-                              {isFilling ? "Filling…" : "Fill blanks"}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowAuditDrawer(false);
-                              openEditPieceView(item);
-                            }}
-                            className="rounded-full border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-50"
-                          >
-                            Edit
-                          </button>
-                        </div>
-                      </div>
-
-                      {itemErr && <p className="text-[11px] text-amber-700">{itemErr}</p>}
-
-                      <div className="space-y-2 pt-1 border-t border-stone-100">
-                        {missing.includes("pattern") && (
-                          <div className="flex items-center gap-2">
-                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Pattern</span>
-                            <div className="flex-1 min-w-0">
-                              <TagTypeahead
-                                value={auditDrafts[draftKey("pattern")] ?? ""}
-                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("pattern")]: val }))}
-                                onSelect={(val) => {
-                                  handleSaveAuditField(item.id, "pattern", val);
-                                  setAuditDrafts((prev) => {
-                                    const next = { ...prev };
-                                    delete next[draftKey("pattern")];
-                                    return next;
-                                  });
-                                }}
-                                options={livePatternSuggestions}
-                                placeholder="Solid, Plaid, Leopard…"
-                                customLabel="Use pattern"
-                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {missing.includes("undertone") && (
-                          <div className="flex items-center gap-2">
-                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Undertone</span>
-                            <div className="flex flex-wrap gap-1">
-                              {UNDERTONE_OPTIONS.map(({ label, hex }) => (
-                                <button
-                                  key={label}
-                                  type="button"
-                                  onClick={() => handleSaveAuditField(item.id, "undertone", label)}
-                                  className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-0.5 text-[10px] font-medium text-stone-700 hover:border-stone-400"
-                                >
-                                  <ColorDot hex={hex} />
-                                  {label}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {(missing.includes("color_name") || flaggedTags.includes("Espresso")) && (
-                          <div className="flex items-center gap-2">
-                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Shade</span>
-                            <div className="flex-1 min-w-0">
-                              <TagTypeahead
-                                value={auditDrafts[draftKey("color_name")] ?? (item.color_name || "")}
-                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("color_name")]: val }))}
-                                onSelect={(val) => {
-                                  handleSaveAuditField(item.id, "color_name", val);
-                                  setAuditDrafts((prev) => {
-                                    const next = { ...prev };
-                                    delete next[draftKey("color_name")];
-                                    return next;
-                                  });
-                                }}
-                                options={SHADE_SUGGESTIONS_BY_FAMILY[item.color_family] || []}
-                                placeholder="Chocolate, Taupe, Coral…"
-                                customLabel="Use shade"
-                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {missing.includes("brand") && (
-                          <div className="flex items-center gap-2">
-                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Brand</span>
-                            <div className="flex-1 min-w-0">
-                              <TagTypeahead
-                                value={auditDrafts[draftKey("brand")] ?? ""}
-                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("brand")]: val }))}
-                                onSelect={(val) => {
-                                  handleSaveAuditField(item.id, "brand", val);
-                                  setAuditDrafts((prev) => {
-                                    const next = { ...prev };
-                                    delete next[draftKey("brand")];
-                                    return next;
-                                  });
-                                }}
-                                options={liveBrandSuggestions}
-                                placeholder="Add brand…"
-                                customLabel="Use brand"
-                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {missing.includes("source") && (
-                          <div className="flex items-center gap-2">
-                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Store</span>
-                            <div className="flex-1 min-w-0">
-                              <TagTypeahead
-                                value={auditDrafts[draftKey("source")] ?? ""}
-                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("source")]: val }))}
-                                onSelect={(val) => {
-                                  handleSaveAuditField(item.id, "source", val);
-                                  setAuditDrafts((prev) => {
-                                    const next = { ...prev };
-                                    delete next[draftKey("source")];
-                                    return next;
-                                  });
-                                }}
-                                options={liveStoreSuggestions}
-                                placeholder="Add store…"
-                                customLabel="Use store"
-                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
+      <NeedsDetailsDrawer
+        open={showAuditDrawer}
+        onClose={() => setShowAuditDrawer(false)}
+        auditItems={auditItems}
+        filteredAuditItems={filteredAuditItems}
+        auditFilter={auditFilter}
+        setAuditFilter={setAuditFilter}
+        auditDrafts={auditDrafts}
+        setAuditDrafts={setAuditDrafts}
+        fillingAuditItemId={fillingAuditItemId}
+        auditItemErrors={auditItemErrors}
+        livePatternSuggestions={livePatternSuggestions}
+        liveBrandSuggestions={liveBrandSuggestions}
+        liveStoreSuggestions={liveStoreSuggestions}
+        onFillAuditBlanks={handleFillAuditBlanks}
+        onSaveAuditField={handleSaveAuditField}
+        onEditItem={openEditPieceView}
+      />
 
       {/* PIECE DETAILS MODAL */}
-      {detailItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setDetailItem(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl text-left space-y-4">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="text-[11px] uppercase text-stone-500">{detailItem.category}</p>
-                <h3 className="text-lg font-semibold">{detailItem.name}</h3>
-              </div>
-              <button type="button" onClick={() => setDetailItem(null)}><X className="w-5 h-5" /></button>
-            </div>
-            <div className="rounded-xl bg-stone-50 border p-4 flex items-center justify-center">
-              <img src={detailItem.image_url} alt={detailItem.name} className="max-h-72 object-contain" />
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {getItemColorFamilies(detailItem).map((color, idx) => (
-                <span key={color} className="rounded-full bg-stone-900/5 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-700">
-                  {idx === 0 ? `Primary: ${color}` : color}
-                </span>
-              ))}
-              {itemPatterns[detailItem.id] && (
-                <span className="rounded-full bg-stone-900/5 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-700">
-                  Pattern: {itemPatterns[detailItem.id]}
-                </span>
-              )}
-              {(detailItem.aesthetics || []).map((t) => (
-                <span key={t} className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs">{t}</span>
-              ))}
-              {detailItem.source && (
-                <span className="rounded-full bg-stone-50 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-600">
-                  Store: {detailItem.source}
-                </span>
-              )}
-              {itemBrands[detailItem.id] && (
-                <span className="rounded-full bg-stone-50 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-600">
-                  Brand: {itemBrands[detailItem.id]}
-                </span>
-              )}
-            </div>
-            {(() => {
-              const detailSet = setByItemId[detailItem.id];
-              if (!detailSet) return null;
-              const siblingItems = (detailSet.itemIds || [])
+      <PieceDetailsModal
+        item={detailItem}
+        pattern={detailItem ? itemPatterns[detailItem.id] : ""}
+        brand={detailItem ? itemBrands[detailItem.id] : ""}
+        detailSet={detailItem ? setByItemId[detailItem.id] : null}
+        siblingItems={
+          detailItem && setByItemId[detailItem.id]
+            ? (setByItemId[detailItem.id].itemIds || [])
                 .filter((id) => id !== detailItem.id)
                 .map((id) => items.find((i) => i.id === id))
-                .filter(Boolean);
-              return (
-                <div className="rounded-xl border border-stone-200 bg-stone-50/80 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Link2 className="w-3.5 h-3.5 text-stone-600 shrink-0" />
-                      <span className="text-xs font-medium text-stone-800 truncate">
-                        Part of set: {detailSet.name || "Untitled set"}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => jumpToSet(detailSet.id)}
-                      className="text-[11px] font-medium text-stone-600 hover:text-stone-900 underline underline-offset-2 shrink-0"
-                    >
-                      View set
-                    </button>
-                  </div>
-                  {siblingItems.length > 0 && (
-                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-                      {siblingItems.map((sib) => (
-                        <button
-                          key={sib.id}
-                          type="button"
-                          onClick={() => setDetailItem(sib)}
-                          title={sib.name}
-                          className="group shrink-0 flex items-center gap-2 rounded-lg border border-stone-200 bg-white p-1.5 pr-2.5 hover:border-stone-400 transition text-left"
-                        >
-                          <img
-                            src={sib.image_url}
-                            alt={sib.name}
-                            className="h-10 w-10 rounded object-contain bg-stone-50 shrink-0"
-                          />
-                          <div className="min-w-0 max-w-[120px]">
-                            <p className="text-[11px] font-medium text-stone-800 truncate group-hover:text-stone-950">
-                              {sib.name}
-                            </p>
-                            <p className="text-[10px] text-stone-500 truncate">{sib.category}</p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-            <div className="grid grid-cols-2 gap-2 pt-2 border-t">
-              <button
-                type="button"
-                onClick={() => duplicatePieceIntoForm(detailItem)}
-                className="rounded-lg border border-stone-300 bg-white py-2 text-xs font-medium text-stone-800 hover:bg-stone-50"
-              >
-                Duplicate
-              </button>
-              <button
-                type="button"
-                onClick={() => openEditPieceView(detailItem)}
-                className="rounded-lg bg-stone-900 text-white py-2 text-xs font-medium hover:bg-stone-700"
-              >
-                Edit
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                .filter(Boolean)
+            : []
+        }
+        pairsWellWith={detailPairsWellWith}
+        onClose={() => setDetailItem(null)}
+        onSelectSibling={setDetailItem}
+        onJumpToSet={jumpToSet}
+        onStartLookWithPair={(primary, paired) => {
+          recordPairingFeedback(primary, paired, "like");
+          setDetailItem(null);
+          handleAddSetToLook([primary, paired]);
+        }}
+        onDismissPairing={(primary, paired) => {
+          recordPairingFeedback(primary, paired, "dismiss");
+        }}
+        onDuplicate={duplicatePieceIntoForm}
+        onEdit={openEditPieceView}
+      />
 
       {/* EDIT OUTFIT MODAL */}
       {editingOutfit && (
