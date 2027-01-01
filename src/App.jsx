@@ -241,6 +241,7 @@ export default function App() {
   const [auditSessionNotes, setAuditSessionNotes] = useState({});
   const [auditSessionSnapshot, setAuditSessionSnapshot] = useState({});
   const returnToAuditRef = useRef(false);
+  const auditScrollTopRef = useRef(0);
   const [setDrawerSelectionMap, setSetDrawerSelectionMap] = useState({});
   const [setDrawerAiResults, setSetDrawerAiResults] = useState({});
   const [checkingDrawerGroupKey, setCheckingDrawerGroupKey] = useState("");
@@ -1467,6 +1468,7 @@ export default function App() {
       return;
     }
     returnToAuditRef.current = false;
+    auditScrollTopRef.current = 0;
     setActiveTab(tabId);
     setIsAddingPiece(false);
     setOutfitView("list");
@@ -2637,6 +2639,7 @@ export default function App() {
   const performExitAction = (action) => {
     if (action?.type === "tab" && action.tabId && action.tabId !== "closet") {
       returnToAuditRef.current = false;
+      auditScrollTopRef.current = 0;
     }
     exitQueueToCloset();
     if (action?.type === "tab" && action.tabId) {
@@ -6453,6 +6456,7 @@ export default function App() {
           setShowAuditDrawer(false);
           setAuditSessionNotes({});
           setAuditSessionSnapshot({});
+          auditScrollTopRef.current = 0;
         }}
         auditItems={auditItems}
         filteredAuditItems={filteredAuditItems}
@@ -6473,10 +6477,18 @@ export default function App() {
         onRemoveFlaggedTag={handleRemoveFlaggedTag}
         onAddSuggestedTag={handleAddSuggestedTag}
         onEditItem={(item) => {
+          const snap = snapshotAuditEntry(item.id);
+          if (snap) {
+            setAuditSessionSnapshot((prev) => ({
+              ...prev,
+              [item.id]: prev[item.id] || snap,
+            }));
+          }
           returnToAuditRef.current = true;
           setShowAuditDrawer(false);
           openEditPieceView(item);
         }}
+        savedScrollTopRef={auditScrollTopRef}
       />
 
       {/* PIECE DETAILS MODAL */}

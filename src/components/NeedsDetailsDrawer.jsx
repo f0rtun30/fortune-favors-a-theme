@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import { Check, Sparkles, X } from "lucide-react";
 import { SHADE_SUGGESTIONS_BY_FAMILY, UNDERTONE_OPTIONS } from "../constants/closet";
 import { ColorDot, TagTypeahead } from "./ClosetPrimitives";
@@ -24,7 +24,25 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
   onRemoveFlaggedTag,
   onAddSuggestedTag,
   onEditItem,
+  savedScrollTopRef,
 }) {
+  const listScrollRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!open || !savedScrollTopRef) return;
+    const target = savedScrollTopRef.current || 0;
+    if (target <= 0) return;
+    if (listScrollRef.current) {
+      listScrollRef.current.scrollTop = target;
+    }
+    const rafId = requestAnimationFrame(() => {
+      if (listScrollRef.current) {
+        listScrollRef.current.scrollTop = target;
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [open, savedScrollTopRef]);
+
   if (!open) return null;
 
   const filterPills = [
@@ -67,7 +85,11 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
               <button
                 key={pill.key}
                 type="button"
-                onClick={() => setAuditFilter(pill.key)}
+                onClick={() => {
+                  setAuditFilter(pill.key);
+                  if (savedScrollTopRef) savedScrollTopRef.current = 0;
+                  if (listScrollRef.current) listScrollRef.current.scrollTop = 0;
+                }}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-medium border transition ${
                   active
                     ? "bg-stone-900 text-white border-stone-900"
@@ -80,7 +102,13 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
           })}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div
+          ref={listScrollRef}
+          onScroll={(e) => {
+            if (savedScrollTopRef) savedScrollTopRef.current = e.currentTarget.scrollTop;
+          }}
+          className="flex-1 overflow-y-auto p-4 space-y-3"
+        >
           {filteredAuditItems.length === 0 ? (
             <div className="rounded-xl border border-dashed border-stone-200 p-8 text-center text-xs text-stone-500">
               Nothing needs review in this filter right now.
@@ -127,7 +155,12 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
                       )}
                       <button
                         type="button"
-                        onClick={() => onEditItem(item)}
+                        onClick={() => {
+                          if (savedScrollTopRef && listScrollRef.current) {
+                            savedScrollTopRef.current = listScrollRef.current.scrollTop;
+                          }
+                          onEditItem(item);
+                        }}
                         className="rounded-full border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-50"
                       >
                         Edit

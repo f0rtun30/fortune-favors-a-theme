@@ -509,6 +509,7 @@ export const AESTHETIC_ALIAS_MAP = {
   "quiet lux": "Quiet luxury",
   corpcore: "Corporate core",
   "old money aesthetic": "Old money",
+  bohemian: "Boho",
 };
 
 export const PATTERN_OPTIONS = [
@@ -520,6 +521,7 @@ export const PATTERN_OPTIONS = [
   "Cheetah",
   "Colorblock",
   "Croc",
+  "Fawn/Deer",
   "Floral",
   "Geometric",
   "Gingham",
