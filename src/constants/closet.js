@@ -290,6 +290,7 @@ export const CATEGORIES = [
 ];
 
 export const MULTI_SUGGEST_CATEGORIES = new Set(["Jewelry", "Miscellaneous"]);
+export const NO_PATTERN_AUDIT_CATEGORIES = new Set(["Jewelry"]);
 
 export const COLOR_FAMILY_DATA = [
   { name: "White", shades: ["#ffffff", "#f5f5f4", "#e7e5e4"] },

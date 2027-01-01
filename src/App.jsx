@@ -57,6 +57,7 @@ import {
   INTENTIONAL_TILTS,
   CATEGORIES,
   MULTI_SUGGEST_CATEGORIES,
+  NO_PATTERN_AUDIT_CATEGORIES,
   COLOR_FAMILY_DATA,
   UNDERTONE_OPTIONS,
   ITEM_STATUS_OPTIONS,
@@ -2909,7 +2910,8 @@ export default function App() {
       .map((item) => {
         const missing = [];
         const isDiy = Boolean(item.is_diy);
-        if (!itemPatterns[item.id] && !auditSkippedSet.has(`${item.id}:pattern`)) missing.push("pattern");
+        const skipPatternForCategory = NO_PATTERN_AUDIT_CATEGORIES.has(item.category);
+        if (!skipPatternForCategory && !itemPatterns[item.id] && !auditSkippedSet.has(`${item.id}:pattern`)) missing.push("pattern");
         if (!item.undertone && !auditSkippedSet.has(`${item.id}:undertone`)) missing.push("undertone");
         if (!item.color_name && !auditSkippedSet.has(`${item.id}:color_name`)) missing.push("color_name");
         if (!isDiy && !itemBrands[item.id] && !auditSkippedSet.has(`${item.id}:brand`)) missing.push("brand");
@@ -3046,6 +3048,28 @@ export default function App() {
         return;
       }
       appendAuditNote(item.id, `Removed: ${tag}`, snap);
+    },
+    [snapshotAuditEntry, appendAuditNote]
+  );
+
+  const handleAddSuggestedTag = useCallback(
+    async (item, tag) => {
+      if (!item?.id || !tag) return;
+      const snap = snapshotAuditEntry(item.id);
+      const curr = Array.isArray(item.aesthetics) ? item.aesthetics : [];
+      if (curr.some((t) => String(t || "").trim().toLowerCase() === String(tag).trim().toLowerCase())) return;
+      const nextAesthetics = [...curr, tag];
+      setItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, aesthetics: nextAesthetics } : i)));
+      setCanvasItems((prev) => prev.map((i) => (i.id === item.id ? { ...i, aesthetics: nextAesthetics } : i)));
+      const { error } = await supabase.from("items").update({ aesthetics: nextAesthetics }).eq("id", item.id);
+      if (error) {
+        setAuditItemErrors((prev) => ({
+          ...prev,
+          [item.id]: String(error.message || "Could not add tag.").split("\n")[0].slice(0, 120),
+        }));
+        return;
+      }
+      appendAuditNote(item.id, `Added: ${tag}`, snap);
     },
     [snapshotAuditEntry, appendAuditNote]
   );
@@ -6429,6 +6453,7 @@ export default function App() {
         onSkipAuditField={handleSkipAuditField}
         onKeepFlaggedTag={handleKeepFlaggedTag}
         onRemoveFlaggedTag={handleRemoveFlaggedTag}
+        onAddSuggestedTag={handleAddSuggestedTag}
         onEditItem={openEditPieceView}
       />
 

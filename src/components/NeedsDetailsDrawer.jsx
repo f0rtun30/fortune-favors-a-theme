@@ -21,8 +21,8 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
   onFillAuditBlanks,
   onSaveAuditField,
   onSkipAuditField,
-  onKeepFlaggedTag,
   onRemoveFlaggedTag,
+  onAddSuggestedTag,
   onEditItem,
 }) {
   if (!open) return null;
@@ -117,37 +117,44 @@ const NeedsDetailsDrawer = React.memo(function NeedsDetailsDrawer({
                     <div className="min-w-0 flex-1">
                       <p className="text-xs font-semibold text-stone-900 truncate">{item.name}</p>
                       <p className="text-[11px] text-stone-500">{item.category}</p>
-                      {flaggedTags.length > 0 && (
-                        <div className="flex flex-col gap-1.5 mt-1.5">
+                      {(flaggedTags.length > 0 || (entry.suggestedAddTags || []).length > 0) && (
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
                           {flaggedTags.map((tag) => {
                             const isShadeReview = tag === "Espresso";
-                            return (
-                              <div
-                                key={tag}
-                                className="flex flex-wrap items-center gap-1.5 text-[10px]"
-                              >
-                                <span className="font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">
-                                  {isShadeReview ? "Review shade: Espresso" : `Tag: ${tag}`}
-                                </span>
+                            if (isShadeReview) {
+                              return (
                                 <button
+                                  key={tag}
                                   type="button"
-                                  onClick={() => onKeepFlaggedTag(item.id, tag)}
-                                  className="rounded-full border border-stone-200 bg-white px-2 py-0.5 font-medium text-stone-700 hover:bg-stone-50"
+                                  disabled={Boolean(fillingAuditItemId)}
+                                  onClick={() => onFillAuditBlanks(entry)}
+                                  className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                                 >
-                                  Keep {tag}
+                                  Recheck: Espresso
                                 </button>
-                                {!isShadeReview && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onRemoveFlaggedTag(item, tag)}
-                                    className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 font-medium text-red-700 hover:bg-red-100"
-                                  >
-                                    Remove: {tag}
-                                  </button>
-                                )}
-                              </div>
+                              );
+                            }
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => onRemoveFlaggedTag(item, tag)}
+                                className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-medium text-red-700 hover:bg-red-100"
+                              >
+                                Remove: {tag}
+                              </button>
                             );
                           })}
+                          {(entry.suggestedAddTags || []).map((tag) => (
+                            <button
+                              key={`add:${tag}`}
+                              type="button"
+                              onClick={() => onAddSuggestedTag?.(item, tag)}
+                              className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-medium text-emerald-800 hover:bg-emerald-100"
+                            >
+                              Add: {tag}
+                            </button>
+                          ))}
                         </div>
                       )}
                     </div>
