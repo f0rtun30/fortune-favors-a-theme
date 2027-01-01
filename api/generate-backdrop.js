@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { formatGeminiError } from "./_gemini.js";
 
 const VARIATION_DIRECTIONS = [
   "wide establishing editorial shot, moody practical lighting, subtle depth of field",
@@ -89,9 +90,8 @@ export default async function handler(req, res) {
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();
-      return res.status(geminiRes.status).json({
-        error: "Gemini image generation failed",
-        details: errText.slice(0, 500),
+      return res.status(geminiRes.status === 429 ? 429 : 502).json({
+        error: formatGeminiError(geminiRes.status, errText, "Backdrop generation failed"),
       });
     }
 
@@ -119,8 +119,7 @@ export default async function handler(req, res) {
     });
   } catch (err) {
     return res.status(500).json({
-      error: "Unexpected error generating backdrop",
-      details: err?.message || String(err),
+      error: (err?.message || "Unexpected error generating backdrop").split("\n")[0].slice(0, 120),
     });
   }
 }

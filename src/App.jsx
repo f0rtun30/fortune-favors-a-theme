@@ -31,7 +31,8 @@ import {
   ChevronDown,
   AlertTriangle,
   Check,
-  Layers,
+  Link2,
+  Unlink2,
   LayoutGrid,
   Columns3,
   BarChart3,
@@ -403,6 +404,14 @@ function withTransparentBg(url) {
   });
 }
 
+function withAutoTrim(url) {
+  if (!isImageKitUrl(url)) return url;
+  return buildImageKitUrl(url, (tokens) => {
+    const rest = tokens.filter((t) => t !== "t-true" && !/^t-\d+$/.test(t));
+    return [...rest, "t-true"];
+  });
+}
+
 function hasBgRemoved(url) {
   return Boolean(url && (url.includes("bgremove") || url.includes("bg-remove")));
 }
@@ -566,14 +575,19 @@ async function analyzeItemPhoto(imageUrl, tasteProfile = null, options = {}) {
       correctionSummary: options.correctionSummary || null,
       existingTags: options.existingTags || undefined,
       itemContext: options.itemContext || undefined,
+      targetName: options.targetName || undefined,
+      candidates: options.candidates || undefined,
+      missingFields: options.missingFields || undefined,
       paletteGuidance:
         "Support tonal/monochrome looks and intentional color contrast equally without penalizing either. Consider both primary and up to 2 secondary colors on each piece.",
     }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    const detail = err.details ? ` (${err.details})` : "";
-    throw new Error((err.error || "Could not analyze photo") + detail);
+    const rawDetail = typeof err.details === "string" ? err.details.trim() : "";
+    const shortDetail =
+      rawDetail && !rawDetail.startsWith("{") && rawDetail.length <= 100 ? ` (${rawDetail})` : "";
+    throw new Error((err.error || "Could not analyze photo") + shortDetail);
   }
   return res.json();
 }
@@ -651,6 +665,191 @@ function suggestSetName(selectedItems) {
   return `Set · ${selectedItems.length} pieces`;
 }
 
+const SET_TEXTURE_KEYWORDS = [
+  "tweed", "plaid", "tartan", "check", "checkered", "gingham", "houndstooth",
+  "pinstripe", "striped", "stripe", "floral", "paisley", "polka", "leopard",
+  "zebra", "camo", "velvet", "velour", "satin", "silk", "lace", "crochet",
+  "mesh", "sheer", "tulle", "sequin", "sequined", "sparkle", "metallic",
+  "leather", "suede", "corduroy", "denim", "chambray", "linen", "ribbed",
+  "knit", "quilted", "pleated", "ruched", "smocked", "embroidered", "beaded",
+  "brocade", "jacquard", "boucle", "bouclé", "shearling", "flannel", "wool",
+  "cashmere", "chiffon", "organza", "argyle", "herringbone", "paisley",
+];
+
+function makeSetPairKey(idA, idB) {
+  return [String(idA), String(idB)].sort().join("::");
+}
+
+function extractTextureKeywords(name) {
+  const words = String(name || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+  const found = new Set();
+  words.forEach((w) => {
+    if (SET_TEXTURE_KEYWORDS.includes(w)) found.add(w);
+  });
+  return found;
+}
+
+function scoreSetMatchPair(itemA, itemB, brandMap = {}, options = {}) {
+  if (!itemA || !itemB || !itemA.id || !itemB.id || itemA.id === itemB.id) return null;
+  if (!itemA.image_url || !itemB.image_url) return null;
+
+  const catA = (itemA.category || "").trim();
+  const catB = (itemB.category || "").trim();
+  // Avoid pairing identical categories like two tops or two shoes unless Jewelry/Miscellaneous
+  if (catA && catB && catA === catB && catA !== "Jewelry" && catA !== "Miscellaneous") {
+    return null;
+  }
+
+  let score = 0;
+  const reasons = [];
+
+  const kwA = extractTextureKeywords(itemA.name);
+  const kwB = extractTextureKeywords(itemB.name);
+  const sharedKw = Array.from(kwA).filter((k) => kwB.has(k));
+  if (sharedKw.length > 0) {
+    score += Math.min(6, sharedKw.length * 3);
+    const label = sharedKw.slice(0, 2).map((k) => k[0].toUpperCase() + k.slice(1)).join(" & ");
+    reasons.push(label);
+  }
+
+  const brandA = String(itemA.brand ?? brandMap[itemA.id] ?? "").trim().toLowerCase();
+  const brandB = String(itemB.brand ?? brandMap[itemB.id] ?? "").trim().toLowerCase();
+  const sharedBrand = Boolean(brandA && brandB && brandA === brandB);
+  if (sharedBrand) {
+    score += 3;
+    reasons.push(String(itemA.brand ?? brandMap[itemA.id]).trim());
+  }
+
+  const shadeA = String(itemA.color_name || "").trim().toLowerCase();
+  const shadeB = String(itemB.color_name || "").trim().toLowerCase();
+  const famA = String(itemA.color_family || "").trim().toLowerCase();
+  const famB = String(itemB.color_family || "").trim().toLowerCase();
+  const sharedShade = Boolean(shadeA && shadeB && shadeA === shadeB && shadeA !== famA);
+  const sharedColorFamily = Boolean(famA && famB && famA === famB);
+
+  if (sharedShade) {
+    score += 2;
+    reasons.push(itemA.color_name.trim());
+  }
+  if (sharedColorFamily) {
+    score += 2;
+    if (!sharedShade) reasons.push(itemA.color_family.trim());
+  }
+
+  const secA = new Set((itemA.secondary_colors || []).map((c) => String(c || "").toLowerCase()));
+  const secB = new Set((itemB.secondary_colors || []).map((c) => String(c || "").toLowerCase()));
+  const sharedSec = Array.from(secA).filter((c) => c && secB.has(c));
+  if (sharedSec.length > 0) score += Math.min(2, sharedSec.length);
+
+  const patternMap = options.patternMap || {};
+  const patA = String(itemA.pattern ?? patternMap[itemA.id] ?? "").trim();
+  const patB = String(itemB.pattern ?? patternMap[itemB.id] ?? "").trim();
+  const patALower = patA.toLowerCase();
+  const patBLower = patB.toLowerCase();
+  const sharedPattern = Boolean(
+    patALower &&
+      patBLower &&
+      patALower === patBLower &&
+      patALower !== "solid" &&
+      patALower !== "plain" &&
+      patALower !== "none"
+  );
+  if (sharedPattern) {
+    score += 3;
+    reasons.push(patA);
+  }
+
+  const storeA = String(itemA.source || "").trim().toLowerCase();
+  const storeB = String(itemB.source || "").trim().toLowerCase();
+  const sharedStore = Boolean(storeA && storeB && storeA === storeB);
+  if (sharedStore) score += 1;
+
+  const aesA = new Set((itemA.aesthetics || []).map((a) => String(a || "").trim().toLowerCase()).filter((a) => a && a !== "basics"));
+  const aesB = new Set((itemB.aesthetics || []).map((a) => String(a || "").trim().toLowerCase()).filter((a) => a && a !== "basics"));
+  const sharedAesCount = Array.from(aesA).filter((a) => aesB.has(a)).length;
+  if (sharedAesCount > 0) score += Math.min(2, sharedAesCount);
+
+  if (options.sameQueue && (sharedColorFamily || sharedKw.length > 0 || sharedBrand || sharedPattern)) {
+    score += 1;
+  }
+
+  const hasStrongCue =
+    sharedKw.length >= 1 ||
+    sharedPattern ||
+    sharedBrand ||
+    sharedShade ||
+    (sharedColorFamily && sharedAesCount >= 1 && sharedStore);
+
+  if (score < 4 || !hasStrongCue) return null;
+
+  return {
+    score,
+    reason: Array.from(new Set(reasons)).slice(0, 3).join(" · ") || "Similar palette",
+  };
+}
+
+function findSuggestedSetGroups(poolItems, setByItemId, brandMap, dismissedSet, maxGroups = 12, patternMap = {}) {
+  const candidates = poolItems.filter((item) => item && item.id && item.image_url && !setByItemId[item.id]);
+  const edges = [];
+  for (let i = 0; i < candidates.length; i++) {
+    for (let j = i + 1; j < candidates.length; j++) {
+      const a = candidates[i];
+      const b = candidates[j];
+      if (dismissedSet.has(makeSetPairKey(a.id, b.id))) continue;
+      const match = scoreSetMatchPair(a, b, brandMap, { patternMap });
+      if (match) {
+        edges.push({ a, b, score: match.score, reason: match.reason });
+      }
+    }
+  }
+  edges.sort((x, y) => y.score - x.score);
+
+  const used = new Set();
+  const groups = [];
+  for (const edge of edges) {
+    if (used.has(edge.a.id) && used.has(edge.b.id)) continue;
+    const members = [edge.a, edge.b];
+    const memberIds = new Set([edge.a.id, edge.b.id]);
+    // Optionally attach up to 1-2 extra strongly matching items (max 4 per suggestion)
+    for (const cand of candidates) {
+      if (members.length >= 4) break;
+      if (memberIds.has(cand.id) || used.has(cand.id)) continue;
+      const matchesAll = members.every((m) => {
+        if (dismissedSet.has(makeSetPairKey(m.id, cand.id))) return false;
+        return Boolean(scoreSetMatchPair(m, cand, brandMap, { patternMap }));
+      });
+      if (matchesAll) {
+        members.push(cand);
+        memberIds.add(cand.id);
+      }
+    }
+    const freshMembers = members.filter((m) => !used.has(m.id));
+    if (freshMembers.length < 2) continue;
+    freshMembers.forEach((m) => used.add(m.id));
+    const pairKeys = [];
+    for (let x = 0; x < freshMembers.length; x++) {
+      for (let y = x + 1; y < freshMembers.length; y++) {
+        pairKeys.push(makeSetPairKey(freshMembers[x].id, freshMembers[y].id));
+      }
+    }
+    const key = [...freshMembers.map((m) => m.id)].sort().join("|");
+    groups.push({
+      key,
+      name: suggestSetName(freshMembers),
+      reason: edge.reason,
+      score: edge.score,
+      items: freshMembers,
+      pairKeys,
+    });
+    if (groups.length >= maxGroups) break;
+  }
+  return groups;
+}
+
 function normalizeNameForMatch(raw) {
   return (raw || "")
     .toLowerCase()
@@ -712,32 +911,95 @@ function matchDetectedPiecesToCloset(detectedPieces, aesthetics, closetItems) {
   return { groups, precheckedIds };
 }
 
+const DUPLICATE_GARMENT_TERMS = new Set([
+  "blazer", "jacket", "coat", "trench", "puffer", "bomber", "vest", "cardigan",
+  "sweater", "pullover", "hoodie", "sweatshirt", "blouse", "shirt", "tee", "tank",
+  "camisole", "cami", "corset", "bustier", "bodysuit", "skirt", "skort", "shorts",
+  "pants", "trousers", "jeans", "leggings", "dress", "gown", "jumpsuit", "romper",
+  "bag", "tote", "clutch", "crossbody", "satchel", "backpack", "purse", "wallet",
+  "boot", "boots", "heel", "heels", "pump", "pumps", "flat", "flats", "loafer",
+  "loafers", "sneaker", "sneakers", "sandal", "sandals", "mule", "mules", "clog",
+  "clogs", "hat", "beret", "cap", "beanie", "scarf", "belt", "ring", "necklace",
+  "bracelet", "choker", "earring", "earrings", "hoop", "hoops", "sunglasses",
+]);
+
+const DUPLICATE_DETAIL_TERMS = new Set([
+  "plaid", "striped", "stripe", "floral", "polka", "leopard", "cheetah", "zebra",
+  "snake", "checkered", "gingham", "houndstooth", "argyle", "camo", "tie", "dye",
+  "sequin", "sequined", "beaded", "lace", "ruffle", "ruffled", "crochet", "mesh",
+  "velvet", "denim", "corduroy", "tweed", "satin", "silk", "linen", "suede",
+  "quilted", "ribbed", "cable", "pleated", "fringe", "studded", "embroidered",
+  "cropped", "maxi", "midi", "mini", "sleeveless", "halter", "strapless", "wrap",
+  "hooded", "sheer", "knit",
+]);
+
+function normalizeDuplicateToken(t) {
+  if (t.length > 3 && t.endsWith("s") && !["dress", "jeans", "shorts", "pants", "trousers", "boots", "heels", "flats", "loafers", "sneakers", "sandals", "mules", "clogs", "hoops", "earrings", "sunglasses"].includes(t)) {
+    return t.slice(0, -1);
+  }
+  return t;
+}
+
 function findDuplicateMatch(candidate, existingItems, savedQueueEntries = []) {
   const normCandidate = normalizeNameForMatch(candidate.name);
   if (!normCandidate) return null;
-  const tokensA = new Set(normCandidate.split(" ").filter((t) => t.length > 1));
+  const tokensA = new Set(normCandidate.split(" ").filter((t) => t.length > 1).map(normalizeDuplicateToken));
+
+  const hasDistinguishingConflict = (setA, setB) => {
+    const garmentA = [...setA].filter((t) => DUPLICATE_GARMENT_TERMS.has(t));
+    const garmentB = [...setB].filter((t) => DUPLICATE_GARMENT_TERMS.has(t));
+    if (garmentA.length && garmentB.length && !garmentA.some((t) => setB.has(t))) {
+      return true;
+    }
+    const detailA = [...setA].filter((t) => DUPLICATE_DETAIL_TERMS.has(t));
+    const detailB = [...setB].filter((t) => DUPLICATE_DETAIL_TERMS.has(t));
+    const detailDiffA = detailA.filter((t) => !setB.has(t));
+    const detailDiffB = detailB.filter((t) => !setA.has(t));
+    if (detailDiffA.length > 0 || detailDiffB.length > 0) {
+      return true;
+    }
+    return false;
+  };
 
   const checkPool = (pool, sourceLabel) => {
     for (const entry of pool) {
       const normOther = normalizeNameForMatch(entry.name);
       if (!normOther) continue;
-      if (normOther === normCandidate) {
-        return { matchName: entry.name, source: sourceLabel, kind: "exact" };
+      const sameCategory =
+        !candidate.category || !entry.category || candidate.category === entry.category;
+      if (normOther === normCandidate && sameCategory) {
+        return {
+          id: entry.id || null,
+          matchName: entry.name,
+          category: entry.category || "",
+          image_url: entry.image_url || "",
+          source: sourceLabel,
+          kind: "exact",
+        };
       }
-      const tokensB = new Set(normOther.split(" ").filter((t) => t.length > 1));
+      if (!sameCategory) continue;
+      const tokensB = new Set(normOther.split(" ").filter((t) => t.length > 1).map(normalizeDuplicateToken));
       if (tokensA.size >= 2 && tokensB.size >= 2) {
+        if (hasDistinguishingConflict(tokensA, tokensB)) continue;
         let overlap = 0;
         tokensA.forEach((t) => {
           if (tokensB.has(t)) overlap += 1;
         });
-        const ratio = overlap / Math.min(tokensA.size, tokensB.size);
-        const sameContext =
-          (candidate.category && entry.category && candidate.category === entry.category) ||
-          (candidate.color_family &&
-            entry.color_family &&
-            candidate.color_family.toLowerCase() === entry.color_family.toLowerCase());
-        if (ratio >= 0.75 && sameContext) {
-          return { matchName: entry.name, source: sourceLabel, kind: "near" };
+        const unionSize = tokensA.size + tokensB.size - overlap;
+        const jaccard = unionSize > 0 ? overlap / unionSize : 0;
+        const sameColor =
+          !candidate.color_family ||
+          !entry.color_family ||
+          candidate.color_family.toLowerCase() === entry.color_family.toLowerCase();
+        if (jaccard >= 0.85 && sameColor) {
+          return {
+            id: entry.id || null,
+            matchName: entry.name,
+            category: entry.category || "",
+            image_url: entry.image_url || "",
+            source: sourceLabel,
+            kind: "near",
+          };
         }
       }
     }
@@ -1248,6 +1510,7 @@ const EMPTY_PIECE = {
   color_family: "",
   secondary_colors: [],
   color_name: "",
+  pattern: "",
   undertone: "",
   source: "",
   brand: "",
@@ -1450,64 +1713,172 @@ const CANONICAL_AESTHETICS = [
   "2000s",
   "Heritage",
   "Vintage",
+  "Modern vintage",
+  "Vintage preppy",
   "Retro",
+  "Retro sporty",
   "Mod",
   "Utility",
+  "Utilitarian",
+  "Gorpcore",
+  "Granola",
   "Paperboy",
+  "Indie",
   "Indie sleaze",
   "Whimsigoth",
   "Y2K",
+  "Cyber Y2K",
   "Moto",
   "Balletcore",
   "Boho",
+  "Boho chic",
   "Coastal",
+  "Coastal cowgirl",
   "Coquette",
   "Cottagecore",
+  "Fairycore",
   "Dark academia",
   "Light academia",
-  "Eclectic",
-  "Grunge",
-  "Minimalist",
+  "Librarian",
+  "Ivy league",
+  "Classic",
+  "Tailored",
+  "Menswear",
+  "Quiet luxury",
   "Old money",
-  "Preppy",
-  "Punk",
+  "Old Hollywood",
+  "Corporate core",
+  "Office siren",
+  "French girl",
+  "Parisian",
+  "Mediterranean",
+  "Tomato girl",
+  "Nautical",
   "Resort",
+  "Eclectic",
+  "Maximalist",
+  "Artsy",
+  "Playful",
+  "Editorial",
+  "Glam",
+  "Clubwear",
+  "Rave",
+  "Mob wife",
+  "Minimalist",
+  "Edgy minimalist",
+  "Normcore",
+  "Clean girl",
+  "Modest",
+  "Tomboy",
+  "Grunge",
+  "Soft grunge",
+  "Preppy",
+  "Preppy heritage",
+  "Punk",
+  "Rocker",
+  "Rocker chic",
+  "Rockabilly",
+  "Pin-up",
+  "Goth",
+  "Dark romantic",
+  "Dark feminine",
   "Romantic",
+  "Soft romantic",
+  "Soft girl",
+  "Downtown girl",
+  "Subversive basics",
   "Sporty",
   "Streetwear",
   "Western",
+  "Western boho",
+  "Equestrian",
+  "Steampunk",
   "Avant-garde",
   "Basics",
 ];
 
 const AESTHETIC_ALIAS_MAP = {
-  utilitarian: "Utility",
   workwear: "Utility",
   newsboy: "Paperboy",
-  goth: "Whimsigoth",
-  "dark romance": "Whimsigoth",
   biker: "Moto",
   barre: "Balletcore",
   basic: "Basics",
   egyptian: "Ancient Egypt",
   "mid-century": "Retro",
   "mid century": "Retro",
+  "quiet lux": "Quiet luxury",
+  corpcore: "Corporate core",
+  "old money aesthetic": "Old money",
 };
 
+const PATTERN_OPTIONS = [
+  "Abstract",
+  "Animal print",
+  "Argyle",
+  "Camo",
+  "Checkered",
+  "Cheetah",
+  "Colorblock",
+  "Croc",
+  "Floral",
+  "Geometric",
+  "Gingham",
+  "Herringbone",
+  "Houndstooth",
+  "Leopard",
+  "Marble",
+  "Paisley",
+  "Pinstripe",
+  "Plaid",
+  "Polka dot",
+  "Snakeskin",
+  "Solid",
+  "Striped",
+  "Tartan",
+  "Tie-dye",
+  "Tortoiseshell",
+  "Zebra",
+];
+
 const SHADE_SUGGESTIONS_BY_FAMILY = {
-  Orange: ["Bright orange", "Coral", "Peach", "Tangerine", "Rust", "Apricot"],
-  Purple: ["Lilac", "Lavender", "Plum", "Violet", "Mauve", "Mulberry"],
-  Brown: ["Espresso", "Chocolate", "Cognac", "Suede tan", "Mocha", "Chestnut"],
-  Red: ["Burgundy", "Oxblood", "Crimson", "Cherry", "Garnet", "Wine"],
-  Blue: ["Cobalt", "Navy", "Slate blue", "Powder blue", "Denim", "Teal"],
-  Green: ["Forest", "Olive", "Sage", "Emerald", "Moss", "Chartreuse"],
-  Pink: ["Blush", "Hot pink", "Rose", "Bubblegum", "Dusty rose", "Magenta"],
-  Beige: ["Cream", "Ivory", "Oatmeal", "Sand", "Ecru", "Champagne"],
-  Gray: ["Charcoal", "Pewter", "Heather gray", "Dove", "Ash", "Graphite"],
-  Black: ["Jet black", "Matte black", "Charcoal black", "Onyx"],
-  White: ["Crisp white", "Snow", "Chalk", "Alabaster"],
-  Yellow: ["Butter", "Lemon", "Mustard", "Canary", "Ochre"],
-  Metallic: ["Silver", "Gold", "Bronze", "Chrome", "Antique brass", "Pewter"],
+  Orange: ["Apricot", "Burnt orange", "Coral", "Peach", "Rust", "Tangerine", "Terracotta"],
+  Purple: ["Aubergine", "Lavender", "Lilac", "Mauve", "Mulberry", "Plum", "Violet"],
+  Brown: [
+    "Ash brown",
+    "Bark",
+    "Bittersweet",
+    "Caramel",
+    "Chestnut",
+    "Chocolate",
+    "Cinnamon",
+    "Cocoa",
+    "Cognac",
+    "Dark roast",
+    "Driftwood",
+    "Espresso",
+    "Hazelnut",
+    "Mahogany",
+    "Mocha",
+    "Mushroom",
+    "Pecan",
+    "Sable",
+    "Saddle brown",
+    "Suede tan",
+    "Taupe",
+    "Toffee",
+    "Umber",
+    "Walnut",
+  ],
+  Red: ["Brick", "Burgundy", "Cherry", "Crimson", "Garnet", "Oxblood", "Wine"],
+  Blue: ["Cerulean", "Cobalt", "Denim", "Navy", "Powder blue", "Slate blue", "Steel blue", "Teal"],
+  Green: ["Avocado", "Chartreuse", "Emerald", "Eucalyptus", "Forest", "Moss", "Olive", "Pine", "Sage"],
+  Pink: ["Blush", "Bubblegum", "Dusty rose", "Hot pink", "Magenta", "Rose"],
+  Beige: ["Biscuit", "Camel", "Champagne", "Cream", "Ecru", "Honey", "Ivory", "Oatmeal", "Sand", "Stone"],
+  Gray: ["Ash", "Charcoal", "Dove gray", "Graphite", "Greige", "Heather gray", "Pewter", "Slate gray", "Warm gray"],
+  Black: ["Charcoal black", "Jet black", "Matte black", "Onyx", "Washed black"],
+  White: ["Alabaster", "Chalk", "Crisp white", "Off-white", "Snow"],
+  Yellow: ["Butter", "Canary", "Lemon", "Mustard", "Ochre", "Saffron"],
+  Metallic: ["Antique brass", "Bronze", "Chrome", "Gold", "Pewter", "Rose gold", "Silver"],
 };
 
 function TagTypeahead({
@@ -1765,6 +2136,39 @@ function dedupeCaseInsensitive(list) {
   return out;
 }
 
+function usePersistedState(storageKey, fallbackValue, validate) {
+  const [state, setState] = useState(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return fallbackValue;
+      const parsed = JSON.parse(raw);
+      return validate ? validate(parsed) : parsed;
+    } catch {
+      return fallbackValue;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(state));
+    } catch {}
+  }, [storageKey, state]);
+  return [state, setState];
+}
+
+function buildSyncedSetFields(payload, form) {
+  return {
+    aesthetics: payload.aesthetics,
+    occasions: payload.occasions,
+    color_family: payload.color_family,
+    secondary_colors: payload.secondary_colors,
+    color_name: payload.color_name,
+    pattern: form?.pattern || "",
+    undertone: payload.undertone,
+    source: payload.source,
+    brand: form?.brand || "",
+  };
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState("closet");
   const [isAddingPiece, setIsAddingPiece] = useState(false);
@@ -1788,20 +2192,8 @@ export default function App() {
   const closetScrollRef = useRef(null);
   const shouldRestoreScrollRef = useRef(false);
 
-  const [insightHistory, setInsightHistory] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_insights_history") || "[]");
-    } catch {
-      return [];
-    }
-  });
-  const [customTrendCards, setCustomTrendCards] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_trend_cards") || "[]");
-    } catch {
-      return [];
-    }
-  });
+  const [insightHistory, setInsightHistory] = usePersistedState("ffat_insights_history", []);
+  const [customTrendCards, setCustomTrendCards] = usePersistedState("ffat_trend_cards", []);
   const [trendKeywordDraft, setTrendKeywordDraft] = useState("");
   const [trendImageDraft, setTrendImageDraft] = useState("");
   const [trendSourceUrlDraft, setTrendSourceUrlDraft] = useState("");
@@ -1812,59 +2204,53 @@ export default function App() {
   const [trendTierFilter, setTrendTierFilter] = useState("all");
   const [refreshingTrends, setRefreshingTrends] = useState(false);
 
-  const [favoriteIds, setFavoriteIds] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_favorites") || "[]");
-    } catch {
-      return [];
-    }
-  });
-  const [archivedIds, setArchivedIds] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_archived") || "[]");
-    } catch {
-      return [];
-    }
-  });
-  const [deletedItemMeta, setDeletedItemMeta] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_deleted_items") || "{}");
-    } catch {
-      return {};
-    }
-  });
-  const [deletedOutfitMeta, setDeletedOutfitMeta] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_deleted_outfits") || "{}");
-    } catch {
-      return {};
-    }
-  });
-  const [itemSets, setItemSets] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_item_sets") || "{}");
-    } catch {
-      return {};
-    }
-  });
-  const [itemBrands, setItemBrands] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_item_brands") || "{}");
-    } catch {
-      return {};
-    }
-  });
+  const [favoriteIds, setFavoriteIds] = usePersistedState("ffat_favorites", []);
+  const [archivedIds, setArchivedIds] = usePersistedState("ffat_archived", []);
+  const [deletedItemMeta, setDeletedItemMeta] = usePersistedState("ffat_deleted_items", {});
+  const [deletedOutfitMeta, setDeletedOutfitMeta] = usePersistedState("ffat_deleted_outfits", {});
+  const [itemSets, setItemSets] = usePersistedState("ffat_item_sets", {});
+  const [itemBrands, setItemBrands] = usePersistedState("ffat_item_brands", {});
   const itemBrandsRef = useRef({});
-  itemBrandsRef.current = itemBrands;
-
-  useEffect(() => { try { localStorage.setItem("ffat_insights_history", JSON.stringify(insightHistory)); } catch {} }, [insightHistory]);
-  useEffect(() => { try { localStorage.setItem("ffat_trend_cards", JSON.stringify(customTrendCards)); } catch {} }, [customTrendCards]);
-  useEffect(() => { try { localStorage.setItem("ffat_favorites", JSON.stringify(favoriteIds)); } catch {} }, [favoriteIds]);
-  useEffect(() => { try { localStorage.setItem("ffat_archived", JSON.stringify(archivedIds)); } catch {} }, [archivedIds]);
-  useEffect(() => { try { localStorage.setItem("ffat_deleted_items", JSON.stringify(deletedItemMeta)); } catch {} }, [deletedItemMeta]);
-  useEffect(() => { try { localStorage.setItem("ffat_deleted_outfits", JSON.stringify(deletedOutfitMeta)); } catch {} }, [deletedOutfitMeta]);
-  useEffect(() => { try { localStorage.setItem("ffat_item_sets", JSON.stringify(itemSets)); } catch {} }, [itemSets]);
-  useEffect(() => { try { localStorage.setItem("ffat_item_brands", JSON.stringify(itemBrands)); } catch {} }, [itemBrands]);
+  useEffect(() => {
+    itemBrandsRef.current = itemBrands;
+  }, [itemBrands]);
+  const [itemPatterns, setItemPatterns] = usePersistedState("ffat_item_patterns", {});
+  const itemPatternsRef = useRef({});
+  useEffect(() => {
+    itemPatternsRef.current = itemPatterns;
+  }, [itemPatterns]);
+  const itemSetsRef = useRef({});
+  useEffect(() => {
+    itemSetsRef.current = itemSets;
+  }, [itemSets]);
+  const [dismissedSetPairs, setDismissedSetPairs] = usePersistedState(
+    "ffat_dismissed_set_pairs",
+    [],
+    (parsed) => (Array.isArray(parsed) ? parsed : [])
+  );
+  const dismissedSetPairsRef = useRef([]);
+  useEffect(() => {
+    dismissedSetPairsRef.current = dismissedSetPairs;
+  }, [dismissedSetPairs]);
+  const [showSetSuggestionsDrawer, setShowSetSuggestionsDrawer] = useState(false);
+  const [renamingSetId, setRenamingSetId] = useState(null);
+  const [renameSetDraft, setRenameSetDraft] = useState("");
+  const [focusedSetId, setFocusedSetId] = useState(null);
+  const [namingNewSet, setNamingNewSet] = useState(false);
+  const [newSetNameDraft, setNewSetNameDraft] = useState("");
+  const [showAuditDrawer, setShowAuditDrawer] = useState(false);
+  const [auditFilter, setAuditFilter] = useState("all");
+  const [fillingAuditItemId, setFillingAuditItemId] = useState("");
+  const [auditItemErrors, setAuditItemErrors] = useState({});
+  const [auditDrafts, setAuditDrafts] = useState({});
+  const [setDrawerSelectionMap, setSetDrawerSelectionMap] = useState({});
+  const [setDrawerAiResults, setSetDrawerAiResults] = useState({});
+  const [checkingDrawerGroupKey, setCheckingDrawerGroupKey] = useState("");
+  const [selectedSetMatchIds, setSelectedSetMatchIds] = useState([]);
+  const [inlineSetAiResults, setInlineSetAiResults] = useState({});
+  const [checkingInlineSetMatches, setCheckingInlineSetMatches] = useState(false);
+  const [inlineSetAiError, setInlineSetAiError] = useState("");
+  const pendingQueueSetLinksRef = useRef([]);
 
   useEffect(() => {
     if (!exportToast) return;
@@ -1932,12 +2318,17 @@ export default function App() {
 
   const [correctionMemory, setCorrectionMemory] = useState({ events: [] });
   const correctionMemoryRef = useRef({ events: [] });
-  correctionMemoryRef.current = correctionMemory;
+  useEffect(() => {
+    correctionMemoryRef.current = correctionMemory;
+  }, [correctionMemory]);
   const [sessionAestheticTags, setSessionAestheticTags] = useState([]);
   const sessionAestheticTagsRef = useRef([]);
-  sessionAestheticTagsRef.current = sessionAestheticTags;
+  useEffect(() => {
+    sessionAestheticTagsRef.current = sessionAestheticTags;
+  }, [sessionAestheticTags]);
   const [sessionStoreTags, setSessionStoreTags] = useState([]);
   const [sessionBrandTags, setSessionBrandTags] = useState([]);
+  const [sessionPatternTags, setSessionPatternTags] = useState([]);
   const singleAiOriginalRef = useRef(null);
 
   const closetTasteProfile = useMemo(() => {
@@ -1987,14 +2378,21 @@ export default function App() {
     setSessionBrandTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 30));
   }, []);
 
-  const saveItemBrandsBatch = useCallback(
-    (entries) => {
+  const rememberSessionPattern = useCallback((raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean) return;
+    setSessionPatternTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 30));
+  }, []);
+
+  const saveItemMetaBatch = useCallback(
+    (entries, valueKey, ref, setter, stateKey) => {
       if (!Array.isArray(entries) || entries.length === 0) return;
-      const next = { ...(itemBrandsRef.current || {}) };
+      const next = { ...(ref.current || {}) };
       let changed = false;
-      entries.forEach(({ id, brand }) => {
+      entries.forEach((entry) => {
+        const id = entry?.id;
         if (!id) return;
-        const clean = String(brand || "").trim();
+        const clean = String(entry[valueKey] || "").trim();
         if (clean) {
           if (next[id] !== clean) {
             next[id] = clean;
@@ -2006,11 +2404,21 @@ export default function App() {
         }
       });
       if (!changed) return;
-      itemBrandsRef.current = next;
-      setItemBrands(next);
-      syncAppState("item_brands", next);
+      ref.current = next;
+      setter(next);
+      syncAppState(stateKey, next);
     },
     [syncAppState]
+  );
+
+  const saveItemBrandsBatch = useCallback(
+    (entries) => saveItemMetaBatch(entries, "brand", itemBrandsRef, setItemBrands, "item_brands"),
+    [saveItemMetaBatch, setItemBrands]
+  );
+
+  const saveItemPatternsBatch = useCallback(
+    (entries) => saveItemMetaBatch(entries, "pattern", itemPatternsRef, setItemPatterns, "item_patterns"),
+    [saveItemMetaBatch, setItemPatterns]
   );
 
   const rememberSessionAesthetic = useCallback((raw) => {
@@ -2018,6 +2426,152 @@ export default function App() {
     if (!clean) return;
     setSessionAestheticTags((prev) => dedupeCaseInsensitive([clean, ...prev]).slice(0, 40));
   }, []);
+
+  const commitSavedItemSideEffects = useCallback(
+    (savedData, formToSave, { rememberAesthetics = true, persistMeta = true } = {}) => {
+      if (persistMeta) {
+        saveItemBrandsBatch([{ id: savedData.id, brand: formToSave?.brand }]);
+        saveItemPatternsBatch([{ id: savedData.id, pattern: formToSave?.pattern }]);
+      }
+      if (formToSave?.source) rememberSessionStore(formToSave.source);
+      if (formToSave?.brand) rememberSessionBrand(formToSave.brand);
+      if (formToSave?.pattern) rememberSessionPattern(formToSave.pattern);
+      if (rememberAesthetics) (formToSave?.aesthetics || []).forEach(rememberSessionAesthetic);
+    },
+    [
+      saveItemBrandsBatch,
+      saveItemPatternsBatch,
+      rememberSessionStore,
+      rememberSessionBrand,
+      rememberSessionPattern,
+      rememberSessionAesthetic,
+    ]
+  );
+
+  const dismissedPairSet = useMemo(() => new Set(dismissedSetPairs), [dismissedSetPairs]);
+
+  const dismissSetPairs = useCallback(
+    (pairKeys) => {
+      if (!Array.isArray(pairKeys) || pairKeys.length === 0) return;
+      const merged = Array.from(new Set([...(dismissedSetPairsRef.current || []), ...pairKeys]));
+      if (merged.length === (dismissedSetPairsRef.current || []).length) return;
+      dismissedSetPairsRef.current = merged;
+      setDismissedSetPairs(merged);
+      syncAppState("dismissed_set_pairs", merged);
+    },
+    [syncAppState, setDismissedSetPairs]
+  );
+
+  const syncSetMemberTags = useCallback(
+    async (memberIds, explicitTags = null) => {
+      const uniqueIds = Array.from(new Set((memberIds || []).filter(Boolean)));
+      if (uniqueIds.length < 2) return null;
+      const memberObjects = items.filter((i) => uniqueIds.includes(i.id));
+      const syncedAesthetics = explicitTags
+        ? dedupeCaseInsensitive(explicitTags.aesthetics || [])
+        : dedupeCaseInsensitive(memberObjects.flatMap((m) => (Array.isArray(m.aesthetics) ? m.aesthetics : [])));
+      const syncedOccasions = explicitTags
+        ? dedupeCaseInsensitive((explicitTags.occasions || []).map(normalizePracticalityTag))
+        : dedupeCaseInsensitive(
+            memberObjects.flatMap((m) => (Array.isArray(m.occasions) ? m.occasions : [])).map(normalizePracticalityTag)
+          );
+      setItems((prev) =>
+        prev.map((i) =>
+          uniqueIds.includes(i.id) ? { ...i, aesthetics: syncedAesthetics, occasions: syncedOccasions } : i
+        )
+      );
+      setCanvasItems((prev) =>
+        prev.map((i) =>
+          uniqueIds.includes(i.id) ? { ...i, aesthetics: syncedAesthetics, occasions: syncedOccasions } : i
+        )
+      );
+      try {
+        await supabase
+          .from("items")
+          .update({ aesthetics: syncedAesthetics, occasions: syncedOccasions })
+          .in("id", uniqueIds);
+      } catch {}
+      return { aesthetics: syncedAesthetics, occasions: syncedOccasions };
+    },
+    [items]
+  );
+
+  const linkItemsIntoSet = useCallback(
+    (itemIds, preferredName = "", explicitTags = null) => {
+      const uniqueIds = Array.from(new Set((itemIds || []).filter(Boolean)));
+      if (uniqueIds.length < 2) return null;
+      const currentSets = { ...(itemSetsRef.current || {}) };
+      let allMemberIds = uniqueIds;
+      // If any of these items already belongs to a set, merge into the first existing set
+      const existingEntry = Object.values(currentSets).find((group) =>
+        (group?.itemIds || []).some((id) => uniqueIds.includes(id))
+      );
+      if (existingEntry) {
+        const mergedIds = Array.from(new Set([...(existingEntry.itemIds || []), ...uniqueIds]));
+        const mergedSet = new Set(mergedIds);
+        Object.keys(currentSets).forEach((otherId) => {
+          if (otherId === existingEntry.id) return;
+          const remaining = (currentSets[otherId]?.itemIds || []).filter((id) => !mergedSet.has(id));
+          if (remaining.length < 2) delete currentSets[otherId];
+          else currentSets[otherId] = { ...currentSets[otherId], itemIds: remaining };
+        });
+        currentSets[existingEntry.id] = { ...existingEntry, itemIds: mergedIds };
+        allMemberIds = mergedIds;
+      } else {
+        const setId = `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const memberObjects = items.filter((i) => uniqueIds.includes(i.id));
+        const name = preferredName?.trim() || suggestSetName(memberObjects);
+        currentSets[setId] = { id: setId, name, itemIds: uniqueIds };
+      }
+      itemSetsRef.current = currentSets;
+      setItemSets(currentSets);
+      syncAppState("item_sets", currentSets);
+      syncSetMemberTags(allMemberIds, explicitTags);
+      return currentSets;
+    },
+    [items, syncAppState, syncSetMemberTags, setItemSets]
+  );
+
+  const renameSet = useCallback(
+    (setId, rawName) => {
+      const clean = String(rawName || "").trim();
+      if (!setId || !clean) {
+        setRenamingSetId(null);
+        return;
+      }
+      const currentSets = { ...(itemSetsRef.current || {}) };
+      if (!currentSets[setId]) {
+        setRenamingSetId(null);
+        return;
+      }
+      currentSets[setId] = { ...currentSets[setId], name: clean };
+      itemSetsRef.current = currentSets;
+      setItemSets(currentSets);
+      syncAppState("item_sets", currentSets);
+      setRenamingSetId(null);
+      setRenameSetDraft("");
+    },
+    [syncAppState, setItemSets]
+  );
+
+  const ungroupSet = useCallback(
+    (setId) => {
+      if (!setId) return;
+      const currentSets = { ...(itemSetsRef.current || {}) };
+      if (!currentSets[setId]) return;
+      const removedName = currentSets[setId].name || "Set";
+      delete currentSets[setId];
+      itemSetsRef.current = currentSets;
+      setItemSets(currentSets);
+      syncAppState("item_sets", currentSets);
+      if (renamingSetId === setId) {
+        setRenamingSetId(null);
+        setRenameSetDraft("");
+      }
+      setExportToast(`Ungrouped "${removedName}"`);
+    },
+    [syncAppState, renamingSetId, setItemSets]
+  );
 
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const [selectedOutfitIds, setSelectedOutfitIds] = useState([]);
@@ -2134,13 +2688,7 @@ export default function App() {
   const [editOutfitAestheticDraft, setEditOutfitAestheticDraft] = useState("");
   const [savingEditedOutfit, setSavingEditedOutfit] = useState(false);
 
-  const [trips, setTrips] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("ffat_trips") || "[]");
-    } catch {
-      return [];
-    }
-  });
+  const [trips, setTrips] = usePersistedState("ffat_trips", []);
   const [tripSearch, setTripSearch] = useState("");
   const [tripsUsingLocal, setTripsUsingLocal] = useState(false);
   const [tripTitle, setTripTitle] = useState("");
@@ -2150,8 +2698,6 @@ export default function App() {
   const [tripStartDate, setTripStartDate] = useState("");
   const [tripEndDate, setTripEndDate] = useState("");
   const [savingTrip, setSavingTrip] = useState(false);
-
-  useEffect(() => { try { localStorage.setItem("ffat_trips", JSON.stringify(trips)); } catch {} }, [trips]);
 
   const [editingItemId, setEditingItemId] = useState(null);
   const [itemForm, setItemForm] = useState(EMPTY_PIECE);
@@ -2199,6 +2745,18 @@ export default function App() {
     ]);
   }, [sessionBrandTags, itemForm.brand, uploadQueue, existingBrandSuggestions]);
 
+  const livePatternSuggestions = useMemo(() => {
+    const queuePatterns = uploadQueue.map((q) => q.form?.pattern).filter(Boolean);
+    const savedPatterns = Object.values(itemPatterns || {}).filter(Boolean);
+    return dedupeCaseInsensitive([
+      ...PATTERN_OPTIONS,
+      ...sessionPatternTags,
+      itemForm.pattern,
+      ...queuePatterns,
+      ...savedPatterns,
+    ]).sort((a, b) => a.localeCompare(b));
+  }, [sessionPatternTags, itemForm.pattern, uploadQueue, itemPatterns]);
+
   const liveAestheticSuggestions = useMemo(() => {
     const queueTags = uploadQueue.flatMap((q) => (Array.isArray(q.form?.aesthetics) ? q.form.aesthetics : []));
     const activeTags = Array.isArray(itemForm.aesthetics) ? itemForm.aesthetics : [];
@@ -2213,13 +2771,21 @@ export default function App() {
 
   const activeAnalysisIdsRef = useRef(new Set());
   const queueRef = useRef([]);
-  queueRef.current = uploadQueue;
+  useEffect(() => {
+    queueRef.current = uploadQueue;
+  }, [uploadQueue]);
   const queueIndexRef = useRef(0);
-  queueIndexRef.current = queueIndex;
+  useEffect(() => {
+    queueIndexRef.current = queueIndex;
+  }, [queueIndex]);
   const editingItemIdRef = useRef(null);
-  editingItemIdRef.current = editingItemId;
+  useEffect(() => {
+    editingItemIdRef.current = editingItemId;
+  }, [editingItemId]);
   const aiGeneratedFieldsRef = useRef(new Set());
-  aiGeneratedFieldsRef.current = aiGeneratedFields;
+  useEffect(() => {
+    aiGeneratedFieldsRef.current = aiGeneratedFields;
+  }, [aiGeneratedFields]);
   const refillAnalysisWindowRef = useRef(null);
 
   const [editingOutfitTitle, setEditingOutfitTitle] = useState(false);
@@ -2384,16 +2950,29 @@ export default function App() {
             .in("key", [
               "item_sets",
               "item_brands",
+              "item_patterns",
+              "dismissed_set_pairs",
               "style_insights_history",
               "trend_cards",
               "weekly_trend_feed",
               "ai_correction_memory",
             ]);
           (stateRows || []).forEach((row) => {
-            if (row.key === "item_sets" && row.value && typeof row.value === "object") setItemSets(row.value);
+            if (row.key === "item_sets" && row.value && typeof row.value === "object") {
+              itemSetsRef.current = row.value;
+              setItemSets(row.value);
+            }
             if (row.key === "item_brands" && row.value && typeof row.value === "object") {
               itemBrandsRef.current = row.value;
               setItemBrands(row.value);
+            }
+            if (row.key === "item_patterns" && row.value && typeof row.value === "object") {
+              itemPatternsRef.current = row.value;
+              setItemPatterns(row.value);
+            }
+            if (row.key === "dismissed_set_pairs" && Array.isArray(row.value)) {
+              dismissedSetPairsRef.current = row.value;
+              setDismissedSetPairs(row.value);
             }
             if (row.key === "style_insights_history" && Array.isArray(row.value)) setInsightHistory(row.value);
             if (row.key === "trend_cards" && Array.isArray(row.value)) setCustomTrendCards(row.value);
@@ -2623,17 +3202,81 @@ export default function App() {
     try { await supabase.from("outfits").update({ deleted_at: null }).in("id", ids); } catch {}
   };
 
-  const handleBulkGroupSet = async () => {
-    if (selectedItemIds.length < 2) return;
+  const setToolbarAction = useMemo(() => {
+    if (selectedItemIds.length === 0) return null;
+    const matchedSetIds = Array.from(
+      new Set(selectedItemIds.map((id) => setByItemId[id]?.id).filter(Boolean))
+    );
+    if (matchedSetIds.length === 0) {
+      return selectedItemIds.length >= 2 ? { mode: "group", label: "Group as set" } : null;
+    }
+    if (matchedSetIds.length === 1 && selectedItemIds.every((id) => setByItemId[id]?.id === matchedSetIds[0])) {
+      return { mode: "ungroup", label: "Ungroup set", setId: matchedSetIds[0] };
+    }
+    return selectedItemIds.length >= 2
+      ? { mode: "merge", label: "Add to set", targetSetId: matchedSetIds[0] }
+      : null;
+  }, [selectedItemIds, setByItemId]);
+
+  const jumpToSet = useCallback((setId) => {
+    if (!setId) return;
+    setFavoritesOnly(false);
+    setArchivedOnly(false);
+    setDeletedItemsOnly(false);
+    setSetsOnly(true);
+    setDetailItem(null);
+    setFocusedSetId(setId);
+    setActiveTab("closet");
+    setIsAddingPiece(false);
+  }, []);
+
+  useEffect(() => {
+    if (!focusedSetId || !setsOnly || activeTab !== "closet") return;
+    const raf = requestAnimationFrame(() => {
+      const el = document.getElementById(`closet-set-${focusedSetId}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    const timer = setTimeout(() => setFocusedSetId(null), 2600);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+    };
+  }, [focusedSetId, setsOnly, activeTab]);
+
+  const handleBulkSetAction = () => {
+    if (!setToolbarAction) return;
+    if (setToolbarAction.mode === "ungroup") {
+      ungroupSet(setToolbarAction.setId);
+      setSelectedItemIds([]);
+      setNamingNewSet(false);
+      return;
+    }
+    if (setToolbarAction.mode === "merge") {
+      const targetName = itemSetsRef.current?.[setToolbarAction.targetSetId]?.name || "set";
+      linkItemsIntoSet(selectedItemIds, targetName);
+      setSelectedItemIds([]);
+      setNamingNewSet(false);
+      setExportToast(`Added to "${targetName}"`);
+      return;
+    }
     const selectedObjects = items.filter((i) => selectedItemSet.has(i.id));
-    const name = window.prompt("Name this set", suggestSetName(selectedObjects))?.trim();
-    if (!name) return;
-    const setId = `set-${Date.now()}`;
-    const ids = [...selectedItemIds];
-    const nextSets = { ...itemSets, [setId]: { id: setId, name, itemIds: ids } };
-    setItemSets(nextSets);
+    setNewSetNameDraft(suggestSetName(selectedObjects));
+    setNamingNewSet(true);
+  };
+
+  const handleConfirmNewSet = (e) => {
+    if (e) e.preventDefault();
+    if (selectedItemIds.length < 2) {
+      setNamingNewSet(false);
+      return;
+    }
+    const selectedObjects = items.filter((i) => selectedItemSet.has(i.id));
+    const cleanName = newSetNameDraft.trim() || suggestSetName(selectedObjects);
+    linkItemsIntoSet(selectedItemIds, cleanName);
     setSelectedItemIds([]);
-    syncAppState("item_sets", nextSets);
+    setNamingNewSet(false);
+    setNewSetNameDraft("");
+    setExportToast(`Grouped "${cleanName}"`);
   };
 
   const handleBulkFavoriteItems = async () => {
@@ -2765,6 +3408,10 @@ export default function App() {
     setAestheticSuggestError("");
     setPhotoEdit(DEFAULT_PHOTO_EDIT);
     setPhotoEditError("");
+    setSelectedSetMatchIds([]);
+    setInlineSetAiResults({});
+    setInlineSetAiError("");
+    pendingQueueSetLinksRef.current = [];
     setAutofillError("");
     setFormError("");
     setActiveTab("closet");
@@ -2795,6 +3442,7 @@ export default function App() {
         ? item.secondary_colors.slice(0, MAX_SECONDARY_COLORS)
         : [],
       color_name: item.color_name || "",
+      pattern: itemPatternsRef.current?.[item.id] || "",
       undertone: item.undertone || "",
       source: item.source || "",
       brand: itemBrandsRef.current?.[item.id] || "",
@@ -2802,7 +3450,7 @@ export default function App() {
       is_diy: Boolean(item.is_diy),
       aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
       occasions: Array.isArray(item.occasions) ? item.occasions.map(normalizePracticalityTag) : [],
-      image_url: item.image_url || "",
+      image_url: withAutoTrim(item.image_url || ""),
     });
     setAestheticDraft("");
     suggestAestheticsReqRef.current += 1;
@@ -2811,6 +3459,10 @@ export default function App() {
     setAestheticSuggestError("");
     setPhotoEdit(DEFAULT_PHOTO_EDIT);
     setPhotoEditError("");
+    setSelectedSetMatchIds([]);
+    setInlineSetAiResults({});
+    setInlineSetAiError("");
+    pendingQueueSetLinksRef.current = [];
     setAutofillError("");
     setFormError("");
     setActiveTab("closet");
@@ -2832,6 +3484,7 @@ export default function App() {
         ? item.secondary_colors.slice(0, MAX_SECONDARY_COLORS)
         : [],
       color_name: item.color_name || "",
+      pattern: itemPatternsRef.current?.[item.id] || "",
       undertone: item.undertone || "",
       source: item.source || "",
       brand: itemBrandsRef.current?.[item.id] || "",
@@ -2933,6 +3586,12 @@ export default function App() {
       nextAiFields.add("color_name");
     }
 
+    const incomingPattern = typeof data.pattern === "string" ? data.pattern.trim() : "";
+    if (incomingPattern && (!next.pattern || nextAiFields.has("pattern"))) {
+      next.pattern = incomingPattern;
+      nextAiFields.add("pattern");
+    }
+
     if (data.undertone && (!next.undertone || nextAiFields.has("undertone"))) {
       next.undertone = data.undertone;
       nextAiFields.add("undertone");
@@ -2966,10 +3625,11 @@ export default function App() {
     if (validOccasions.length) {
       if (!next.occasions.length) {
         next.occasions = validOccasions;
-      } else {
+        nextAiFields.add("occasions");
+      } else if (nextAiFields.has("occasions") || isReanalyze) {
         next.occasions = Array.from(new Set([...next.occasions, ...validOccasions]));
+        nextAiFields.add("occasions");
       }
-      nextAiFields.add("occasions");
     }
 
     return { nextForm: next, nextAiFields };
@@ -3224,7 +3884,7 @@ export default function App() {
   const handleSingleFileReplace = async (file) => {
     try {
       setUploading(true);
-      const rawUrl = await uploadToImageKit(file);
+      const rawUrl = withAutoTrim(await uploadToImageKit(file));
       setItemForm((prev) => ({ ...prev, image_url: rawUrl }));
       setUploading(false);
       if (!editingItemIdRef.current) await runAutoFill(rawUrl);
@@ -3244,7 +3904,9 @@ export default function App() {
       return next;
     });
     try {
-      const rawUrl = entry.form.image_url || (await uploadToImageKit(entry.file));
+      const rawUrl = entry.form.image_url
+        ? withAutoTrim(entry.form.image_url)
+        : withAutoTrim(await uploadToImageKit(entry.file));
       setUploadQueue((prev) => {
         const next = prev.map((q) =>
           q.id === entry.id ? { ...q, form: { ...q.form, image_url: rawUrl } } : q
@@ -3298,7 +3960,9 @@ export default function App() {
     },
     [analyzeQueueEntry]
   );
-  refillAnalysisWindowRef.current = triggerRollingAnalysis;
+  useEffect(() => {
+    refillAnalysisWindowRef.current = triggerRollingAnalysis;
+  }, [triggerRollingAnalysis]);
 
   const processFilesIntoQueue = async (fileList) => {
     const allImages = Array.from(fileList || []).filter((f) => f.type.startsWith("image/"));
@@ -3365,7 +4029,13 @@ export default function App() {
       ? overrideQueue
       : sourceQueue.map((q, idx) =>
           idx === queueIndex
-            ? { ...q, form: itemForm, aiFields: new Set(aiGeneratedFields), photoEdit }
+            ? {
+                ...q,
+                form: itemForm,
+                aiFields: new Set(aiGeneratedFields),
+                photoEdit,
+                selectedSetMatchIds,
+              }
             : q
         );
     queueRef.current = updated;
@@ -3377,6 +4047,9 @@ export default function App() {
     setAiGeneratedFields(new Set(target.aiFields || []));
     setPhotoEdit(target.photoEdit || DEFAULT_PHOTO_EDIT);
     setPhotoEditError("");
+    setSelectedSetMatchIds(Array.isArray(target.selectedSetMatchIds) ? target.selectedSetMatchIds : []);
+    setInlineSetAiResults({});
+    setInlineSetAiError("");
     setAutofillError(target.error || "");
     suggestAestheticsReqRef.current += 1;
     setSuggestingAesthetics(false);
@@ -3398,6 +4071,259 @@ export default function App() {
         return archivedOnly ? isArchived : !isArchived;
       }),
     [items, isItemDeleted, deletedItemsOnly, archivedSet, archivedOnly]
+  );
+
+  const suggestedSetGroups = useMemo(() => {
+    const eligible = items.filter((item) => !isItemDeleted(item) && !archivedSet.has(item.id));
+    return findSuggestedSetGroups(eligible, setByItemId, itemBrands, dismissedPairSet, 12, itemPatterns);
+  }, [items, isItemDeleted, archivedSet, setByItemId, itemBrands, itemPatterns, dismissedPairSet]);
+
+  const inlineSetCandidates = useMemo(() => {
+    if (!itemForm.image_url) return [];
+    const currentQueueEntry = uploadQueue[queueIndex] || null;
+    const currentKey = editingItemId || currentQueueEntry?.savedItemId || currentQueueEntry?.id || "__current__";
+    const currentSetId = (editingItemId && setByItemId[editingItemId]?.id) || (currentQueueEntry?.savedItemId && setByItemId[currentQueueEntry.savedItemId]?.id) || null;
+    const candidateItem = {
+      ...itemForm,
+      id: currentKey,
+      brand: itemForm.brand || "",
+      pattern: itemForm.pattern || "",
+    };
+
+    const matches = [];
+    const seenKeys = new Set([currentKey]);
+
+    // 1. Check other entries in the same bulk upload queue
+    uploadQueue.forEach((q, idx) => {
+      if (idx === queueIndex || !q?.form?.image_url) return;
+      const key = q.savedItemId || q.id;
+      if (!key || seenKeys.has(key)) return;
+      if (dismissedPairSet.has(makeSetPairKey(currentKey, key))) return;
+      if (currentSetId && q.savedItemId && setByItemId[q.savedItemId]?.id === currentSetId) return;
+      const other = { ...q.form, id: key };
+      const hit = scoreSetMatchPair(candidateItem, other, itemBrands, { sameQueue: true, patternMap: itemPatterns });
+      if (hit) {
+        seenKeys.add(key);
+        matches.push({
+          key,
+          source: "queue",
+          queueId: q.id,
+          itemId: q.savedItemId || null,
+          name: q.form.name || q.fileName || "Piece in queue",
+          category: q.form.category || "",
+          image_url: q.form.image_url,
+          aesthetics: Array.isArray(q.form.aesthetics) ? q.form.aesthetics : [],
+          occasions: Array.isArray(q.form.occasions) ? q.form.occasions : [],
+          color_family: q.form.color_family || "",
+          secondary_colors: Array.isArray(q.form.secondary_colors) ? q.form.secondary_colors : [],
+          color_name: q.form.color_name || "",
+          pattern: q.form.pattern || "",
+          undertone: q.form.undertone || "",
+          store: q.form.source || "",
+          brand: q.form.brand || "",
+          score: hit.score,
+          reason: hit.reason,
+        });
+      }
+    });
+
+    // 2. Check existing closet items (non-deleted, non-archived)
+    items.forEach((item) => {
+      if (!item?.id || !item.image_url || isItemDeleted(item) || archivedSet.has(item.id)) return;
+      if (seenKeys.has(item.id)) return;
+      if (dismissedPairSet.has(makeSetPairKey(currentKey, item.id))) return;
+      if (currentSetId && setByItemId[item.id]?.id === currentSetId) return;
+      const hit = scoreSetMatchPair(candidateItem, item, itemBrands, { patternMap: itemPatterns });
+      if (hit) {
+        seenKeys.add(item.id);
+        matches.push({
+          key: item.id,
+          source: "closet",
+          queueId: null,
+          itemId: item.id,
+          name: item.name || "Closet piece",
+          category: item.category || "",
+          image_url: item.image_url,
+          aesthetics: Array.isArray(item.aesthetics) ? item.aesthetics : [],
+          occasions: Array.isArray(item.occasions) ? item.occasions : [],
+          color_family: item.color_family || "",
+          secondary_colors: Array.isArray(item.secondary_colors) ? item.secondary_colors : [],
+          color_name: item.color_name || "",
+          pattern: itemPatterns[item.id] || "",
+          undertone: item.undertone || "",
+          store: item.source || "",
+          brand: itemBrands[item.id] || "",
+          score: hit.score,
+          reason: hit.reason,
+        });
+      }
+    });
+
+    return matches.sort((a, b) => b.score - a.score).slice(0, 6);
+  }, [itemForm, uploadQueue, queueIndex, editingItemId, setByItemId, dismissedPairSet, itemBrands, itemPatterns, items, isItemDeleted, archivedSet]);
+
+  const handleCheckInlineSetMatches = async () => {
+    if (!itemForm.image_url || !inlineSetCandidates.length || checkingInlineSetMatches) return;
+    setCheckingInlineSetMatches(true);
+    setInlineSetAiError("");
+    try {
+      const shortlist = inlineSetCandidates.slice(0, 4);
+      const data = await analyzeItemPhoto(itemForm.image_url, null, {
+        mode: "compare_set_match",
+        targetName: itemForm.name || "",
+        candidates: shortlist.map((c) => ({
+          id: c.key,
+          name: c.name,
+          category: c.category,
+          imageUrl: c.image_url,
+        })),
+      });
+      const nextMap = {};
+      (data?.matches || []).forEach((m) => {
+        nextMap[m.id] = m;
+      });
+      setInlineSetAiResults(nextMap);
+      // Auto-select any strong AI-confirmed matches
+      const confirmedKeys = (data?.matches || []).filter((m) => m.isMatch && m.confidence >= 0.65).map((m) => m.id);
+      if (confirmedKeys.length > 0) {
+        setSelectedSetMatchIds((prev) => Array.from(new Set([...prev, ...confirmedKeys])));
+      }
+    } catch (err) {
+      setInlineSetAiError(err.message || "Could not compare photos right now.");
+    } finally {
+      setCheckingInlineSetMatches(false);
+    }
+  };
+
+  const handleCheckDrawerGroup = async (group) => {
+    if (!group || group.items.length < 2 || checkingDrawerGroupKey) return;
+    setCheckingDrawerGroupKey(group.key);
+    try {
+      const [primary, ...rest] = group.items;
+      const data = await analyzeItemPhoto(primary.image_url, null, {
+        mode: "compare_set_match",
+        targetName: primary.name || "",
+        candidates: rest.map((c) => ({
+          id: c.id,
+          name: c.name,
+          category: c.category,
+          imageUrl: c.image_url,
+        })),
+      });
+      const matches = data?.matches || [];
+      const confirmed = matches.filter((m) => m.isMatch && m.confidence >= 0.65);
+      const summaryReason = confirmed[0]?.reason || matches[0]?.reason || "";
+      setSetDrawerAiResults((prev) => ({
+        ...prev,
+        [group.key]: {
+          verified: confirmed.length > 0,
+          matchedIds: new Set([primary.id, ...confirmed.map((m) => m.id)]),
+          reason: summaryReason,
+        },
+      }));
+      if (confirmed.length > 0) {
+        setSetDrawerSelectionMap((prev) => ({
+          ...prev,
+          [group.key]: [primary.id, ...confirmed.map((m) => m.id)],
+        }));
+      }
+    } catch (err) {
+      setSetDrawerAiResults((prev) => ({
+        ...prev,
+        [group.key]: { error: err.message || "Could not verify photos." },
+      }));
+    } finally {
+      setCheckingDrawerGroupKey("");
+    }
+  };
+
+  const resolveAndLinkSetSelections = useCallback(
+    (savedItemId, queueEntryId, selectedKeys, queueSnapshot = null, syncedTags = null) => {
+      if (!savedItemId) return;
+      const queueList = queueSnapshot || queueRef.current || [];
+      const directItemIds = [];
+      const unsavedTargetQueueIds = new Set();
+      const nextPending = [];
+
+      // 1. Resolve any previously pending cross-queue links targeting this newly saved queue item
+      if (queueEntryId && pendingQueueSetLinksRef.current.length > 0) {
+        pendingQueueSetLinksRef.current.forEach((link) => {
+          if (link.targetQueueId === queueEntryId && link.sourceItemId && link.sourceItemId !== savedItemId) {
+            directItemIds.push(link.sourceItemId);
+          } else {
+            nextPending.push(link);
+          }
+        });
+      } else {
+        nextPending.push(...pendingQueueSetLinksRef.current);
+      }
+
+      // 2. Process currently selected inline match keys
+      (selectedKeys || []).forEach((key) => {
+        if (!key || key === savedItemId) return;
+        const queueMatch = queueList.find((q) => q.id === key || q.savedItemId === key);
+        if (queueMatch) {
+          if (queueMatch.savedItemId && queueMatch.savedItemId !== savedItemId) {
+            directItemIds.push(queueMatch.savedItemId);
+          } else if (!queueMatch.savedItemId && queueMatch.id !== queueEntryId) {
+            unsavedTargetQueueIds.add(queueMatch.id);
+            nextPending.push({ sourceItemId: savedItemId, targetQueueId: queueMatch.id });
+          }
+        } else {
+          directItemIds.push(key);
+        }
+      });
+
+      pendingQueueSetLinksRef.current = nextPending;
+
+      // Pre-fill matching unsaved queue items with shared set fields (even if already analyzed)
+      // and lock those fields out of aiFields so a late background AI finish won't overwrite them.
+      if (syncedTags && unsavedTargetQueueIds.size > 0) {
+        const syncedAesthetics = dedupeCaseInsensitive(syncedTags.aesthetics || []);
+        const syncedOccasions = dedupeCaseInsensitive((syncedTags.occasions || []).map(normalizePracticalityTag));
+        const lockedKeys = [
+          "aesthetics",
+          "occasions",
+          ...(syncedTags.color_family ? ["color_family"] : []),
+          ...(Array.isArray(syncedTags.secondary_colors) ? ["secondary_colors"] : []),
+          ...(syncedTags.color_name ? ["color_name"] : []),
+          ...(syncedTags.pattern ? ["pattern"] : []),
+          ...(syncedTags.undertone ? ["undertone"] : []),
+          ...(syncedTags.source ? ["source"] : []),
+          ...(syncedTags.brand ? ["brand"] : []),
+        ];
+        const nextQueue = queueRef.current.map((q) => {
+          if (!unsavedTargetQueueIds.has(q.id)) return q;
+          const nextAiFields = new Set(q.aiFields || []);
+          lockedKeys.forEach((k) => nextAiFields.delete(k));
+          return {
+            ...q,
+            aiFields: nextAiFields,
+            form: {
+              ...q.form,
+              aesthetics: syncedAesthetics,
+              occasions: syncedOccasions,
+              ...(syncedTags.color_family ? { color_family: syncedTags.color_family } : {}),
+              ...(Array.isArray(syncedTags.secondary_colors)
+                ? { secondary_colors: syncedTags.secondary_colors }
+                : {}),
+              ...(syncedTags.color_name ? { color_name: syncedTags.color_name } : {}),
+              ...(syncedTags.pattern ? { pattern: syncedTags.pattern } : {}),
+              ...(syncedTags.undertone ? { undertone: syncedTags.undertone } : {}),
+              ...(syncedTags.source ? { source: syncedTags.source } : {}),
+              ...(syncedTags.brand ? { brand: syncedTags.brand } : {}),
+            },
+          };
+        });
+        queueRef.current = nextQueue;
+        setUploadQueue(nextQueue);
+      }
+
+      if (directItemIds.length > 0) {
+        linkItemsIntoSet([savedItemId, ...directItemIds], "", syncedTags);
+      }
+    },
+    [linkItemsIntoSet]
   );
 
   const editNavIndex = useMemo(
@@ -3443,11 +4369,15 @@ export default function App() {
       if (error) throw error;
 
       setItems((prev) => (existingId ? prev.map((i) => (i.id === existingId ? data : i)) : [data, ...prev]));
-      saveItemBrandsBatch([{ id: data.id, brand: formToSave.brand }]);
+      commitSavedItemSideEffects(data, formToSave);
+      resolveAndLinkSetSelections(
+        data.id,
+        currentEntry.id,
+        selectedSetMatchIds,
+        queueRef.current,
+        selectedSetMatchIds.length > 0 ? buildSyncedSetFields(finalPayload, formToSave) : null
+      );
       recordCorrection(currentEntry.aiOriginal, formToSave);
-      if (formToSave.source) rememberSessionStore(formToSave.source);
-      if (formToSave.brand) rememberSessionBrand(formToSave.brand);
-      (formToSave.aesthetics || []).forEach(rememberSessionAesthetic);
 
       const updated = queueRef.current.map((q, idx) =>
         idx === queueIndex
@@ -3458,17 +4388,23 @@ export default function App() {
               form: { ...formToSave },
               aiFields: new Set(aiGeneratedFields),
               photoEdit: DEFAULT_PHOTO_EDIT,
+              selectedSetMatchIds: [],
               error: "",
             }
           : q
       );
       queueRef.current = updated;
       setUploadQueue(updated);
+      setSelectedSetMatchIds([]);
 
       if (queueIndex < updated.length - 1) {
         selectQueueIndex(queueIndex + 1, updated);
+      } else if (updated.some((q) => q.status === "skipped")) {
+        setShowReviewSkippedPrompt(true);
       } else {
-        requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
+        const totalSaved = updated.filter((q) => q.status === "saved").length;
+        setExportToast(`Saved ${totalSaved} piece${totalSaved === 1 ? "" : "s"}`);
+        exitQueueToCloset();
       }
     } catch (err) {
       setFormError(err.message || "Could not save piece");
@@ -3598,6 +4534,10 @@ export default function App() {
     setAestheticSuggestError("");
     setPhotoEdit(DEFAULT_PHOTO_EDIT);
     setPhotoEditError("");
+    setSelectedSetMatchIds([]);
+    setInlineSetAiResults({});
+    setInlineSetAiError("");
+    pendingQueueSetLinksRef.current = [];
     setItemForm(EMPTY_PIECE);
   };
 
@@ -3633,6 +4573,7 @@ export default function App() {
 
     const savedRecords = [];
     const savedBrandEntries = [];
+    const savedPatternEntries = [];
     let savedCount = 0;
 
     try {
@@ -3662,16 +4603,27 @@ export default function App() {
           : await supabase.from("items").insert([payload]).select().single();
         if (error) throw error;
         recordCorrection(entry.aiOriginal, entryForm);
-        if (entryForm?.source) rememberSessionStore(entryForm.source);
-        if (entryForm?.brand) rememberSessionBrand(entryForm.brand);
-        (entryForm?.aesthetics || []).forEach(rememberSessionAesthetic);
+        commitSavedItemSideEffects(data, entryForm, { persistMeta: false });
         savedBrandEntries.push({ id: data.id, brand: entryForm.brand });
+        savedPatternEntries.push({ id: data.id, pattern: entryForm.pattern });
         savedRecords.push({ data, isUpdate: Boolean(existingId) });
         if (!existingId || entry.status !== "saved") savedCount += 1;
+        snapshot[i] = { ...entry, savedItemId: data.id, status: "saved" };
+        const entrySelectedMatches = i === queueIndex ? selectedSetMatchIds : entry.selectedSetMatchIds || [];
+        resolveAndLinkSetSelections(
+          data.id,
+          entry.id,
+          entrySelectedMatches,
+          snapshot,
+          entrySelectedMatches.length > 0 ? buildSyncedSetFields(payload, entryForm) : null
+        );
       }
 
       if (savedBrandEntries.length > 0) {
         saveItemBrandsBatch(savedBrandEntries);
+      }
+      if (savedPatternEntries.length > 0) {
+        saveItemPatternsBatch(savedPatternEntries);
       }
 
       if (savedRecords.length > 0) {
@@ -3744,9 +4696,16 @@ export default function App() {
           .select()
           .single();
         if (error) throw error;
-        saveItemBrandsBatch([{ id: data.id, brand: formToSave.brand }]);
-        if (formToSave.source) rememberSessionStore(formToSave.source);
-        if (formToSave.brand) rememberSessionBrand(formToSave.brand);
+        commitSavedItemSideEffects(data, formToSave, { rememberAesthetics: false });
+        const existingSet = Object.values(itemSetsRef.current || {}).find((g) =>
+          (g?.itemIds || []).includes(data.id)
+        );
+        const syncedTagsPayload = { aesthetics: finalPayload.aesthetics, occasions: finalPayload.occasions };
+        if (selectedSetMatchIds.length > 0) {
+          resolveAndLinkSetSelections(data.id, null, selectedSetMatchIds, [], syncedTagsPayload);
+        } else if (existingSet && (existingSet.itemIds || []).length > 1) {
+          syncSetMemberTags(existingSet.itemIds, syncedTagsPayload);
+        }
         const nextItems = items.map((i) => (i.id === editingItemId ? data : i));
         setItems(nextItems);
         setCanvasItems((prev) => prev.map((i) => (i.id === editingItemId ? data : i)));
@@ -3764,12 +4723,16 @@ export default function App() {
       if (error) throw error;
 
       setItems((prev) => (existingQueueId ? prev.map((i) => (i.id === existingQueueId ? data : i)) : [data, ...prev]));
-      saveItemBrandsBatch([{ id: data.id, brand: formToSave.brand }]);
+      commitSavedItemSideEffects(data, formToSave);
+      resolveAndLinkSetSelections(
+        data.id,
+        currentQueueEntry?.id || null,
+        selectedSetMatchIds,
+        queueRef.current,
+        selectedSetMatchIds.length > 0 ? buildSyncedSetFields(finalPayload, formToSave) : null
+      );
       recordCorrection(currentQueueEntry?.aiOriginal || singleAiOriginalRef.current, formToSave);
       singleAiOriginalRef.current = null;
-      if (formToSave.source) rememberSessionStore(formToSave.source);
-      if (formToSave.brand) rememberSessionBrand(formToSave.brand);
-      (formToSave.aesthetics || []).forEach(rememberSessionAesthetic);
 
       if (uploadQueue.length > 0) {
         const updated = queueRef.current.map((q, idx) =>
@@ -3781,6 +4744,7 @@ export default function App() {
                 form: { ...formToSave },
                 aiFields: new Set(aiGeneratedFields),
                 photoEdit: DEFAULT_PHOTO_EDIT,
+                selectedSetMatchIds: [],
                 error: "",
               }
             : q
@@ -3820,7 +4784,112 @@ export default function App() {
 
   const handleSaveItem = async (e) => {
     e.preventDefault();
+    if (!editingItemId && uploadQueue.length > 1) {
+      await handleQueueNext();
+      return;
+    }
     await saveCurrentItemRecord({ stayOpen: false });
+  };
+
+  const auditItems = useMemo(() => {
+    const flaggedTagRe = /^(grunge|streetwear)$/i;
+    return items
+      .filter((item) => item && !isItemDeleted(item) && !archivedSet.has(item.id))
+      .map((item) => {
+        const missing = [];
+        if (!itemPatterns[item.id]) missing.push("pattern");
+        if (!item.undertone) missing.push("undertone");
+        if (!item.color_name) missing.push("color_name");
+        if (!itemBrands[item.id]) missing.push("brand");
+        if (!item.source) missing.push("source");
+        const flaggedTags = [];
+        if ((item.color_name || "").trim().toLowerCase() === "espresso") flaggedTags.push("Espresso");
+        (Array.isArray(item.aesthetics) ? item.aesthetics : []).forEach((tag) => {
+          if (flaggedTagRe.test(String(tag || "").trim())) flaggedTags.push(tag);
+        });
+        return { item, missing, flaggedTags };
+      })
+      .filter((entry) => entry.missing.length > 0 || entry.flaggedTags.length > 0);
+  }, [items, isItemDeleted, archivedSet, itemPatterns, itemBrands]);
+
+  const filteredAuditItems = useMemo(() => {
+    if (auditFilter === "all") return auditItems;
+    if (auditFilter === "tags") return auditItems.filter((e) => e.flaggedTags.length > 0);
+    return auditItems.filter((e) => e.missing.includes(auditFilter));
+  }, [auditItems, auditFilter]);
+
+  const handleSaveAuditField = async (itemId, field, rawVal) => {
+    const clean = String(rawVal || "").trim();
+    setAuditItemErrors((prev) => {
+      if (!prev[itemId]) return prev;
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
+    if (field === "pattern") {
+      saveItemPatternsBatch([{ id: itemId, pattern: clean }]);
+      if (clean) rememberSessionPattern(clean);
+      return;
+    }
+    if (field === "brand") {
+      saveItemBrandsBatch([{ id: itemId, brand: clean }]);
+      if (clean) rememberSessionBrand(clean);
+      return;
+    }
+    const patch = { [field]: clean || null };
+    setItems((prev) => prev.map((i) => (i.id === itemId ? { ...i, ...patch } : i)));
+    setCanvasItems((prev) => prev.map((i) => (i.id === itemId ? { ...i, ...patch } : i)));
+    if (field === "source" && clean) rememberSessionStore(clean);
+    const { error } = await supabase.from("items").update(patch).eq("id", itemId);
+    if (error) {
+      setAuditItemErrors((prev) => ({
+        ...prev,
+        [itemId]: String(error.message || "Could not save field.").split("\n")[0].slice(0, 120),
+      }));
+    }
+  };
+
+  const handleFillAuditBlanks = async (entry) => {
+    const visualMissing = entry.missing.filter((f) => ["pattern", "undertone", "color_name"].includes(f));
+    if (!visualMissing.length || !entry.item.image_url || fillingAuditItemId) return;
+    setFillingAuditItemId(entry.item.id);
+    setAuditItemErrors((prev) => {
+      const next = { ...prev };
+      delete next[entry.item.id];
+      return next;
+    });
+    try {
+      const data = await analyzeItemPhoto(entry.item.image_url, null, {
+        mode: "fill_blanks",
+        missingFields: visualMissing,
+        itemContext: {
+          name: entry.item.name,
+          category: entry.item.category,
+          color_family: entry.item.color_family,
+          undertone: entry.item.undertone,
+        },
+      });
+      if (data.pattern && !itemPatternsRef.current?.[entry.item.id]) {
+        saveItemPatternsBatch([{ id: entry.item.id, pattern: data.pattern }]);
+        rememberSessionPattern(data.pattern);
+      }
+      const patch = {};
+      if (data.undertone && !entry.item.undertone) patch.undertone = data.undertone;
+      if (data.color_name && !entry.item.color_name) patch.color_name = data.color_name;
+      if (Object.keys(patch).length > 0) {
+        setItems((prev) => prev.map((i) => (i.id === entry.item.id ? { ...i, ...patch } : i)));
+        setCanvasItems((prev) => prev.map((i) => (i.id === entry.item.id ? { ...i, ...patch } : i)));
+        const { error } = await supabase.from("items").update(patch).eq("id", entry.item.id);
+        if (error) throw error;
+      }
+    } catch (err) {
+      setAuditItemErrors((prev) => ({
+        ...prev,
+        [entry.item.id]: String(err?.message || "Could not fill blanks.").split("\n")[0].slice(0, 120),
+      }));
+    } finally {
+      setFillingAuditItemId("");
+    }
   };
 
   const handleDeleteItem = async (item) => {
@@ -4056,6 +5125,7 @@ export default function App() {
         getItemColorFamilies(item).some((c) => c.toLowerCase().includes(q)) ||
         (item.source || "").toLowerCase().includes(q) ||
         (itemBrands[item.id] || "").toLowerCase().includes(q) ||
+        (itemPatterns[item.id] || "").toLowerCase().includes(q) ||
         (groupSet?.name || "").toLowerCase().includes(q) ||
         (item.aesthetics || []).some((a) => a.toLowerCase().includes(q))
       );
@@ -4070,10 +5140,24 @@ export default function App() {
       }
       return ((a.created_at ? new Date(a.created_at).getTime() : 0) - (b.created_at ? new Date(b.created_at).getTime() : 0)) * dir;
     });
-  }, [activeClosetPool, favoritesOnly, favoriteSet, setsOnly, setByItemId, categoryFilters, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, searchQuery, closetSortBy, closetSortDir, itemBrands]);
+  }, [activeClosetPool, favoritesOnly, favoriteSet, setsOnly, setByItemId, categoryFilters, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, searchQuery, closetSortBy, closetSortDir, itemBrands, itemPatterns]);
 
   useEffect(() => setVisibleCount(INFINITE_SCROLL_STEP), [searchQuery, categoryFilters, setsOnly, colorFamilyFilters, undertoneFilters, statusFilters, occasionFilters, favoritesOnly, archivedOnly, deletedItemsOnly, closetSortBy, closetSortDir, activeTab]);
   const visibleClosetItems = useMemo(() => filteredAndSortedItems.slice(0, visibleCount), [filteredAndSortedItems, visibleCount]);
+
+  const groupedClosetSets = useMemo(() => {
+    if (!setsOnly) return [];
+    const byId = new Map();
+    filteredAndSortedItems.forEach((item) => {
+      const group = setByItemId[item.id];
+      if (!group) return;
+      if (!byId.has(group.id)) {
+        byId.set(group.id, { ...group, members: [], allMemberCount: (group.itemIds || []).length });
+      }
+      byId.get(group.id).members.push(item);
+    });
+    return Array.from(byId.values());
+  }, [setsOnly, filteredAndSortedItems, setByItemId]);
 
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
@@ -4215,6 +5299,37 @@ export default function App() {
     setSelectedCanvasIds([item.id]);
     if (!canvasSeasons.length) setCanvasSeasons(inferSeasons(nextItems));
     pushHistory(nextItems, nextLayouts);
+  };
+
+  const handleAddSetToLook = (setItems) => {
+    const validPieces = (setItems || []).filter(Boolean);
+    if (!validPieces.length) return;
+    const toAdd = validPieces.filter((i) => !canvasIds.has(i.id));
+    if (toAdd.length > 0) {
+      const hasOuterwear =
+        canvasItems.some((i) => i.category === "Outerwear") ||
+        toAdd.some((i) => i.category === "Outerwear");
+      const nextItems = [...canvasItems, ...toAdd];
+      const nextLayouts = { ...layouts };
+      toAdd.forEach((item, idx) => {
+        nextLayouts[item.id] = getMoodboardLayout(item.category, canvasItems.length + idx, {
+          hasOuterwear,
+          tiltOffset: arrangeTiltOffset,
+          itemId: item.id,
+        });
+      });
+      setCanvasItems(nextItems);
+      setLayouts(nextLayouts);
+      setSelectedId(toAdd[toAdd.length - 1].id);
+      setSelectedCanvasIds(toAdd.map((i) => i.id));
+      if (!canvasSeasons.length) setCanvasSeasons(inferSeasons(nextItems));
+      pushHistory(nextItems, nextLayouts);
+    } else {
+      setSelectedId(validPieces[0].id);
+      setSelectedCanvasIds(validPieces.map((i) => i.id));
+    }
+    setActiveTab("outfits");
+    setOutfitView("style");
   };
 
   const loadItemsIntoMoodboard = (pieceList, suggestedTitle = "") => {
@@ -4380,7 +5495,8 @@ export default function App() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setBackdropGenNotice(`${data?.error || `Request failed (${res.status})`}${data?.details ? ` — ${data.details}` : ""}`);
+        const rawErr = String(data?.error || `Request failed (${res.status})`).split("\n")[0].trim();
+        setBackdropGenNotice(rawErr.length > 120 ? `${rawErr.slice(0, 117)}...` : rawErr);
         return;
       }
       if (data?.imageUrl) setCanvasBgUrl(data.imageUrl);
@@ -4754,7 +5870,10 @@ export default function App() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   <button type="button" onClick={() => toggleClosetTopFilter("favorites")} className={`rounded-full px-2.5 py-1 text-xs border ${favoritesOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Favorites</button>
-                  <button type="button" onClick={() => toggleClosetTopFilter("sets")} className={`rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Sets</button>
+                  <button type="button" onClick={() => toggleClosetTopFilter("sets")} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs border ${setsOnly ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50"}`}>
+                    <Link2 className="w-3 h-3" />
+                    <span>Sets</span>
+                  </button>
                   <button type="button" onClick={() => toggleClosetTopFilter("archived")} className={`rounded-full px-2.5 py-1 text-xs border ${archivedOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Archived</button>
                   <button type="button" onClick={() => toggleClosetTopFilter("deleted")} className={`rounded-full px-2.5 py-1 text-xs border ${deletedItemsOnly ? "bg-stone-900 text-white" : "bg-stone-50"}`}>Deleted</button>
                 </div>
@@ -4830,6 +5949,32 @@ export default function App() {
                 <div className="flex items-center justify-between gap-3 mb-3">
                   <p className="text-xs text-stone-500 tabular-nums">{filteredAndSortedItems.length} pieces</p>
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAuditDrawer(true)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 hover:border-stone-300 transition"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Needs details</span>
+                      {auditItems.length > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-full bg-stone-900 px-1 text-[10px] font-semibold text-white tabular-nums">
+                          {auditItems.length}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSetSuggestionsDrawer(true)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50 hover:border-stone-300 transition"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                      <span>Suggested sets</span>
+                      {suggestedSetGroups.length > 0 && (
+                        <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] rounded-full bg-stone-900 px-1 text-[10px] font-semibold text-white tabular-nums">
+                          {suggestedSetGroups.length}
+                        </span>
+                      )}
+                    </button>
                     <div className="inline-flex rounded-full border border-stone-200 bg-white p-0.5">
                       <button type="button" onClick={() => setGridCols(3)} className={`p-1.5 rounded-full ${gridCols === 3 ? "bg-stone-900 text-white" : "text-stone-500"}`}><Columns3 className="w-3.5 h-3.5" /></button>
                       <button type="button" onClick={() => setGridCols(5)} className={`p-1.5 rounded-full ${gridCols === 5 ? "bg-stone-900 text-white" : "text-stone-500"}`}><LayoutGrid className="w-3.5 h-3.5" /></button>
@@ -4841,84 +5986,230 @@ export default function App() {
                 {loading ? (
                   <div className="rounded-2xl border bg-white p-10 text-center text-sm text-stone-500">Loading your closet</div>
                 ) : (
-                  <>
-                    <div className={`grid ${closetGridClass} gap-3.5`}>
-                      {visibleClosetItems.map((item) => {
-                        const isChecked = selectedItemSet.has(item.id);
-                        const isFav = favoriteSet.has(item.id);
-                        const isDeleted = isItemDeleted(item);
-                        const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
-                        return (
-                          <div
-                            key={item.id}
-                            onClick={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
-                            className={`rounded-2xl border bg-white p-3 shadow-sm text-left flex flex-col min-w-0 cursor-pointer transition ${
-                              isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200 hover:border-stone-300"
-                            }`}
-                          >
-                            <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
-                              <div className="absolute top-2.5 left-2.5 z-10">
-                                <CardCheckbox
-                                  checked={isChecked}
-                                  label={`Select ${item.name}`}
-                                  onChange={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
-                                />
-                              </div>
-                              <img src={item.image_url} alt={item.name} className="h-full w-full object-contain pointer-events-none" />
+                  (() => {
+                    const renderClosetCard = (item) => {
+                      const isChecked = selectedItemSet.has(item.id);
+                      const isFav = favoriteSet.has(item.id);
+                      const isDeleted = isItemDeleted(item);
+                      const aes = Array.isArray(item.aesthetics) ? item.aesthetics : [];
+                      const groupSet = setByItemId[item.id];
+                      return (
+                        <div
+                          key={item.id}
+                          onClick={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
+                          className={`rounded-2xl border bg-white p-3 shadow-sm text-left flex flex-col min-w-0 cursor-pointer transition ${
+                            isChecked ? "border-stone-900 ring-1 ring-stone-900" : "border-stone-200 hover:border-stone-300"
+                          }`}
+                        >
+                          <div className="relative aspect-[4/5] w-full rounded-xl bg-stone-50 overflow-hidden flex items-center justify-center p-2">
+                            <div className="absolute top-2.5 left-2.5 z-10">
+                              <CardCheckbox
+                                checked={isChecked}
+                                label={`Select ${item.name}`}
+                                onChange={() => setSelectedItemIds((prev) => toggleInArray(prev, item.id))}
+                              />
                             </div>
-                            <div className="flex items-center gap-1 mt-2.5 overflow-x-auto no-scrollbar min-h-[24px]">
-                              {aes.map((a) => (
-                                <span key={a} className="shrink-0 whitespace-nowrap text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">{a}</span>
-                              ))}
-                            </div>
-                            <div className="mt-2 flex items-center gap-1.5 text-xs text-stone-500">
-                              <ColorDot hex={ITEM_STATUS_HEX[item.status] || BRAND_COLORS.owned} />
-                              <span>{item.status || "Owned"}</span>
-                              {outfitCountByItemId[item.id] > 0 && <span>· {outfitCountByItemId[item.id]} outfits</span>}
-                            </div>
-                            <div className="mt-auto pt-3 space-y-2">
-                              {isDeleted ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => { e.stopPropagation(); restoreItems([item]); }}
-                                  className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white"
-                                >
-                                  Restore piece
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={(e) => { e.stopPropagation(); addToCanvas(item); setActiveTab("outfits"); setOutfitView("style"); }}
-                                  className="w-full rounded-lg py-1.5 text-xs font-medium bg-stone-900 text-white hover:bg-stone-700"
-                                >
-                                  + Add to look
-                                </button>
-                              )}
-                              <div className="flex items-center justify-between px-0.5">
-                                <ActionIcon label="Delete" onClick={() => handleDeleteItem(item)} className="text-stone-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></ActionIcon>
-                                <ActionIcon label="Archive" onClick={() => toggleArchive(item)} className="text-stone-400 hover:text-stone-900"><Archive className="w-3.5 h-3.5" /></ActionIcon>
-                                <ActionIcon label="Favorite" onClick={() => toggleFavorite(item.id)} className={isFav ? "text-rose-500" : "text-stone-400"}><Heart className={`w-3.5 h-3.5 ${isFav ? "fill-rose-500" : ""}`} /></ActionIcon>
-                                <ActionIcon label="Details" onClick={() => setDetailItem(item)} className="text-stone-400 hover:text-stone-900"><Eye className="w-3.5 h-3.5" /></ActionIcon>
-                                <ActionIcon label="Edit" onClick={() => openEditPieceView(item)} className="text-stone-400 hover:text-stone-900"><Pencil className="w-3.5 h-3.5" /></ActionIcon>
-                              </div>
+                            {groupSet && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  jumpToSet(groupSet.id);
+                                }}
+                                title={groupSet.name || "View set"}
+                                aria-label={`Part of set: ${groupSet.name || "Set"}`}
+                                className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white/90 px-2 py-0.5 text-[10.5px] font-medium text-stone-700 shadow-xs backdrop-blur-sm hover:border-stone-400 hover:text-stone-900 transition"
+                              >
+                                <Link2 className="w-3 h-3 shrink-0" />
+                                <span className="tabular-nums">{(groupSet.itemIds || []).length}</span>
+                              </button>
+                            )}
+                            <img src={item.image_url} alt={item.name} className="h-full w-full object-contain pointer-events-none" />
+                          </div>
+                          <div className="flex items-center gap-1 mt-2.5 overflow-x-auto no-scrollbar min-h-[24px]">
+                            {aes.map((a) => (
+                              <span key={a} className="shrink-0 whitespace-nowrap text-[10.5px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-700">{a}</span>
+                            ))}
+                          </div>
+                          <div className="mt-2 flex items-center gap-1.5 text-xs text-stone-500">
+                            <ColorDot hex={ITEM_STATUS_HEX[item.status] || BRAND_COLORS.owned} />
+                            <span>{item.status || "Owned"}</span>
+                            {outfitCountByItemId[item.id] > 0 && <span>· {outfitCountByItemId[item.id]} outfits</span>}
+                          </div>
+                          <div className="mt-auto pt-3 space-y-2">
+                            {isDeleted ? (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); restoreItems([item]); }}
+                                className="w-full rounded-lg py-1.5 text-xs font-medium bg-emerald-700 text-white"
+                              >
+                                Restore piece
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); addToCanvas(item); setActiveTab("outfits"); setOutfitView("style"); }}
+                                className="w-full rounded-lg py-1.5 text-xs font-medium bg-stone-900 text-white hover:bg-stone-700"
+                              >
+                                + Add to look
+                              </button>
+                            )}
+                            <div className="flex items-center justify-between px-0.5">
+                              <ActionIcon label="Delete" onClick={() => handleDeleteItem(item)} className="text-stone-400 hover:text-rose-600"><Trash2 className="w-3.5 h-3.5" /></ActionIcon>
+                              <ActionIcon label="Archive" onClick={() => toggleArchive(item)} className="text-stone-400 hover:text-stone-900"><Archive className="w-3.5 h-3.5" /></ActionIcon>
+                              <ActionIcon label="Favorite" onClick={() => toggleFavorite(item.id)} className={isFav ? "text-rose-500" : "text-stone-400"}><Heart className={`w-3.5 h-3.5 ${isFav ? "fill-rose-500" : ""}`} /></ActionIcon>
+                              <ActionIcon label="Details" onClick={() => setDetailItem(item)} className="text-stone-400 hover:text-stone-900"><Eye className="w-3.5 h-3.5" /></ActionIcon>
+                              <ActionIcon label="Edit" onClick={() => openEditPieceView(item)} className="text-stone-400 hover:text-stone-900"><Pencil className="w-3.5 h-3.5" /></ActionIcon>
                             </div>
                           </div>
+                        </div>
+                      );
+                    };
+
+                    if (setsOnly) {
+                      if (groupedClosetSets.length === 0) {
+                        return (
+                          <div className="rounded-2xl border border-dashed border-stone-200 bg-white p-10 text-center space-y-2">
+                            <Link2 className="w-6 h-6 mx-auto text-stone-300" />
+                            <p className="text-sm font-medium text-stone-700">No matching sets</p>
+                            <p className="text-xs text-stone-500">
+                              Select multiple pieces in your closet and tap the chain icon to group them as a set.
+                            </p>
+                          </div>
                         );
-                      })}
-                    </div>
-                    {visibleCount < filteredAndSortedItems.length && (
-                      <div className="mt-6 flex flex-col items-center gap-2">
-                        <div ref={loadMoreSentinelRef} className="h-4 w-full" />
-                        <button
-                          type="button"
-                          onClick={() => setVisibleCount(filteredAndSortedItems.length)}
-                          className="rounded-full border border-stone-300 bg-white px-4 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
-                        >
-                          Show all ({filteredAndSortedItems.length - visibleCount} more)
-                        </button>
-                      </div>
-                    )}
-                  </>
+                      }
+                      return (
+                        <div className="space-y-4">
+                          {groupedClosetSets.map((group) => {
+                            const isRenaming = renamingSetId === group.id;
+                            const isFocused = focusedSetId === group.id;
+                            return (
+                              <section
+                                key={group.id}
+                                id={`closet-set-${group.id}`}
+                                className={`rounded-2xl border bg-white p-4 space-y-3.5 transition ${
+                                  isFocused
+                                    ? "border-stone-900 ring-2 ring-stone-900/20 shadow-md"
+                                    : "border-stone-200 shadow-xs"
+                                }`}
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-stone-100">
+                                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-700">
+                                      <Link2 className="w-3.5 h-3.5" />
+                                    </span>
+                                    {isRenaming ? (
+                                      <form
+                                        onSubmit={(e) => {
+                                          e.preventDefault();
+                                          renameSet(group.id, renameSetDraft);
+                                        }}
+                                        className="flex items-center gap-1.5 min-w-0 flex-1 max-w-sm"
+                                      >
+                                        <input
+                                          autoFocus
+                                          type="text"
+                                          value={renameSetDraft}
+                                          onChange={(e) => setRenameSetDraft(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === "Escape") {
+                                              setRenamingSetId(null);
+                                              setRenameSetDraft("");
+                                            }
+                                          }}
+                                          placeholder="Set name"
+                                          className="flex-1 min-w-0 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-sm font-medium text-stone-900 focus:outline-none focus:border-stone-900"
+                                        />
+                                        <button
+                                          type="submit"
+                                          className="rounded-lg bg-stone-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-stone-700"
+                                        >
+                                          Save
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setRenamingSetId(null);
+                                            setRenameSetDraft("");
+                                          }}
+                                          className="rounded-lg border border-stone-200 px-2 py-1 text-xs text-stone-600 hover:bg-stone-50"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </form>
+                                    ) : (
+                                      <div className="min-w-0">
+                                        <h3 className="text-sm font-semibold text-stone-900 truncate">
+                                          {group.name || "Untitled set"}
+                                        </h3>
+                                        <p className="text-[11px] text-stone-500 tabular-nums">
+                                          {group.members.length === group.allMemberCount
+                                            ? `${group.members.length} ${group.members.length === 1 ? "piece" : "pieces"}`
+                                            : `${group.members.length} of ${group.allMemberCount} pieces shown`}
+                                        </p>
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleAddSetToLook(group.members)}
+                                      className="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
+                                    >
+                                      + Add all to look
+                                    </button>
+                                    {!isRenaming && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setRenamingSetId(group.id);
+                                          setRenameSetDraft(group.name || "");
+                                        }}
+                                        className="rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                                      >
+                                        Rename
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => ungroupSet(group.id)}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:border-rose-200 hover:text-rose-600 hover:bg-rose-50/40"
+                                    >
+                                      <Unlink2 className="w-3.5 h-3.5" />
+                                      <span>Ungroup</span>
+                                    </button>
+                                  </div>
+                                </div>
+                                <div className={`grid ${closetGridClass} gap-3.5`}>
+                                  {group.members.map(renderClosetCard)}
+                                </div>
+                              </section>
+                            );
+                          })}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <>
+                        <div className={`grid ${closetGridClass} gap-3.5`}>
+                          {visibleClosetItems.map(renderClosetCard)}
+                        </div>
+                        {visibleCount < filteredAndSortedItems.length && (
+                          <div className="mt-6 flex flex-col items-center gap-2">
+                            <div ref={loadMoreSentinelRef} className="h-4 w-full" />
+                            <button
+                              type="button"
+                              onClick={() => setVisibleCount(filteredAndSortedItems.length)}
+                              className="rounded-full border border-stone-300 bg-white px-4 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50"
+                            >
+                              Show all ({filteredAndSortedItems.length - visibleCount} more)
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()
                 )}
               </div>
             </div>
@@ -4933,15 +6224,27 @@ export default function App() {
                 <ArrowLeft className="w-4 h-4" />
                 Back to closet
               </button>
-              <button
-                type="button"
-                disabled={analyzing || !itemForm.image_url}
-                onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, true)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${analyzing ? "animate-spin" : ""}`} />
-                Re-analyze
-              </button>
+              <div className="flex items-center gap-2">
+                {!editingItemId && uploadQueue.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={savingItem || uploading}
+                    onClick={() => requestExitQueue({ type: "closet" })}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  >
+                    Finish
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={analyzing || !itemForm.image_url}
+                  onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${analyzing ? "animate-spin" : ""}`} />
+                  Re-analyze
+                </button>
+              </div>
             </div>
 
             <form onSubmit={handleSaveItem} className="rounded-2xl border border-stone-200 bg-white p-5 sm:p-6 shadow-sm space-y-5">
@@ -5320,7 +6623,7 @@ export default function App() {
                     </div>
                   </div>
                   
-                  {/* Side-by-side wrapping color chips: Primary + Primary color name | Secondary (hiding primary) + Undertone */}
+                  {/* Side-by-side wrapping color chips: Primary + Primary color name + Undertone | Secondary (hiding primary) + Pattern / Print */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-stone-200/80">
                     <div className="space-y-3">
                       <div>
@@ -5357,9 +6660,30 @@ export default function App() {
                             setItemForm({ ...itemForm, color_name: val });
                           }}
                           options={SHADE_SUGGESTIONS_BY_FAMILY[itemForm.color_family] || []}
-                          placeholder="e.g., Bright orange, Coral, Lilac"
+                          placeholder="e.g., Taupe, Chocolate, Coral"
                           customLabel="Use shade"
                         />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1.5">Undertone</label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {UNDERTONE_OPTIONS.map(({ label, hex }) => {
+                            const active = itemForm.undertone === label;
+                            return (
+                              <button
+                                key={label}
+                                type="button"
+                                onClick={() => { markFormFieldManual("undertone"); setItemForm({ ...itemForm, undertone: active ? "" : label }); }}
+                                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs border transition ${
+                                  active ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-400"
+                                }`}
+                              >
+                                <ColorDot hex={hex} />
+                                <span>{label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
 
@@ -5400,27 +6724,23 @@ export default function App() {
                         </div>
                       </div>
 
-
                       <div>
-                        <label className="block text-xs font-medium text-stone-600 mb-1.5">Undertone</label>
-                        <div className="flex flex-wrap gap-1.5">
-                          {UNDERTONE_OPTIONS.map(({ label, hex }) => {
-                            const active = itemForm.undertone === label;
-                            return (
-                              <button
-                                key={label}
-                                type="button"
-                                onClick={() => { markFormFieldManual("undertone"); setItemForm({ ...itemForm, undertone: active ? "" : label }); }}
-                                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs border transition ${
-                                  active ? "bg-stone-900 text-white border-stone-900" : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-400"
-                                }`}
-                              >
-                                <ColorDot hex={hex} />
-                                <span>{label}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
+                        <label className="block text-xs font-medium text-stone-600 mb-1">Pattern / Print</label>
+                        <TagTypeahead
+                          value={itemForm.pattern || ""}
+                          onChange={(val) => {
+                            markFormFieldManual("pattern");
+                            setItemForm({ ...itemForm, pattern: val });
+                          }}
+                          onSelect={(val) => {
+                            markFormFieldManual("pattern");
+                            rememberSessionPattern(val);
+                            setItemForm({ ...itemForm, pattern: val });
+                          }}
+                          options={livePatternSuggestions}
+                          placeholder="e.g., Solid, Plaid, Leopard, Striped"
+                          customLabel="Use pattern"
+                        />
                       </div>
                     </div>
                   </div>
@@ -5503,28 +6823,213 @@ export default function App() {
                       ))}
                     </div>
                   </div>
+                  {inlineSetCandidates.length > 0 && (
+                    <div className="rounded-xl border border-stone-200 bg-stone-50/80 p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Link2 className="w-3.5 h-3.5 text-stone-600 shrink-0" />
+                          <span className="text-xs font-medium text-stone-800">Matches with</span>
+                          <span className="text-[11px] text-stone-500 truncate">
+                            Tap to link as a set
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCheckInlineSetMatches}
+                          disabled={checkingInlineSetMatches}
+                          className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-0.5 text-[11px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50 shrink-0"
+                        >
+                          <Sparkles className={`w-3 h-3 ${checkingInlineSetMatches ? "animate-pulse" : ""}`} />
+                          {checkingInlineSetMatches ? "Checking…" : "Check photos"}
+                        </button>
+                      </div>
+                      {inlineSetAiError && (
+                        <p className="text-[11px] text-amber-700">{inlineSetAiError}</p>
+                      )}
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {inlineSetCandidates.map((cand) => {
+                          const isSelected = selectedSetMatchIds.includes(cand.key);
+                          const ai = inlineSetAiResults[cand.key];
+                          const aiRejected = ai && !ai.isMatch;
+                          const aiConfirmed = ai && ai.isMatch && ai.confidence >= 0.65;
+                          const currentKey = editingItemId || uploadQueue[queueIndex]?.savedItemId || uploadQueue[queueIndex]?.id || "";
+                          return (
+                            <div
+                              key={cand.key}
+                              className={`relative shrink-0 w-24 rounded-xl border bg-white p-1.5 text-left transition ${
+                                isSelected
+                                  ? "border-stone-900 ring-1 ring-stone-900"
+                                  : aiRejected
+                                  ? "border-stone-200 opacity-50"
+                                  : "border-stone-200 hover:border-stone-400"
+                              }`}
+                            >
+                              {currentKey && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    dismissSetPairs([makeSetPairKey(currentKey, cand.key)]);
+                                    setSelectedSetMatchIds((prev) => prev.filter((id) => id !== cand.key));
+                                  }}
+                                  title="Not a set — don't suggest again"
+                                  aria-label={`Dismiss match ${cand.name}`}
+                                  className="absolute -top-1.5 -right-1.5 z-10 rounded-full border border-stone-200 bg-white p-0.5 text-stone-400 shadow-xs hover:text-stone-800"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const alreadySelected = selectedSetMatchIds.includes(cand.key);
+                                  setSelectedSetMatchIds((prev) =>
+                                    alreadySelected
+                                      ? prev.filter((id) => id !== cand.key)
+                                      : [...prev, cand.key]
+                                  );
+                                  // When selecting a matching piece, pull shared set tags & details into this form
+                                  // and lock them out of aiFields so a late background AI finish won't overwrite them.
+                                  if (!alreadySelected) {
+                                    const locked = [];
+                                    setItemForm((prev) => {
+                                      const next = { ...prev };
+                                      if (cand.aesthetics.length > 0) {
+                                        next.aesthetics = dedupeCaseInsensitive([
+                                          ...(prev.aesthetics || []),
+                                          ...cand.aesthetics,
+                                        ]);
+                                        locked.push("aesthetics");
+                                      }
+                                      if (cand.occasions.length > 0) {
+                                        next.occasions = dedupeCaseInsensitive(
+                                          [...(prev.occasions || []), ...cand.occasions].map(normalizePracticalityTag)
+                                        );
+                                        locked.push("occasions");
+                                      }
+                                      if (cand.color_family) {
+                                        next.color_family = cand.color_family;
+                                        locked.push("color_family");
+                                      }
+                                      if (Array.isArray(cand.secondary_colors) && cand.secondary_colors.length > 0) {
+                                        next.secondary_colors = cand.secondary_colors;
+                                        locked.push("secondary_colors");
+                                      }
+                                      if (cand.color_name) {
+                                        next.color_name = cand.color_name;
+                                        locked.push("color_name");
+                                      }
+                                      if (cand.pattern) {
+                                        next.pattern = cand.pattern;
+                                        locked.push("pattern");
+                                      }
+                                      if (cand.undertone) {
+                                        next.undertone = cand.undertone;
+                                        locked.push("undertone");
+                                      }
+                                      if (cand.store && !prev.source) {
+                                        next.source = cand.store;
+                                        locked.push("source");
+                                      }
+                                      if (cand.brand && !prev.brand) {
+                                        next.brand = cand.brand;
+                                        locked.push("brand");
+                                      }
+                                      return next;
+                                    });
+                                    if (locked.length > 0) {
+                                      setAiGeneratedFields((prev) => {
+                                        const next = new Set(prev);
+                                        locked.forEach((k) => next.delete(k));
+                                        return next;
+                                      });
+                                    }
+                                  }
+                                }}
+                                className="w-full text-left"
+                              >
+                                <div className="relative h-16 w-full rounded-lg bg-stone-50 flex items-center justify-center overflow-hidden mb-1">
+                                  <img src={cand.image_url} alt={cand.name} className="h-full w-full object-contain" />
+                                  {isSelected && (
+                                    <span
+                                      className="absolute bottom-1 right-1 h-4 w-4 rounded-full flex items-center justify-center text-white shadow-xs"
+                                      style={{ backgroundColor: BRAND_COLORS.owned }}
+                                    >
+                                      <Check className="w-2.5 h-2.5" />
+                                    </span>
+                                  )}
+                                  {cand.source === "queue" && (
+                                    <span className="absolute top-1 left-1 rounded bg-stone-900/75 px-1 py-0.5 text-[9px] font-medium leading-none text-white">
+                                      Queue
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[10px] font-medium text-stone-800 leading-tight line-clamp-1">
+                                  {cand.name}
+                                </p>
+                                <p
+                                  className={`text-[9px] leading-tight line-clamp-1 mt-0.5 ${
+                                    aiConfirmed ? "text-emerald-700 font-medium" : "text-stone-500"
+                                  }`}
+                                  title={ai?.reason || cand.reason}
+                                >
+                                  {aiConfirmed ? `✓ ${ai.reason || "Visual match"}` : aiRejected ? "Unlikely match" : cand.reason}
+                                </p>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      {selectedSetMatchIds.length > 0 && (
+                        <p className="text-[11px] text-stone-600">
+                          {selectedSetMatchIds.length} selected — will link as a set and pre-fill shared details when you save.
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {duplicateMatch && !duplicateWarningDismissed && (
-                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5"><AlertTriangle className="w-4 h-4 text-rose-600" /> Looks familiar? <strong>{duplicateMatch.matchName}</strong></span>
-                      <button type="button" onClick={() => setDuplicateWarningDismissed(true)} className="rounded border bg-white px-2.5 py-1">Add anyway</button>
+                    <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {duplicateMatch.image_url ? (
+                          <div className="h-12 w-12 shrink-0 rounded-lg border border-amber-200 bg-white overflow-hidden flex items-center justify-center">
+                            <img
+                              src={duplicateMatch.image_url}
+                              alt={duplicateMatch.matchName}
+                              className="h-full w-full object-contain"
+                            />
+                          </div>
+                        ) : (
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                        )}
+                        <div className="min-w-0">
+                          <div className="inline-flex items-center gap-1 text-amber-900 font-medium">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>Looks familiar?</span>
+                          </div>
+                          <p className="font-semibold text-stone-900 truncate">{duplicateMatch.matchName}</p>
+                          <p className="text-[11px] text-amber-800/80 truncate">
+                            {duplicateMatch.category ? `${duplicateMatch.category} · ` : ""}
+                            Already in {duplicateMatch.source}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setDuplicateWarningDismissed(true)}
+                        className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 font-medium text-stone-800 hover:bg-amber-100/60"
+                      >
+                        Add anyway
+                      </button>
                     </div>
                   )}
                   {formError && <p className="text-xs text-rose-700">{formError}</p>}
-                  <button
-                    type="submit"
-                    disabled={savingItem || uploading}
-                    className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
-                  >
-                    {savingItem ? "Saving" : editingItemId ? "Save changes" : "Add to closet"}
-                  </button>
-
-                  {uploadQueue.length > 1 && (
+                  {!editingItemId && uploadQueue.length > 1 ? (
                     <div className="grid grid-cols-3 gap-2 pt-3 border-t border-stone-200/80 text-xs">
                       <button
                         type="button"
                         disabled={queueIndex === 0 || savingItem || uploading}
                         onClick={() => selectQueueIndex(queueIndex - 1)}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white py-2.5 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
                       >
                         <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                         <span>Previous</span>
@@ -5533,20 +7038,35 @@ export default function App() {
                         type="button"
                         disabled={savingItem || uploading}
                         onClick={handleSkipQueueItem}
-                        className="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+                        className="inline-flex items-center justify-center rounded-lg border border-stone-300 bg-white py-2.5 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
                       >
                         Skip
                       </button>
                       <button
-                        type="button"
-                        disabled={queueIndex >= uploadQueue.length - 1 || savingItem || uploading}
-                        onClick={handleQueueNext}
-                        className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-stone-300 bg-white py-2 font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-40"
+                        type="submit"
+                        disabled={savingItem || uploading}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-stone-900 py-2.5 font-medium text-white hover:bg-stone-700 disabled:bg-stone-300 disabled:text-stone-600"
                       >
-                        <span>{savingItem ? "Saving…" : "Next"}</span>
-                        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {savingItem
+                            ? "Saving…"
+                            : queueIndex >= uploadQueue.length - 1
+                            ? "Done"
+                            : "Next"}
+                        </span>
+                        {!savingItem && queueIndex < uploadQueue.length - 1 && (
+                          <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                        )}
                       </button>
                     </div>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={savingItem || uploading}
+                      className="w-full rounded-lg bg-stone-900 py-2.5 text-sm font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                    >
+                      {savingItem ? "Saving…" : editingItemId ? "Save changes" : "Add to closet"}
+                    </button>
                   )}
 
                   {editingItemId && editNavIndex !== -1 && uploadQueue.length <= 1 && (
@@ -6406,14 +7926,68 @@ export default function App() {
 
       {/* BULK TOOLBAR */}
       {activeTab === "closet" && !isAddingPiece && selectedItemIds.length > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 rounded-full border bg-white/80 backdrop-blur-xl px-4 py-2 shadow-2xl">
-          <span className="text-xs font-semibold tabular-nums">{selectedItemIds.length} selected</span>
-          <GlassToolbarButton label="Delete" onClick={handleBulkDeleteItems}><Trash2 className="w-4 h-4" /></GlassToolbarButton>
-          <GlassToolbarButton label="Restore" onClick={handleBulkRestoreItems}><RotateCcw className="w-4 h-4" /></GlassToolbarButton>
-          <GlassToolbarButton label="Archive" onClick={handleBulkArchiveItems}><Archive className="w-4 h-4" /></GlassToolbarButton>
-          <GlassToolbarButton label="Favorite" onClick={handleBulkFavoriteItems}><Heart className="w-4 h-4" /></GlassToolbarButton>
-          {selectedItemIds.length >= 2 && <GlassToolbarButton label="Group as set" onClick={handleBulkGroupSet}><Layers className="w-4 h-4" /></GlassToolbarButton>}
-          <GlassToolbarButton label="Clear selection" onClick={() => setSelectedItemIds([])}><X className="w-4 h-4" /></GlassToolbarButton>
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2">
+          {namingNewSet && selectedItemIds.length >= 2 && (
+            <form
+              onSubmit={handleConfirmNewSet}
+              className="flex items-center gap-2 rounded-full border border-stone-200 bg-white/95 backdrop-blur-xl px-3 py-1.5 shadow-xl"
+            >
+              <Link2 className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+              <input
+                autoFocus
+                type="text"
+                value={newSetNameDraft}
+                onChange={(e) => setNewSetNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setNamingNewSet(false);
+                    setNewSetNameDraft("");
+                  }
+                }}
+                placeholder="Name this set"
+                className="w-48 bg-transparent text-xs font-medium text-stone-900 placeholder:text-stone-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="rounded-full bg-stone-900 px-3 py-1 text-xs font-medium text-white hover:bg-stone-700"
+              >
+                Save set
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNamingNewSet(false);
+                  setNewSetNameDraft("");
+                }}
+                aria-label="Cancel naming set"
+                className="rounded-full p-1 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
+          <div className="flex items-center gap-2 rounded-full border bg-white/80 backdrop-blur-xl px-4 py-2 shadow-2xl">
+            <span className="text-xs font-semibold tabular-nums">{selectedItemIds.length} selected</span>
+            <GlassToolbarButton label="Delete" onClick={handleBulkDeleteItems}><Trash2 className="w-4 h-4" /></GlassToolbarButton>
+            <GlassToolbarButton label="Restore" onClick={handleBulkRestoreItems}><RotateCcw className="w-4 h-4" /></GlassToolbarButton>
+            <GlassToolbarButton label="Archive" onClick={handleBulkArchiveItems}><Archive className="w-4 h-4" /></GlassToolbarButton>
+            <GlassToolbarButton label="Favorite" onClick={handleBulkFavoriteItems}><Heart className="w-4 h-4" /></GlassToolbarButton>
+            {setToolbarAction && (
+              <GlassToolbarButton label={setToolbarAction.label} onClick={handleBulkSetAction}>
+                {setToolbarAction.mode === "ungroup" ? <Unlink2 className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+              </GlassToolbarButton>
+            )}
+            <GlassToolbarButton
+              label="Clear selection"
+              onClick={() => {
+                setSelectedItemIds([]);
+                setNamingNewSet(false);
+                setNewSetNameDraft("");
+              }}
+            >
+              <X className="w-4 h-4" />
+            </GlassToolbarButton>
+          </div>
         </div>
       )}
 
@@ -6443,11 +8017,34 @@ export default function App() {
       {/* REVIEW SKIPPED MODAL */}
       {showReviewSkippedPrompt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={exitQueueToCloset}>
-          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl text-left space-y-4">
-            <h3 className="text-base font-semibold">Revisit skipped pieces?</h3>
-            <div className="flex items-center justify-end gap-2">
-              <button type="button" onClick={exitQueueToCloset} className="rounded-lg border px-4 py-2 text-xs">Back to closet</button>
-              <button type="button" onClick={() => { const idx = uploadQueue.findIndex((q) => q.status === "skipped"); setShowReviewSkippedPrompt(false); if (idx !== -1) selectQueueIndex(idx); }} className="rounded-lg bg-stone-900 text-white px-4 py-2 text-xs">Revisit skipped pieces?</button>
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl text-center space-y-4">
+            <div className="space-y-1.5">
+              <h3 className="text-base font-semibold text-stone-900">Revisit skipped pieces?</h3>
+              <p className="text-xs text-stone-500">
+                {skippedEntries.length === 1
+                  ? "The 1 piece you skipped won't be added to your closet."
+                  : `The ${skippedEntries.length} pieces you skipped won't be added to your closet.`}
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={exitQueueToCloset}
+                className="rounded-lg border border-stone-300 bg-white px-4 py-2 text-xs font-medium text-stone-800 hover:bg-stone-50"
+              >
+                Done
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idx = uploadQueue.findIndex((q) => q.status === "skipped");
+                  setShowReviewSkippedPrompt(false);
+                  if (idx !== -1) selectQueueIndex(idx);
+                }}
+                className="rounded-lg bg-stone-900 text-white px-4 py-2 text-xs font-medium hover:bg-stone-700"
+              >
+                View skipped pieces
+              </button>
             </div>
           </div>
         </div>
@@ -6525,6 +8122,409 @@ export default function App() {
         </div>
       )}
 
+      {/* SUGGESTED SETS SLIDE-OVER DRAWER */}
+      {showSetSuggestionsDrawer && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[1px]"
+          onClick={() => setShowSetSuggestionsDrawer(false)}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md h-full bg-white shadow-2xl flex flex-col"
+          >
+            <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-stone-200">
+              <div>
+                <h3 className="text-base font-semibold text-stone-900">Suggested sets</h3>
+                <p className="text-xs text-stone-500">
+                  Select matching pieces to link them together, or dismiss pairs permanently.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSetSuggestionsDrawer(false)}
+                aria-label="Close suggested sets"
+                className="rounded-full p-1.5 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {suggestedSetGroups.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-stone-200 bg-stone-50 p-8 text-center space-y-1.5">
+                  <Link2 className="w-6 h-6 mx-auto text-stone-300" />
+                  <p className="text-sm font-medium text-stone-700">No suggested sets right now</p>
+                  <p className="text-xs text-stone-500">
+                    When unlinked pieces share prints, fabrics, brands, or shades, they'll show up here.
+                  </p>
+                </div>
+              ) : (
+                suggestedSetGroups.map((group) => {
+                  const selectedIds = setDrawerSelectionMap[group.key] ?? group.items.map((i) => i.id);
+                  const aiResult = setDrawerAiResults[group.key];
+                  const isChecking = checkingDrawerGroupKey === group.key;
+                  return (
+                    <div
+                      key={group.key}
+                      className="rounded-2xl border border-stone-200 bg-white p-3.5 space-y-3 shadow-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-stone-900 truncate">{group.name}</p>
+                          <p className="text-[11px] text-stone-500 truncate">{group.reason}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleCheckDrawerGroup(group)}
+                          disabled={Boolean(checkingDrawerGroupKey)}
+                          className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-45 shrink-0"
+                        >
+                          <Sparkles className={`w-3 h-3 ${isChecking ? "animate-pulse" : ""}`} />
+                          {isChecking ? "Checking…" : "Check photos"}
+                        </button>
+                      </div>
+
+                      {aiResult && !aiResult.error && (
+                        <p
+                          className={`text-[11px] rounded-lg px-2.5 py-1.5 ${
+                            aiResult.verified
+                              ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                              : "bg-stone-50 text-stone-600 border border-stone-200"
+                          }`}
+                        >
+                          {aiResult.verified
+                            ? `Visual match: ${aiResult.reason || "Looks like a coordinated set"}`
+                            : `Unlikely set match${aiResult.reason ? ` — ${aiResult.reason}` : ""}`}
+                        </p>
+                      )}
+                      {aiResult?.error && (
+                        <p className="text-[11px] text-amber-700">{aiResult.error}</p>
+                      )}
+
+                      <div className="grid grid-cols-3 gap-2">
+                        {group.items.map((item) => {
+                          const isSelected = selectedIds.includes(item.id);
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() =>
+                                setSetDrawerSelectionMap((prev) => {
+                                  const curr = prev[group.key] ?? group.items.map((i) => i.id);
+                                  const next = curr.includes(item.id)
+                                    ? curr.filter((id) => id !== item.id)
+                                    : [...curr, item.id];
+                                  return { ...prev, [group.key]: next };
+                                })
+                              }
+                              className={`relative rounded-xl border p-1.5 text-left transition ${
+                                isSelected
+                                  ? "border-stone-900 ring-1 ring-stone-900 bg-white"
+                                  : "border-stone-200 bg-stone-50 opacity-55 hover:opacity-85"
+                              }`}
+                            >
+                              <div className="relative h-20 w-full rounded-lg bg-stone-50 flex items-center justify-center overflow-hidden mb-1">
+                                <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
+                                {isSelected && (
+                                  <span
+                                    className="absolute bottom-1 right-1 h-4 w-4 rounded-full flex items-center justify-center text-white shadow-xs"
+                                    style={{ backgroundColor: BRAND_COLORS.owned }}
+                                  >
+                                    <Check className="w-2.5 h-2.5" />
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] font-medium text-stone-800 leading-tight line-clamp-1">
+                                {item.name}
+                              </p>
+                              <p className="text-[9px] text-stone-500 leading-tight">{item.category}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center justify-end gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            dismissSetPairs(group.pairKeys);
+                            setSetDrawerSelectionMap((prev) => {
+                              const next = { ...prev };
+                              delete next[group.key];
+                              return next;
+                            });
+                          }}
+                          className="rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-600 hover:bg-stone-50"
+                        >
+                          Dismiss
+                        </button>
+                        <button
+                          type="button"
+                          disabled={selectedIds.length < 2}
+                          onClick={() => {
+                            const selectedObjs = group.items.filter((i) => selectedIds.includes(i.id));
+                            linkItemsIntoSet(selectedIds, suggestSetName(selectedObjs));
+                            setSetDrawerSelectionMap((prev) => {
+                              const next = { ...prev };
+                              delete next[group.key];
+                              return next;
+                            });
+                            setExportToast(`Linked ${selectedIds.length} pieces as set`);
+                          }}
+                          className="rounded-lg bg-stone-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-stone-700 disabled:bg-stone-300"
+                        >
+                          Link as set
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* NEEDS DETAILS AUDIT DRAWER */}
+      {showAuditDrawer && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-black/35"
+          onClick={() => setShowAuditDrawer(false)}
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md h-full bg-white shadow-2xl flex flex-col text-left"
+          >
+            <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200">
+              <div>
+                <h3 className="text-base font-semibold text-stone-900">Needs details</h3>
+                <p className="text-xs text-stone-500">
+                  Scanned locally — fill blanks manually or use AI per piece.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAuditDrawer(false)}
+                className="rounded-full p-1.5 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="px-5 py-3 border-b border-stone-100 flex flex-wrap gap-1.5">
+              {[
+                { key: "all", label: "All", count: auditItems.length },
+                { key: "pattern", label: "Pattern", count: auditItems.filter((e) => e.missing.includes("pattern")).length },
+                { key: "undertone", label: "Undertone", count: auditItems.filter((e) => e.missing.includes("undertone")).length },
+                { key: "color_name", label: "Color name", count: auditItems.filter((e) => e.missing.includes("color_name")).length },
+                { key: "brand", label: "Brand", count: auditItems.filter((e) => e.missing.includes("brand")).length },
+                { key: "source", label: "Store", count: auditItems.filter((e) => e.missing.includes("source")).length },
+                { key: "tags", label: "Review tags", count: auditItems.filter((e) => e.flaggedTags.length > 0).length },
+              ].map((pill) => {
+                const active = auditFilter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setAuditFilter(pill.key)}
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-medium border transition ${
+                      active
+                        ? "bg-stone-900 text-white border-stone-900"
+                        : "bg-stone-50 text-stone-700 border-stone-200 hover:border-stone-300"
+                    }`}
+                  >
+                    {pill.label} ({pill.count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {filteredAuditItems.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-stone-200 p-8 text-center text-xs text-stone-500">
+                  Nothing needs review in this filter right now.
+                </div>
+              ) : (
+                filteredAuditItems.map((entry) => {
+                  const { item, missing, flaggedTags } = entry;
+                  const visualMissing = missing.filter((f) => ["pattern", "undertone", "color_name"].includes(f));
+                  const isFilling = fillingAuditItemId === item.id;
+                  const draftKey = (f) => `${item.id}:${f}`;
+                  const itemErr = auditItemErrors[item.id];
+                  return (
+                    <div key={item.id} className="rounded-xl border border-stone-200 bg-white p-3 space-y-2.5">
+                      <div className="flex items-start gap-2.5">
+                        <div className="h-14 w-14 shrink-0 rounded-lg bg-stone-50 border border-stone-100 overflow-hidden flex items-center justify-center">
+                          {item.image_url && (
+                            <img src={item.image_url} alt={item.name} className="h-full w-full object-contain" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-stone-900 truncate">{item.name}</p>
+                          <p className="text-[11px] text-stone-500">{item.category}</p>
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {flaggedTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-medium text-amber-800"
+                              >
+                                Check: {tag}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {visualMissing.length > 0 && item.image_url && (
+                            <button
+                              type="button"
+                              disabled={Boolean(fillingAuditItemId)}
+                              onClick={() => handleFillAuditBlanks(entry)}
+                              className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+                            >
+                              <Sparkles className={`w-3 h-3 ${isFilling ? "animate-pulse" : ""}`} />
+                              {isFilling ? "Filling…" : "Fill blanks"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowAuditDrawer(false);
+                              openEditPieceView(item);
+                            }}
+                            className="rounded-full border border-stone-200 bg-white px-2 py-1 text-[10px] font-medium text-stone-700 hover:bg-stone-50"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      </div>
+
+                      {itemErr && <p className="text-[11px] text-amber-700">{itemErr}</p>}
+
+                      <div className="space-y-2 pt-1 border-t border-stone-100">
+                        {missing.includes("pattern") && (
+                          <div className="flex items-center gap-2">
+                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Pattern</span>
+                            <div className="flex-1 min-w-0">
+                              <TagTypeahead
+                                value={auditDrafts[draftKey("pattern")] ?? ""}
+                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("pattern")]: val }))}
+                                onSelect={(val) => {
+                                  handleSaveAuditField(item.id, "pattern", val);
+                                  setAuditDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[draftKey("pattern")];
+                                    return next;
+                                  });
+                                }}
+                                options={livePatternSuggestions}
+                                placeholder="Solid, Plaid, Leopard…"
+                                customLabel="Use pattern"
+                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {missing.includes("undertone") && (
+                          <div className="flex items-center gap-2">
+                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Undertone</span>
+                            <div className="flex flex-wrap gap-1">
+                              {UNDERTONE_OPTIONS.map(({ label, hex }) => (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  onClick={() => handleSaveAuditField(item.id, "undertone", label)}
+                                  className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2 py-0.5 text-[10px] font-medium text-stone-700 hover:border-stone-400"
+                                >
+                                  <ColorDot hex={hex} />
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {(missing.includes("color_name") || flaggedTags.includes("Espresso")) && (
+                          <div className="flex items-center gap-2">
+                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Shade</span>
+                            <div className="flex-1 min-w-0">
+                              <TagTypeahead
+                                value={auditDrafts[draftKey("color_name")] ?? (item.color_name || "")}
+                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("color_name")]: val }))}
+                                onSelect={(val) => {
+                                  handleSaveAuditField(item.id, "color_name", val);
+                                  setAuditDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[draftKey("color_name")];
+                                    return next;
+                                  });
+                                }}
+                                options={SHADE_SUGGESTIONS_BY_FAMILY[item.color_family] || []}
+                                placeholder="Chocolate, Taupe, Coral…"
+                                customLabel="Use shade"
+                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {missing.includes("brand") && (
+                          <div className="flex items-center gap-2">
+                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Brand</span>
+                            <div className="flex-1 min-w-0">
+                              <TagTypeahead
+                                value={auditDrafts[draftKey("brand")] ?? ""}
+                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("brand")]: val }))}
+                                onSelect={(val) => {
+                                  handleSaveAuditField(item.id, "brand", val);
+                                  setAuditDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[draftKey("brand")];
+                                    return next;
+                                  });
+                                }}
+                                options={liveBrandSuggestions}
+                                placeholder="Add brand…"
+                                customLabel="Use brand"
+                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {missing.includes("source") && (
+                          <div className="flex items-center gap-2">
+                            <span className="w-16 shrink-0 text-[10px] font-medium text-stone-500">Store</span>
+                            <div className="flex-1 min-w-0">
+                              <TagTypeahead
+                                value={auditDrafts[draftKey("source")] ?? ""}
+                                onChange={(val) => setAuditDrafts((prev) => ({ ...prev, [draftKey("source")]: val }))}
+                                onSelect={(val) => {
+                                  handleSaveAuditField(item.id, "source", val);
+                                  setAuditDrafts((prev) => {
+                                    const next = { ...prev };
+                                    delete next[draftKey("source")];
+                                    return next;
+                                  });
+                                }}
+                                options={liveStoreSuggestions}
+                                placeholder="Add store…"
+                                customLabel="Use store"
+                                inputClassName="w-full rounded-lg border border-stone-200 px-2.5 py-1 text-xs"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* PIECE DETAILS MODAL */}
       {detailItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setDetailItem(null)}>
@@ -6545,6 +8545,11 @@ export default function App() {
                   {idx === 0 ? `Primary: ${color}` : color}
                 </span>
               ))}
+              {itemPatterns[detailItem.id] && (
+                <span className="rounded-full bg-stone-900/5 border border-stone-200 px-2.5 py-0.5 text-xs text-stone-700">
+                  Pattern: {itemPatterns[detailItem.id]}
+                </span>
+              )}
               {(detailItem.aesthetics || []).map((t) => (
                 <span key={t} className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs">{t}</span>
               ))}
@@ -6559,6 +8564,58 @@ export default function App() {
                 </span>
               )}
             </div>
+            {(() => {
+              const detailSet = setByItemId[detailItem.id];
+              if (!detailSet) return null;
+              const siblingItems = (detailSet.itemIds || [])
+                .filter((id) => id !== detailItem.id)
+                .map((id) => items.find((i) => i.id === id))
+                .filter(Boolean);
+              return (
+                <div className="rounded-xl border border-stone-200 bg-stone-50/80 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Link2 className="w-3.5 h-3.5 text-stone-600 shrink-0" />
+                      <span className="text-xs font-medium text-stone-800 truncate">
+                        Part of set: {detailSet.name || "Untitled set"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => jumpToSet(detailSet.id)}
+                      className="text-[11px] font-medium text-stone-600 hover:text-stone-900 underline underline-offset-2 shrink-0"
+                    >
+                      View set
+                    </button>
+                  </div>
+                  {siblingItems.length > 0 && (
+                    <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                      {siblingItems.map((sib) => (
+                        <button
+                          key={sib.id}
+                          type="button"
+                          onClick={() => setDetailItem(sib)}
+                          title={sib.name}
+                          className="group shrink-0 flex items-center gap-2 rounded-lg border border-stone-200 bg-white p-1.5 pr-2.5 hover:border-stone-400 transition text-left"
+                        >
+                          <img
+                            src={sib.image_url}
+                            alt={sib.name}
+                            className="h-10 w-10 rounded object-contain bg-stone-50 shrink-0"
+                          />
+                          <div className="min-w-0 max-w-[120px]">
+                            <p className="text-[11px] font-medium text-stone-800 truncate group-hover:text-stone-950">
+                              {sib.name}
+                            </p>
+                            <p className="text-[10px] text-stone-500 truncate">{sib.category}</p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             <div className="grid grid-cols-2 gap-2 pt-2 border-t">
               <button
                 type="button"
