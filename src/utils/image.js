@@ -232,6 +232,51 @@ export async function bakePhotoEditsToFile(imageUrl, { zoom = 1, panX = 0, panY 
   return new File([blob], `piece-edited-${Date.now()}.png`, { type: "image/png" });
 }
 
+export async function bakeCroppedPhotoToFile(
+  imageUrl,
+  crop,
+  { rotation = 0, flipH = false, maxDim = 1600 } = {}
+) {
+  const img = await loadImageWithCors(imageUrl);
+  const srcW = img.naturalWidth || img.width;
+  const srcH = img.naturalHeight || img.height;
+  if (!srcW || !srcH) throw new Error("Could not read image dimensions.");
+
+  const rotated90 = rotation % 180 !== 0;
+  const fullW = rotated90 ? srcH : srcW;
+  const fullH = rotated90 ? srcW : srcH;
+
+  const workCanvas = document.createElement("canvas");
+  workCanvas.width = fullW;
+  workCanvas.height = fullH;
+  const wctx = workCanvas.getContext("2d");
+  wctx.save();
+  wctx.translate(fullW / 2, fullH / 2);
+  wctx.rotate((rotation * Math.PI) / 180);
+  if (flipH) wctx.scale(-1, 1);
+  wctx.drawImage(img, -srcW / 2, -srcH / 2, srcW, srcH);
+  wctx.restore();
+
+  const sx = Math.max(0, Math.min(fullW - 1, Math.round((crop?.x || 0) * fullW)));
+  const sy = Math.max(0, Math.min(fullH - 1, Math.round((crop?.y || 0) * fullH)));
+  const sw = Math.max(1, Math.min(fullW - sx, Math.round((crop?.w || 1) * fullW)));
+  const sh = Math.max(1, Math.min(fullH - sy, Math.round((crop?.h || 1) * fullH)));
+
+  const scale = Math.min(1, maxDim / Math.max(sw, sh));
+  const outW = Math.max(1, Math.round(sw * scale));
+  const outH = Math.max(1, Math.round(sh * scale));
+
+  const out = document.createElement("canvas");
+  out.width = outW;
+  out.height = outH;
+  const octx = out.getContext("2d");
+  octx.drawImage(workCanvas, sx, sy, sw, sh, 0, 0, outW, outH);
+
+  const blob = await new Promise((resolve) => out.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Could not export cropped image.");
+  return new File([blob], `piece-cropped-${Date.now()}.png`, { type: "image/png" });
+}
+
 export async function analyzeItemPhoto(imageUrl, tasteProfile = null, options = {}) {
   const res = await fetch("/api/analyze-photo", {
     method: "POST",

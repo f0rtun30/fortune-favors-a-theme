@@ -38,6 +38,7 @@ import {
   ExternalLink,
   FlipHorizontal2,
   Crop,
+  Scissors,
 } from "lucide-react";
 import { supabase } from "./supabaseClient";
 import {
@@ -141,6 +142,7 @@ import ClosetCard from "./components/ClosetCard";
 import SuggestedSetsDrawer from "./components/SuggestedSetsDrawer";
 import NeedsDetailsDrawer from "./components/NeedsDetailsDrawer";
 import PieceDetailsModal from "./components/PieceDetailsModal";
+import PhotoCropModal from "./components/PhotoCropModal";
 
 
 export default function App() {
@@ -242,6 +244,7 @@ export default function App() {
   const [auditSessionSnapshot, setAuditSessionSnapshot] = useState({});
   const returnToAuditRef = useRef(false);
   const auditScrollTopRef = useRef(0);
+  const [showCropModal, setShowCropModal] = useState(false);
   const [setDrawerSelectionMap, setSetDrawerSelectionMap] = useState({});
   const [setDrawerAiResults, setSetDrawerAiResults] = useState({});
   const [checkingDrawerGroupKey, setCheckingDrawerGroupKey] = useState("");
@@ -1960,6 +1963,23 @@ export default function App() {
       );
       setItemForm((prev) => ({ ...prev, image_url: nextUrl }));
     }
+  };
+
+  const handleApplyCropFile = async (file) => {
+    const uploadedUrl = await uploadToImageKit(file);
+    setItemForm((prev) => ({ ...prev, image_url: uploadedUrl }));
+    if (uploadQueue.length > 0 && queueRef.current[queueIndex]) {
+      const updated = queueRef.current.map((q, idx) =>
+        idx === queueIndex
+          ? { ...q, form: { ...q.form, image_url: uploadedUrl }, photoEdit: DEFAULT_PHOTO_EDIT }
+          : q
+      );
+      queueRef.current = updated;
+      setUploadQueue(updated);
+    }
+    setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setPhotoEditError("");
+    setShowCropModal(false);
   };
 
   const commitPendingPhotoEdits = async () => {
@@ -4787,6 +4807,20 @@ export default function App() {
                           </button>
                           <button
                             type="button"
+                            onClick={() => {
+                              setPhotoEditError("");
+                              setShowCropModal(true);
+                            }}
+                            disabled={applyingPhotoEdit || uploading}
+                            title="Crop photo"
+                            aria-label="Crop photo"
+                            className="inline-flex items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 transition disabled:opacity-35"
+                          >
+                            <Crop className="w-3.5 h-3.5" />
+                            <span className="hidden sm:inline">Crop</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={handlePhotoAutoTrim}
                             disabled={applyingPhotoEdit || uploading}
                             title={hasImageKitAutoTrim(itemForm.image_url) ? "Remove auto-trim" : "Auto-trim empty margins"}
@@ -4797,7 +4831,7 @@ export default function App() {
                                 : "text-stone-700 hover:bg-stone-100 hover:text-stone-900"
                             }`}
                           >
-                            <Crop className="w-3.5 h-3.5" />
+                            <Scissors className="w-3.5 h-3.5" />
                             <span className="hidden sm:inline">Trim</span>
                           </button>
                           <button
@@ -6475,6 +6509,18 @@ export default function App() {
         onLinkItems={linkItemsIntoSet}
         onToast={setExportToast}
       />
+
+      {/* PHOTO CROP MODAL */}
+      {showCropModal && itemForm.image_url && (
+        <PhotoCropModal
+          open={showCropModal}
+          imageUrl={itemForm.image_url}
+          rotation={photoEdit.rotation}
+          flipH={photoEdit.flipH}
+          onCancel={() => setShowCropModal(false)}
+          onApply={handleApplyCropFile}
+        />
+      )}
 
       {/* NEEDS DETAILS AUDIT DRAWER */}
       <NeedsDetailsDrawer
