@@ -191,6 +191,30 @@ export function suggestSetName(selectedItems) {
   return `Set · ${selectedItems.length} pieces`;
 }
 
+const SET_CATEGORY_ORDER = {
+  Outerwear: 0,
+  Tops: 1,
+  Dresses: 2,
+  Jumpsuits: 3,
+  Bottoms: 4,
+  Bags: 5,
+  Shoes: 6,
+  Glasses: 7,
+  Earrings: 8,
+  Jewelry: 9,
+  Miscellaneous: 10,
+};
+
+export function sortSetMembers(items) {
+  if (!Array.isArray(items) || items.length <= 1) return Array.isArray(items) ? items : [];
+  return [...items].sort((a, b) => {
+    const rankA = SET_CATEGORY_ORDER[a?.category] ?? 99;
+    const rankB = SET_CATEGORY_ORDER[b?.category] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    return String(a?.name || "").localeCompare(String(b?.name || ""), undefined, { sensitivity: "base" });
+  });
+}
+
 export function makeSetPairKey(idA, idB) {
   return [String(idA), String(idB)].sort().join("::");
 }
@@ -710,13 +734,14 @@ export function findSuggestedSetGroups(poolItems, setByItemId, brandMap, dismiss
         pairKeys.push(makeSetPairKey(freshMembers[x].id, freshMembers[y].id));
       }
     }
-    const key = [...freshMembers.map((m) => m.id)].sort().join("|");
+    const orderedMembers = sortSetMembers(freshMembers);
+    const key = [...orderedMembers.map((m) => m.id)].sort().join("|");
     groups.push({
       key,
-      name: suggestSetName(freshMembers),
+      name: suggestSetName(orderedMembers),
       reason: edge.reason,
       score: edge.score,
-      items: freshMembers,
+      items: orderedMembers,
       pairKeys,
     });
     if (groups.length >= maxGroups) break;

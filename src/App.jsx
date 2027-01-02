@@ -78,10 +78,12 @@ import {
 } from "./constants/closet";
 import {
   uploadToImageKit,
+  uploadImageUrlToImageKit,
   isImageKitUrl,
   buildImageKitUrl,
   withTransparentBg,
   withAutoTrim,
+  hasStrongBgRemoved,
   hasBgRemoved,
   hasImageKitAutoTrim,
   getImageKitRotation,
@@ -104,6 +106,7 @@ import {
   isTripActive,
   isExpiredSoftDelete,
   suggestSetName,
+  sortSetMembers,
   makeSetPairKey,
   scoreSetMatchPair,
   findSuggestedSetGroups,
@@ -797,11 +800,14 @@ export default function App() {
   const suggestAestheticsReqRef = useRef(0);
   const [photoEdit, setPhotoEdit] = useState(DEFAULT_PHOTO_EDIT);
   const [applyingPhotoEdit, setApplyingPhotoEdit] = useState(false);
+  const [removingBg, setRemovingBg] = useState(false);
   const [photoEditError, setPhotoEditError] = useState("");
   const photoPanDragRef = useRef(null);
   const [savingItem, setSavingItem] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [hasAnalyzedCurrentPhoto, setHasAnalyzedCurrentPhoto] = useState(false);
+  const lastAutoAnalyzedUrlRef = useRef("");
   const [autofillError, setAutofillError] = useState("");
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [duplicateWarningDismissed, setDuplicateWarningDismissed] = useState(false);
@@ -1548,6 +1554,9 @@ export default function App() {
     setAestheticCandidates([]);
     setAestheticSuggestError("");
     setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setRemovingBg(false);
+    setHasAnalyzedCurrentPhoto(false);
+    lastAutoAnalyzedUrlRef.current = "";
     setPhotoEditError("");
     setSelectedSetMatchIds([]);
     setInlineSetAiResults({});
@@ -1599,6 +1608,9 @@ export default function App() {
     setAestheticCandidates([]);
     setAestheticSuggestError("");
     setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setRemovingBg(false);
+    setHasAnalyzedCurrentPhoto(true);
+    lastAutoAnalyzedUrlRef.current = item.image_url || "";
     setPhotoEditError("");
     setSelectedSetMatchIds([]);
     setInlineSetAiResults({});
@@ -1776,9 +1788,26 @@ export default function App() {
     return { nextForm: next, nextAiFields };
   };
 
+  const getBasePhotoKey = (url) => {
+    const clean = String(url || "").trim();
+    if (!clean) return "";
+    if (!isImageKitUrl(clean)) return clean;
+    try {
+      const parsed = new URL(clean);
+      return `${parsed.origin}${parsed.pathname.replace(/\/tr:[^/]+\//, "/")}`;
+    } catch {
+      return clean;
+    }
+  };
+
   const runAutoFill = async (imageUrl, queueEntryId = null, force = false, managedByWorker = false) => {
     if (!imageUrl) return;
     setAutofillError("");
+    const baseKey = getBasePhotoKey(imageUrl);
+    if (baseKey) lastAutoAnalyzedUrlRef.current = baseKey;
+    if (!queueEntryId || queueRef.current[queueIndexRef.current]?.id === queueEntryId) {
+      setHasAnalyzedCurrentPhoto(true);
+    }
     if (queueEntryId && force) {
       setUploadQueue((prev) =>
         prev.map((q) => (q.id === queueEntryId ? { ...q, analysisState: "running", error: "" } : q))
@@ -2034,9 +2063,58 @@ export default function App() {
     }
   };
 
-  const handleRemoveBackgroundNow = () => {
-    if (!itemForm.image_url || hasBgRemoved(itemForm.image_url)) return;
-    setItemForm((prev) => ({ ...prev, image_url: withTransparentBg(prev.image_url) }));
+  const preloadImageUrl = (url, timeoutMs = 20000) =>
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      const timer = setTimeout(() => {
+        img.onload = null;
+        img.onerror = null;
+        reject(new Error("Background removal timed out."));
+      }, timeoutMs);
+      img.onload = () => {
+        clearTimeout(timer);
+        resolve(url);
+      };
+      img.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("Could not load cutout image."));
+      };
+      img.src = url;
+    });
+
+  const handleRemoveBackgroundNow = async () => {
+    const currentUrl = String(itemForm.image_url || "").trim();
+    if (!currentUrl || removingBg || hasStrongBgRemoved(currentUrl)) return;
+    setRemovingBg(true);
+    setPhotoEditError("");
+    try {
+      let sourceUrl = currentUrl;
+      if (!isImageKitUrl(sourceUrl)) {
+        sourceUrl = await uploadImageUrlToImageKit(sourceUrl);
+      }
+      const primaryUrl = withTransparentBg(sourceUrl, { engine: "removedotbg" });
+      let finalUrl = primaryUrl;
+      try {
+        await preloadImageUrl(primaryUrl);
+      } catch {
+        const fallbackUrl = withTransparentBg(sourceUrl, { engine: "bgremove" });
+        await preloadImageUrl(fallbackUrl);
+        finalUrl = fallbackUrl;
+      }
+      lastAutoAnalyzedUrlRef.current = getBasePhotoKey(finalUrl);
+      setItemForm((prev) => ({ ...prev, image_url: finalUrl }));
+      if (uploadQueue.length > 0 && queueRef.current[queueIndex]) {
+        const updated = queueRef.current.map((q, idx) =>
+          idx === queueIndex ? { ...q, form: { ...q.form, image_url: finalUrl } } : q
+        );
+        queueRef.current = updated;
+        setUploadQueue(updated);
+      }
+    } catch (err) {
+      setPhotoEditError(err?.message || "Could not remove background for this photo.");
+    } finally {
+      setRemovingBg(false);
+    }
   };
 
   const handleSingleFileReplace = async (file) => {
@@ -2204,6 +2282,13 @@ export default function App() {
     setItemForm(target.form);
     setAiGeneratedFields(new Set(target.aiFields || []));
     setPhotoEdit(target.photoEdit || DEFAULT_PHOTO_EDIT);
+    setRemovingBg(false);
+    const analyzed =
+      target.analysisState === "done" ||
+      target.analysisState === "running" ||
+      Boolean(target.aiOriginal);
+    setHasAnalyzedCurrentPhoto(analyzed);
+    lastAutoAnalyzedUrlRef.current = getBasePhotoKey(target.form?.image_url || "");
     setPhotoEditError("");
     setSelectedSetMatchIds(Array.isArray(target.selectedSetMatchIds) ? target.selectedSetMatchIds : []);
     setInlineSetAiResults({});
@@ -2574,6 +2659,9 @@ export default function App() {
   const handleRemovePhoto = () => {
     setItemForm((prev) => ({ ...prev, image_url: "" }));
     setPhotoEdit(DEFAULT_PHOTO_EDIT);
+    setRemovingBg(false);
+    setHasAnalyzedCurrentPhoto(false);
+    lastAutoAnalyzedUrlRef.current = "";
     setPhotoEditError("");
     setAutofillError("");
   };
@@ -2667,10 +2755,10 @@ export default function App() {
   const currentQueueSavedId = uploadQueue[queueIndex]?.savedItemId || null;
 
   const duplicateMatch = useMemo(() => {
-    if (editingItemId) return null;
+    if (editingItemId || savingItem) return null;
     const comparableItems = currentQueueSavedId ? items.filter((i) => i.id !== currentQueueSavedId) : items;
     return findDuplicateMatch(itemForm, comparableItems, savedQueueForms);
-  }, [editingItemId, currentQueueSavedId, itemForm, items, savedQueueForms]);
+  }, [editingItemId, savingItem, currentQueueSavedId, itemForm, items, savedQueueForms]);
   const skippedEntries = useMemo(() => uploadQueue.filter((q) => q.status === "skipped"), [uploadQueue]);
 
   const exitQueueToCloset = () => {
@@ -2927,6 +3015,9 @@ export default function App() {
           exitQueueToCloset();
           requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
         }
+      } else if (!stayOpen) {
+        exitQueueToCloset();
+        requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
       }
       return true;
     } catch (err) {
@@ -3494,7 +3585,10 @@ export default function App() {
       }
       byId.get(group.id).members.push(item);
     });
-    return Array.from(byId.values());
+    return Array.from(byId.values()).map((group) => ({
+      ...group,
+      members: sortSetMembers(group.members),
+    }));
   }, [setsOnly, filteredAndSortedItems, setByItemId]);
 
   const pairingTasteProfile = useMemo(() => {
@@ -4435,15 +4529,24 @@ export default function App() {
                         );
                       }
                       return (
-                        <div className="space-y-4">
+                        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
                           {groupedClosetSets.map((group) => {
                             const isRenaming = renamingSetId === group.id;
                             const isFocused = focusedSetId === group.id;
+                            const isLargeSet = group.members.length >= 3;
+                            const setMemberGridClass =
+                              group.members.length >= 4
+                                ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"
+                                : group.members.length === 3
+                                ? "grid-cols-2 sm:grid-cols-3"
+                                : "grid-cols-2";
                             return (
                               <section
                                 key={group.id}
                                 id={`closet-set-${group.id}`}
-                                className={`rounded-2xl border bg-white p-4 space-y-3.5 transition ${
+                                className={`rounded-2xl border bg-white p-3.5 sm:p-4 space-y-3 transition ${
+                                  isLargeSet ? "xl:col-span-2" : ""
+                                } ${
                                   isFocused
                                     ? "border-stone-900 ring-2 ring-stone-900/20 shadow-md"
                                     : "border-stone-200 shadow-xs"
@@ -4506,13 +4609,13 @@ export default function App() {
                                       </div>
                                     )}
                                   </div>
-                                  <div className="flex items-center gap-1.5 shrink-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                     <button
                                       type="button"
                                       onClick={() => handleAddSetToLook(group.members)}
-                                      className="rounded-lg bg-stone-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
+                                      className="rounded-lg bg-stone-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-stone-700"
                                     >
-                                      + Add all to look
+                                      + Add look
                                     </button>
                                     {!isRenaming && (
                                       <button
@@ -4529,14 +4632,16 @@ export default function App() {
                                     <button
                                       type="button"
                                       onClick={() => ungroupSet(group.id)}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-600 hover:border-rose-200 hover:text-rose-600 hover:bg-rose-50/40"
+                                      title="Ungroup set"
+                                      aria-label="Ungroup set"
+                                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs font-medium text-stone-600 hover:border-rose-200 hover:text-rose-600 hover:bg-rose-50/40"
                                     >
                                       <Unlink2 className="w-3.5 h-3.5" />
-                                      <span>Ungroup</span>
+                                      <span className="hidden sm:inline">Ungroup</span>
                                     </button>
                                   </div>
                                 </div>
-                                <div className={`grid ${closetGridClass} gap-3.5`}>
+                                <div className={`grid ${setMemberGridClass} gap-3`}>
                                   {group.members.map(renderClosetCard)}
                                 </div>
                               </section>
@@ -4584,12 +4689,12 @@ export default function App() {
                 )}
                 <button
                   type="button"
-                  disabled={analyzing || !itemForm.image_url}
-                  onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, true)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:opacity-50"
+                  disabled={analyzing || uploading || removingBg || !itemForm.image_url}
+                  onClick={() => runAutoFill(itemForm.image_url, uploadQueue[queueIndex]?.id || null, hasAnalyzedCurrentPhoto || Boolean(editingItemId))}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-3.5 py-1.5 text-xs font-medium text-stone-800 hover:bg-stone-50 disabled:bg-stone-100 disabled:text-stone-400 disabled:border-stone-200"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${analyzing ? "animate-spin" : ""}`} />
-                  Re-analyze
+                  {analyzing ? "Analyzing…" : hasAnalyzedCurrentPhoto || editingItemId ? "Re-analyze" : "Analyze"}
                 </button>
               </div>
             </div>
@@ -4868,8 +4973,20 @@ export default function App() {
                             </button>
                           </div>
                         )}
-                        <button type="button" onClick={handleRemoveBackgroundNow} disabled={hasBgRemoved(itemForm.image_url)} className="mt-2 w-full rounded-lg border bg-stone-50 px-3 py-2 text-xs font-medium disabled:opacity-50">
-                          {hasBgRemoved(itemForm.image_url) ? "Background removed" : "Remove background"}
+                        <button
+                          type="button"
+                          onClick={handleRemoveBackgroundNow}
+                          disabled={removingBg || applyingPhotoEdit || uploading || hasStrongBgRemoved(itemForm.image_url)}
+                          className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border bg-stone-50 px-3 py-2 text-xs font-medium text-stone-800 hover:bg-stone-100 disabled:opacity-55 disabled:cursor-default"
+                        >
+                          {removingBg && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                          {removingBg
+                            ? "Removing background…"
+                            : hasStrongBgRemoved(itemForm.image_url)
+                            ? "Background removed"
+                            : hasBgRemoved(itemForm.image_url)
+                            ? "Clean up shadows & edges"
+                            : "Remove background"}
                         </button>
                       </>
                     ) : (
@@ -4886,7 +5003,50 @@ export default function App() {
                     {uploading ? "Uploading photo" : analyzing ? "Autofilling details" : "Upload photo(s)"}
                     <input type="file" accept="image/*" multiple={!editingItemId} className="hidden" onChange={(e) => processFilesIntoQueue(e.target.files)} />
                   </label>
-                  <input type="url" placeholder="Or paste photo URL from the web" value={itemForm.image_url} onChange={(e) => setItemForm({ ...itemForm, image_url: e.target.value })} className="w-full rounded-lg border bg-white px-3 py-2 text-xs" />
+                  <input
+                    type="url"
+                    placeholder="Or paste photo URL from the web"
+                    value={itemForm.image_url}
+                    onChange={(e) => {
+                      const nextUrl = e.target.value;
+                      const prevKey = getBasePhotoKey(itemForm.image_url);
+                      const nextKey = getBasePhotoKey(nextUrl);
+                      if (nextKey !== prevKey) {
+                        setHasAnalyzedCurrentPhoto(false);
+                        lastAutoAnalyzedUrlRef.current = "";
+                        setPhotoEditError("");
+                        setAutofillError("");
+                      }
+                      setItemForm((prev) => ({ ...prev, image_url: nextUrl }));
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text")?.trim() || "";
+                      if (!editingItemId && /^https?:\/\/\S+$/i.test(pasted)) {
+                        const baseKey = getBasePhotoKey(pasted);
+                        if (baseKey && baseKey !== lastAutoAnalyzedUrlRef.current) {
+                          setHasAnalyzedCurrentPhoto(false);
+                          lastAutoAnalyzedUrlRef.current = "";
+                          setPhotoEditError("");
+                          setAutofillError("");
+                          setTimeout(() => {
+                            if (baseKey !== lastAutoAnalyzedUrlRef.current) {
+                              runAutoFill(pasted, uploadQueue[queueIndex]?.id || null, false);
+                            }
+                          }, 50);
+                        }
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const typed = e.target.value.trim();
+                      if (!editingItemId && !analyzing && /^https?:\/\/\S+$/i.test(typed)) {
+                        const baseKey = getBasePhotoKey(typed);
+                        if (baseKey && baseKey !== lastAutoAnalyzedUrlRef.current) {
+                          runAutoFill(typed, uploadQueue[queueIndex]?.id || null, false);
+                        }
+                      }
+                    }}
+                    className="w-full rounded-lg border bg-white px-3 py-2 text-xs"
+                  />
                 </div>
 
                 <div className="lg:col-span-7 space-y-4">
@@ -6572,10 +6732,12 @@ export default function App() {
         detailSet={detailItem ? setByItemId[detailItem.id] : null}
         siblingItems={
           detailItem && setByItemId[detailItem.id]
-            ? (setByItemId[detailItem.id].itemIds || [])
-                .filter((id) => id !== detailItem.id)
-                .map((id) => items.find((i) => i.id === id))
-                .filter(Boolean)
+            ? sortSetMembers(
+                (setByItemId[detailItem.id].itemIds || [])
+                  .filter((id) => id !== detailItem.id)
+                  .map((id) => items.find((i) => i.id === id))
+                  .filter(Boolean)
+              )
             : []
         }
         pairsWellWith={detailPairsWellWith}

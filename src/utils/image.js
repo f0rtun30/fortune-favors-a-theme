@@ -24,8 +24,59 @@ export async function uploadToImageKit(file) {
   return data.url;
 }
 
+export async function uploadImageUrlToImageKit(imageUrl) {
+  if (!imageUrl) throw new Error("Missing image URL");
+  if (isImageKitUrl(imageUrl)) return imageUrl;
+
+  const authRes = await fetch("/api/imagekit-auth");
+  if (!authRes.ok) throw new Error("Failed to get upload signature");
+  const { token, expire, signature } = await authRes.json();
+
+  const formData = new FormData();
+  formData.append("file", imageUrl);
+  formData.append("fileName", `closet-link-${Date.now()}.png`);
+  formData.append("publicKey", IMAGEKIT_PUBLIC_KEY);
+  formData.append("signature", signature);
+  formData.append("expire", expire);
+  formData.append("token", token);
+  formData.append("folder", "/closet");
+
+  const uploadRes = await fetch("https://upload.imagekit.io/api/v1/files/upload", {
+    method: "POST",
+    body: formData,
+  });
+
+  if (!uploadRes.ok) {
+    // Fall back to browser fetch -> File upload if ImageKit cannot fetch the URL directly
+    try {
+      const imgRes = await fetch(imageUrl);
+      if (!imgRes.ok) throw new Error("Could not download image from link");
+      const blob = await imgRes.blob();
+      const ext = (blob.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "") || "png";
+      const file = new File([blob], `closet-link-${Date.now()}.${ext}`, { type: blob.type || "image/png" });
+      return await uploadToImageKit(file);
+    } catch {
+      throw new Error("Could not import that link to remove its background. Try uploading the photo directly.");
+    }
+  }
+  const data = await uploadRes.json();
+  return data.url;
+}
+
 export function isImageKitUrl(url) {
   return Boolean(url && url.includes("ik.imagekit.io"));
+}
+
+const AI_BG_TOKENS = new Set(["e-removedotbg", "e-bgremove", "e-bg-remove"]);
+
+function pushTransformTokens(rawSegment, tokens) {
+  if (!rawSegment) return;
+  rawSegment.split(":").forEach((step) => {
+    step.split(",").forEach((t) => {
+      const clean = t.trim();
+      if (clean && !tokens.includes(clean)) tokens.push(clean);
+    });
+  });
 }
 
 export function parseImageKitTransforms(url) {
@@ -35,17 +86,11 @@ export function parseImageKitTransforms(url) {
     const tokens = [];
     // Normalize any path-based tr:... segment into query-based tr= tokens
     parsed.pathname = parsed.pathname.replace(/\/tr:([^/]+)\//, (_, seg) => {
-      seg.split(",").forEach((t) => {
-        const clean = t.trim();
-        if (clean) tokens.push(clean);
-      });
+      pushTransformTokens(seg, tokens);
       return "/";
     });
     const rawTr = parsed.searchParams.get("tr") || "";
-    rawTr.split(",").forEach((t) => {
-      const clean = t.trim();
-      if (clean && !tokens.includes(clean)) tokens.push(clean);
-    });
+    pushTransformTokens(rawTr, tokens);
     parsed.searchParams.delete("tr");
     return { base: `${parsed.origin}${parsed.pathname}`, params: parsed.searchParams, tokens };
   } catch {
@@ -58,17 +103,30 @@ export function buildImageKitUrl(url, updater) {
   const { base, params, tokens } = parseImageKitTransforms(url);
   const nextTokens = updater([...tokens]).filter(Boolean);
   if (nextTokens.length > 0) {
-    params.set("tr", nextTokens.join(","));
+    // Chained AI background removal must be separated from following transforms with a colon (:)
+    const bgTokens = nextTokens.filter((t) => AI_BG_TOKENS.has(t));
+    const otherTokens = nextTokens.filter((t) => !AI_BG_TOKENS.has(t));
+    if (bgTokens.length > 0 && otherTokens.length > 0) {
+      params.set("tr", `${bgTokens[0]}:${otherTokens.join(":")}`);
+    } else if (bgTokens.length > 0) {
+      params.set("tr", bgTokens[0]);
+    } else {
+      params.set("tr", otherTokens.join(","));
+    }
   }
-  const qs = params.toString().replace(/%2C/gi, ",");
+  const qs = params
+    .toString()
+    .replace(/%2C/gi, ",")
+    .replace(/%3A/gi, ":");
   return qs ? `${base}?${qs}` : base;
 }
 
-export function withTransparentBg(url) {
+export function withTransparentBg(url, { engine = "removedotbg" } = {}) {
   if (!isImageKitUrl(url)) return url;
+  const bgToken = engine === "bgremove" ? "e-bgremove" : "e-removedotbg";
   return buildImageKitUrl(url, (tokens) => {
-    const next = tokens.filter((t) => t !== "e-bgremove" && t !== "e-bg-remove" && t !== "f-png" && !/^t-/.test(t));
-    return ["e-bgremove", "f-png", "t-true", ...next];
+    const next = tokens.filter((t) => !AI_BG_TOKENS.has(t) && t !== "f-png" && !/^t-/.test(t));
+    return [bgToken, "f-png", "t-true", ...next];
   });
 }
 
@@ -80,8 +138,12 @@ export function withAutoTrim(url) {
   });
 }
 
+export function hasStrongBgRemoved(url) {
+  return Boolean(url && url.includes("removedotbg"));
+}
+
 export function hasBgRemoved(url) {
-  return Boolean(url && (url.includes("bgremove") || url.includes("bg-remove")));
+  return Boolean(url && (url.includes("removedotbg") || url.includes("bgremove") || url.includes("bg-remove")));
 }
 
 export function hasImageKitAutoTrim(url) {
